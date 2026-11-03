@@ -4,6 +4,19 @@
 # (JDK cacerts + corporate root CA, see tools/regen-truststore.sh) is used. Off that network
 # the JDK's own trust store is right, so a missing truststore.p12 is skipped.
 DIR="$(cd "$(dirname "$0")" && pwd)"
+# Database. When backend/local.env exists (written by tools/neon-to-local.sh) the backend uses that
+# local Postgres, starting it if needed, whatever DB_* the shell already holds. DB_TARGET=neon keeps
+# the shell's DB_* instead (e.g. after `source neon.env`).
+if [ -f "$DIR/local.env" ] && [ "${DB_TARGET:-local}" != neon ]; then
+  set -a; source "$DIR/local.env"; set +a
+  "$DIR/tools/neon-to-local.sh" start >/dev/null \
+    || { echo "Could not start the local Postgres: see ~/marketai-pgdata/server.log" >&2; exit 1; }
+  echo "Database: local Postgres on localhost:$DB_PORT/$DB_NAME" >&2
+elif [ -n "${DB_HOST:-}" ]; then
+  echo "Database: remote, from the DB_* settings in this shell" >&2
+else
+  echo "Database: none set, so the localhost default from application.yml" >&2
+fi
 JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@25/libexec/openjdk.jdk/Contents/Home}"
 if [ ! -x "$JAVA_HOME/bin/java" ]; then
   JAVA_HOME="$(/usr/libexec/java_home -v 25 2>/dev/null)" || { echo "Java 25 not found (brew install openjdk@25)" >&2; exit 1; }

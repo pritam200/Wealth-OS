@@ -7,7 +7,7 @@
 #
 # Neon is only read (pg_dump). The local server keeps its data in ~/marketai-pgdata and listens
 # on localhost:5433 only; its connection settings are written to backend/local.env (git-ignored).
-# Then start the backend with local.env instead of neon.env.
+# While local.env exists, start.sh always uses this local database.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PGBIN="${PGBIN:-/opt/homebrew/opt/postgresql@17/bin}"
@@ -102,5 +102,5 @@ echo
 echo "Done. Row counts of the biggest tables in the local copy:"
 psql_local -d "$DB" -c "SELECT relname AS table, n_live_tup AS rows FROM pg_stat_user_tables ORDER BY n_live_tup DESC LIMIT 10"
 echo
-echo "Start the backend against it with:"
-echo "  set -a && source ./local.env && source ./gmail.env && set +a && ./start.sh"
+echo "Start the backend (it uses this local database while local.env exists):"
+echo "  set -a && source ./gmail.env && set +a && ./start.sh"
