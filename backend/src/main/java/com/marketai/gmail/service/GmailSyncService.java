@@ -277,7 +277,11 @@ public class GmailSyncService {
                     }
                 }
             } catch (com.google.api.client.http.HttpResponseException httpEx) {
-                if (httpEx.getStatusCode() == 401) {
+                // An expired or revoked refresh token surfaces as a 400 invalid_grant from Google's
+                // token endpoint, not a 401 — the same "reconnect" case, and retrying cannot help.
+                boolean invalidGrant = httpEx.getStatusCode() == 400
+                    && String.valueOf(httpEx.getContent()).contains("invalid_grant");
+                if (httpEx.getStatusCode() == 401 || invalidGrant) {
                     return emptyResult("Gmail token expired. Please disconnect and reconnect your Gmail account.");
                 }
                 throw httpEx;

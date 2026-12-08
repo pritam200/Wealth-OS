@@ -54,7 +54,7 @@ public class DetectedCardService {
     }
 
     /** Notes a card seen only in a payment confirmation, so it can be added too. */
-    @Transactional
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void noteCard(Long userId, String issuer, String last4) {
         if ((issuer == null || issuer.isBlank()) && last4 == null) return;
         DetectedCard d = findOrCreate(userId, issuer, last4);

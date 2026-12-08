@@ -149,8 +149,35 @@ public class ReminderService {
             });
         }
 
+        // A SIP instalment that fell due in the last 30 days and has no matching purchase.
+        if (recurringInvestmentService != null) {
+            for (var ri : recurringInvestmentService.list(userId)) {
+                if (!"ACTIVE".equalsIgnoreCase(ri.getStatus()) || ri.getInstallments() == null) continue;
+                for (var inst : ri.getInstallments()) {
+                    if (!"MISSED".equals(inst.getStatus()) || inst.getDueDate() == null) continue;
+                    long d = ChronoUnit.DAYS.between(today, inst.getDueDate());
+                    if (d < -30) continue;
+                    out.add(ReminderResponse.builder()
+                        .type("SIP_MISSED")
+                        .title("SIP not received — " + ri.getLabel())
+                        .subtitle("₹" + strip(inst.getExpectedAmount()) + " due " + inst.getDueDate()
+                            + " — no purchase found. Check your bank or fund house.")
+                        .dueDate(inst.getDueDate()).daysUntil(d)
+                        .amount(inst.getExpectedAmount()).severity("OVERDUE").build());
+                }
+            }
+        }
+
         out.sort(Comparator.comparingLong(ReminderResponse::getDaysUntil));
         return out;
+    }
+
+    // Optional so the tests that build this service by hand need not supply it.
+    private com.marketai.scheduled.service.RecurringInvestmentService recurringInvestmentService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setRecurringInvestmentService(com.marketai.scheduled.service.RecurringInvestmentService s) {
+        this.recurringInvestmentService = s;
     }
 
     // Optional so the tests that build this service by hand need not supply it.

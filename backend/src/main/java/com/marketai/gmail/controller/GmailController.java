@@ -129,6 +129,7 @@ public class GmailController {
                 .connectedEmail(token.getConnectedEmail())
                 .lastSyncAt(token.getLastSyncAt())
                 .importedCount(imported)
+                .needsReconnect(gmailClientService.isRefreshTokenDead(token.getRefreshToken()))
                 .build());
     }
 

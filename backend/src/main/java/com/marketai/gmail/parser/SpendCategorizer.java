@@ -58,7 +58,8 @@ public final class SpendCategorizer {
             return ExpenseCategory.FOOD;
 
         if (has(t, "uber", "ola", "rapido", "irctc", "makemytrip", "goibibo", "cleartrip", "indigo",
-                 "vistara", "air india", "spicejet", "redbus", "ixigo", "flight", "railway", "metro", "namma yatri"))
+                 "vistara", "air india", "spicejet", "redbus", "ixigo", "flight", "railway", "metro", "namma yatri",
+                 "ibibo", "yatra", "easemytrip", "airport"))
             return ExpenseCategory.TRAVEL;
 
         if (has(t, "petrol", "diesel", "fuel", "hpcl", "iocl", "bpcl", "shell", "indian oil", "bharat petroleum", "fuel station"))

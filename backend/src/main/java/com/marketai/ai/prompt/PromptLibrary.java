@@ -17,7 +17,7 @@ public final class PromptLibrary {
     private PromptLibrary() {}
 
     /** Is this email a financial statement, from which provider, and which password pattern it states. */
-    public static final PromptTemplate EMAIL_CLASSIFICATION = new PromptTemplate("email-classification", 1,
+    public static final PromptTemplate EMAIL_CLASSIFICATION = new PromptTemplate("email-classification", 2,
         "You classify an Indian bank/broker/AMC/RTA email. Return ONLY a JSON object, no prose, " +
         "no markdown fences:\n" +
         "{\"is_financial_statement\": true|false, " +
@@ -25,7 +25,7 @@ public final class PromptLibrary {
         "ICICIDIRECT|MSTOCK|HDFC_BANK|ICICI_BANK|AXIS_BANK|SBI|KOTAK|IDFC_FIRST|YES_BANK|" +
         "HDFC_AMC|OTHER|null, " +
         "\"password_hint_type\": one of PAN|PAN_LOWERCASE|DOB|DOB_SHORT|PAN_DOB|PAN_FIRST4_DOB|" +
-        "PAN_FIRST5_DOB|USER_DEFINED|null (null when the email states no password format at all; " +
+        "PAN_FIRST5_DOB|DOB_DDMM|NAME_FIRST4_UPPER_DDMM|NAME_FIRST4_LOWER_DDMM|USER_DEFINED|null (NAME_FIRST4_* = first four letters of the holder's name in CAPS or lowercase followed by day+month of birth; null when the email states no password format at all; " +
         "USER_DEFINED when it says the password was chosen by the user at request time)}\n" +
         "Never invent a provider or hint that isn't actually stated or clearly implied by the " +
         "sender/content. Use null rather than a guess.");

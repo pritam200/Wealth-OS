@@ -31,6 +31,10 @@ public class FinancialIdentityService {
 
     private final FinancialIdentityRepository repo;
     private final PasswordCipher cipher;
+    // Optional so the vault tests, which build this service by hand, need not supply it; without it
+    // the name-based password formats simply cannot be derived.
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.auth.repository.UserRepository userRepo;
 
     /**
      * Saves or updates the identity. Either field may be omitted to update just the other.
@@ -124,7 +128,10 @@ public class FinancialIdentityService {
             dob = resolveDob(userId).orElse(null);
             if (dob == null) return Optional.empty();
         }
-        return Optional.ofNullable(strategy.derive(pan, dob));
+        String name = strategy.needsName() && userRepo != null
+            ? userRepo.findById(userId).map(com.marketai.auth.entity.User::getName).orElse(null)
+            : null;
+        return Optional.ofNullable(strategy.derive(pan, dob, name));
     }
 
     // --- Narrow plaintext access, for the password engine only ---

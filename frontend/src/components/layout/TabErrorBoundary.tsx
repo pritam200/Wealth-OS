@@ -3,7 +3,7 @@ import type { ErrorInfo, ReactNode } from 'react';
 import { AlertTriangle, RotateCw } from 'lucide-react';
 
 interface Props { children: ReactNode; tabLabel?: string }
-interface State { error: Error | null }
+interface State { error: Error | null; where?: string }
 
 /**
  * Keeps one broken tab from taking down the whole app.
@@ -25,6 +25,10 @@ export class TabErrorBoundary extends Component<Props, State> {
     // Console only: this app shows real money, and an error payload can quote values off the
     // screen it failed on, so it must not be shipped anywhere off the machine.
     console.error('Tab render failed:', error, info.componentStack);
+    // Names of components and source files only (no data values), so the box can say where it broke.
+    const frames = (error.stack ?? '').split('\n').slice(1, 4).map(l => l.trim());
+    const comps = (info.componentStack ?? '').split('\n').map(l => l.trim()).filter(Boolean).slice(0, 6);
+    this.setState({ where: [...frames, '— in components —', ...comps].join('\n') });
   }
 
   private isChunkLoadFailure(e: Error): boolean {
@@ -58,6 +62,9 @@ export class TabErrorBoundary extends Component<Props, State> {
           </button>
         )}
         <p className="text-2xs text-gray-700 mt-3 font-mono break-words">{error.message}</p>
+        {this.state.where && !stale && (
+          <pre className="text-2xs text-gray-600 mt-2 font-mono text-left whitespace-pre-wrap break-words max-h-40 overflow-auto">{this.state.where}</pre>
+        )}
       </div>
     );
   }

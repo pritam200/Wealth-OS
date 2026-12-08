@@ -125,6 +125,13 @@ public class GmailClientService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
     }
 
+    /** Refresh tokens Google has rejected (expired or revoked). A reconnect issues a new token, which clears it. */
+    private final java.util.Set<String> deadRefreshTokens = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public boolean isRefreshTokenDead(String refreshToken) {
+        return refreshToken != null && deadRefreshTokens.contains(refreshToken);
+    }
+
     public GoogleTokenResponse exchangeCode(String code) throws Exception {
         return buildFlow()
                 .newTokenRequest(code)
@@ -147,24 +154,28 @@ public class GmailClientService {
                 .setTokenServerUrl(new com.google.api.client.http.GenericUrl("https://oauth2.googleapis.com/token"))
                 .setClientAuthentication(new com.google.api.client.auth.oauth2.ClientParametersAuthentication(clientId, clientSecret));
 
-        if (onTokenRefreshed != null) {
-            builder.addRefreshListener(new com.google.api.client.auth.oauth2.CredentialRefreshListener() {
-                @Override
-                public void onTokenResponse(Credential credential, com.google.api.client.auth.oauth2.TokenResponse tokenResponse) {
-                    try {
-                        onTokenRefreshed.onRefreshed(tokenResponse.getAccessToken(),
-                            tokenResponse.getRefreshToken(),
-                            tokenResponse.getExpiresInSeconds());
-                    } catch (Exception e) {
-                        log.warn("Failed to persist refreshed token: {}", e.getMessage());
-                    }
+        builder.addRefreshListener(new com.google.api.client.auth.oauth2.CredentialRefreshListener() {
+            @Override
+            public void onTokenResponse(Credential credential, com.google.api.client.auth.oauth2.TokenResponse tokenResponse) {
+                if (credential.getRefreshToken() != null) deadRefreshTokens.remove(credential.getRefreshToken());
+                if (onTokenRefreshed == null) return;
+                try {
+                    onTokenRefreshed.onRefreshed(tokenResponse.getAccessToken(),
+                        tokenResponse.getRefreshToken(),
+                        tokenResponse.getExpiresInSeconds());
+                } catch (Exception e) {
+                    log.warn("Failed to persist refreshed token: {}", e.getMessage());
                 }
-                @Override
-                public void onTokenErrorResponse(Credential credential, com.google.api.client.auth.oauth2.TokenErrorResponse tokenErrorResponse) {
-                    log.error("Token refresh failed: {}", tokenErrorResponse.getError());
+            }
+            @Override
+            public void onTokenErrorResponse(Credential credential, com.google.api.client.auth.oauth2.TokenErrorResponse tokenErrorResponse) {
+                log.error("Token refresh failed: {}", tokenErrorResponse.getError());
+                // invalid_grant = expired or revoked; only reconnecting fixes it.
+                if ("invalid_grant".equals(tokenErrorResponse.getError()) && credential.getRefreshToken() != null) {
+                    deadRefreshTokens.add(credential.getRefreshToken());
                 }
-            });
-        }
+            }
+        });
 
         Credential credential = builder.build()
                 .setAccessToken(accessToken)

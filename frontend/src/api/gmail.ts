@@ -5,6 +5,8 @@ export interface GmailStatus {
   connectedEmail: string | null;
   lastSyncAt: string | null;
   importedCount: number;
+  /** Google rejected the stored token (expired/revoked) — the user must reconnect. */
+  needsReconnect?: boolean;
 }
 
 export interface SyncLogEntry {

@@ -699,9 +699,14 @@ export function GmailConnect({ onImport }: Props) {
   const [showHistory, setShowHistory] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [expandedEntry, setExpandedEntry] = useState<number | null>(null);
+  const [authExpired, setAuthExpired] = useState(false);
 
   const loadStatus = useCallback(async () => {
-    try { const { data } = await gmailApi.getStatus(); setStatus(data); } catch {}
+    try {
+      const { data } = await gmailApi.getStatus();
+      setStatus(data);
+      setAuthExpired(!!data.needsReconnect);
+    } catch {}
   }, []);
 
   useEffect(() => { loadStatus(); }, [loadStatus]);
@@ -712,7 +717,7 @@ export function GmailConnect({ onImport }: Props) {
     const t = setInterval(async () => {
       await loadStatus();
       setStatus(s => {
-        if (s?.connected) { setPolling(false); clearInterval(t); }
+        if (s?.connected && !s.needsReconnect) { setPolling(false); clearInterval(t); }
         return s;
       });
     }, 3000);
@@ -744,6 +749,11 @@ export function GmailConnect({ onImport }: Props) {
     }
   };
 
+  // The stored token is dead; re-running OAuth replaces it in place, keeping sync history.
+  const handleReconnect = async () => {
+    await handleConnect();
+  };
+
   const handleSync = async (mode: 'normal' | 'full' | 'retry' = 'normal') => {
     setSyncing(true);
     setLastResult(null);
@@ -755,7 +765,10 @@ export function GmailConnect({ onImport }: Props) {
           ? await gmailApi.retryFailed()
           : await gmailApi.triggerSync();
       setLastResult(data);
-      if (data.error) setError(data.error);
+      if (data.error) {
+        setError(data.error);
+        if (/token expired|reconnect/i.test(data.error)) setAuthExpired(true);
+      }
       await loadStatus();
       if (data.imported > 0) {
         try { await portfolioApi.recalculate(); } catch {}
@@ -815,7 +828,7 @@ export function GmailConnect({ onImport }: Props) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center justify-end flex-wrap gap-2 min-w-0">
           {status.connected ? (
             <>
               <button onClick={() => handleSync('normal')} disabled={syncing}
@@ -837,6 +850,12 @@ export function GmailConnect({ onImport }: Props) {
                 className="btn-ghost text-xs flex items-center gap-1.5 px-2 py-1.5" title="See which parser matched each email, and why anything was skipped">
                 {showHistory ? <ChevronUp size={12} /> : <ChevronDown size={12} />} Sync history
               </button>
+              <button onClick={handleReconnect} disabled={polling}
+                className="btn-ghost text-xs flex items-center gap-1.5 px-2 py-1.5"
+                title="Sign in to Google again to replace the stored Gmail token (keeps your data)">
+                {polling ? <Loader size={12} className="animate-spin" /> : <Mail size={12} />}
+                {polling ? 'Waiting…' : 'Reconnect'}
+              </button>
               <button onClick={handleDisconnect}
                 className="btn-icon text-gray-600 hover:text-bear" title="Disconnect Gmail">
                 <Unlink size={13} />
@@ -851,6 +870,23 @@ export function GmailConnect({ onImport }: Props) {
           )}
         </div>
       </div>
+
+      {status.connected && authExpired && (
+        <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-bear/30 bg-bear/5 p-2.5">
+          <div className="flex items-start gap-1.5 text-xs text-bear">
+            <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+            <span>
+              Google has expired or revoked Gmail access, so no new emails can be read.
+              Reconnect to resume syncing — your imported data and saved passwords are kept.
+            </span>
+          </div>
+          <button onClick={handleReconnect}
+            className="btn-primary text-xs flex items-center gap-1.5 px-3 py-1.5 shrink-0">
+            {polling ? <Loader size={12} className="animate-spin" /> : <Mail size={12} />}
+            {polling ? 'Waiting…' : 'Reconnect Gmail'}
+          </button>
+        </div>
+      )}
 
       {/* Last sync result */}
       {lastResult && !syncing && (

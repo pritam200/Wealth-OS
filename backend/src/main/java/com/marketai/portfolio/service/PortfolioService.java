@@ -132,7 +132,17 @@ public class PortfolioService {
     public boolean isDuplicateTrade(Long portfolioId, String symbol, LocalDate date, BigDecimal quantity,
                                     BigDecimal price, String tradeReference, int occurrence) {
         if (tradeReference == null || tradeReference.isBlank()) {
-            return isDuplicateTrade(portfolioId, symbol, date, quantity, price);
+            if (occurrence <= 0) return isDuplicateTrade(portfolioId, symbol, date, quantity, price);
+            // Several identical fills in one source and no trade number: the n-th is a duplicate
+            // only when at least n+1 identical fills are already recorded.
+            if (portfolioId == null || symbol == null || date == null || quantity == null || price == null) return false;
+            Optional<Holding> h0 = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, symbol.toUpperCase());
+            if (h0.isEmpty()) return false;
+            long same = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(h0.get().getId()).stream()
+                .filter(t -> date.equals(t.getTransactionDate()) && t.getQuantity() != null && t.getPrice() != null
+                    && t.getQuantity().compareTo(quantity) == 0 && t.getPrice().compareTo(price) == 0)
+                .count();
+            return same > occurrence;
         }
         if (portfolioId == null || symbol == null || date == null || quantity == null || price == null) return false;
         Optional<Holding> holding = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, symbol.toUpperCase());
@@ -1316,6 +1326,9 @@ public class PortfolioService {
      */
     public String portfolioSymbol(Long portfolioId, String base, String suffix, String broker) {
         String b = base.trim().toUpperCase();
+        // Strip a different exchange suffix first so "X.BO" with ".NS" is "X.NS", not "X.BO.NS".
+        if (b.endsWith(".NS") && ".BO".equals(suffix)) b = b.substring(0, b.length() - 3);
+        else if (b.endsWith(".BO") && ".NS".equals(suffix)) b = b.substring(0, b.length() - 3);
         String withSuffix = b.endsWith(suffix) ? b : b + suffix;
         String bare = nseBase(withSuffix);
         List<String> candidates = ".NS".equals(suffix) ? List.of(withSuffix, bare) : List.of(withSuffix);
@@ -1398,7 +1411,7 @@ public class PortfolioService {
     }
 
     private static String brokerKey(Holding h) {
-        String k = h.getBroker() == null ? "" : h.getBroker().trim().toLowerCase();
+        String k = h.getBroker() == null ? "" : brokerLetters(h.getBroker());
         return k.equals("nse") || k.equals("bse") ? "" : k;
     }
 

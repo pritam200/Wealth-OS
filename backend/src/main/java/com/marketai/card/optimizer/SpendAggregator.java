@@ -53,6 +53,17 @@ public class SpendAggregator {
 
     private final ExpenseRepository expenseRepository;
 
+    private static final java.util.regex.Pattern NOT_CARD_SPEND = java.util.regex.Pattern.compile(
+        "(?i)\\b(atm|cash\\s+withdrawal|rent|uncategorized spend)\\b");
+
+    /** Whether a card could have been used for this spend; cash, rent and payee-less rows could not. */
+    static boolean cardAddressable(Expense e) {
+        String merchant = e.getMerchant() == null ? "" : e.getMerchant().trim();
+        String text = merchant + " " + (e.getDescription() == null ? "" : e.getDescription());
+        if (NOT_CARD_SPEND.matcher(text).find()) return false;
+        return !(merchant.isEmpty() && e.getCategory() == ExpenseCategory.UNCATEGORIZED);
+    }
+
     public SpendProfile aggregate(Long userId) {
         LocalDate to = LocalDate.now();
         // WINDOW_DAYS - 1: the repository query is inclusive at both ends, so minusDays(90)
@@ -73,6 +84,9 @@ public class SpendAggregator {
             if (amt == null || amt.compareTo(BigDecimal.ZERO) <= 0) continue;
             // Paying the card bill isn't card spend; counting it inflated the reward maths.
             if (e.getCategory() != null && !e.getCategory().isSpending()) continue;
+            // Cash from an ATM, rent and a row with no payee at all cannot earn card rewards, and
+            // counting them left most spend "uncategorized", which made every suggestion untrusted.
+            if (!cardAddressable(e)) continue;
             total = total.add(amt);
 
             ExpenseCategory cat = e.getCategory();

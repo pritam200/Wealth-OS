@@ -127,6 +127,8 @@ export const cardApi = {
     apiClient.get<StatementDetail>(`/api/cards/${cardId}/statements/${statementId}`),
   tally: (cardId: number, statementId: number) =>
     apiClient.post<StatementDetail>(`/api/cards/${cardId}/statements/${statementId}/tally`),
+  seedStatement: (cardId: number, statementId: number) =>
+    apiClient.post<StatementDetail>(`/api/cards/${cardId}/statements/${statementId}/seed`),
   lineAction: (cardId: number, lineId: number, action: 'add' | 'remove') =>
     apiClient.post<StatementDetail>(`/api/cards/${cardId}/statement-lines/${lineId}/${action}`),
   detected: () => apiClient.get<DetectedCard[]>('/api/cards/detected'),

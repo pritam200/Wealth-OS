@@ -116,6 +116,15 @@ public class ParsedEmailImporter {
         com.marketai.document.identity.ExternalReference ref = attributableReference(documentText);
 
         String contentFingerprint = fingerprinter.fingerprint(pe);
+        // Rows stored before symbols were normalised carry the old hash. If this transaction is
+        // already recorded under it, keep using that value so a re-read is still a duplicate.
+        if (!fingerprintRepo.existsByUserIdAndFingerprint(userId, contentFingerprint)) {
+            String legacyFingerprint = fingerprinter.legacyFingerprint(pe);
+            if (!legacyFingerprint.equals(contentFingerprint)
+                    && fingerprintRepo.existsByUserIdAndFingerprint(userId, legacyFingerprint)) {
+                contentFingerprint = legacyFingerprint;
+            }
+        }
 
         if (ref != null) {
             var priorByRef = fingerprintRepo.findFirstByUserIdAndExternalRefAndExternalRefType(

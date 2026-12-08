@@ -37,10 +37,20 @@ public enum PasswordStrategy {
     /** First five PAN characters (uppercase) followed by DOB as DDMMYYYY. */
     PAN_FIRST5_PLUS_DOB_DDMMYYYY,
 
+    /** Date of birth as DDMM (day and month only). */
+    DOB_DDMM,
+
+    /** First four letters of the holder's name (uppercase) followed by DDMM — HDFC/Federal cards. */
+    NAME_FIRST4_UPPER_PLUS_DDMM,
+
+    /** First four letters of the holder's name (lowercase) followed by DDMM — ICICI/Axis/IndusInd. */
+    NAME_FIRST4_LOWER_PLUS_DDMM,
+
     /** A password the user typed in and chose to save for this provider. */
     CUSTOM_SAVED;
 
     private static final DateTimeFormatter DDMMYYYY = DateTimeFormatter.ofPattern("ddMMyyyy");
+    private static final DateTimeFormatter DDMM = DateTimeFormatter.ofPattern("ddMM");
     private static final DateTimeFormatter DDMMYY = DateTimeFormatter.ofPattern("ddMMyy");
 
     /**
@@ -54,7 +64,21 @@ public enum PasswordStrategy {
      * @param dob date of birth, or null if the vault has none
      */
     public String derive(String pan, LocalDate dob) {
+        return derive(pan, dob, null);
+    }
+
+    /** As {@link #derive(String, LocalDate)}, with the holder's name for the name-based formats. */
+    public String derive(String pan, LocalDate dob, String name) {
         return switch (this) {
+            case DOB_DDMM -> dob == null ? null : dob.format(DDMM);
+            case NAME_FIRST4_UPPER_PLUS_DDMM -> {
+                String n = first4Letters(name);
+                yield (n == null || dob == null) ? null : n.toUpperCase() + dob.format(DDMM);
+            }
+            case NAME_FIRST4_LOWER_PLUS_DDMM -> {
+                String n = first4Letters(name);
+                yield (n == null || dob == null) ? null : n.toLowerCase() + dob.format(DDMM);
+            }
             case PAN_UPPERCASE -> pan == null ? null : pan.toUpperCase();
             case PAN_LOWERCASE -> pan == null ? null : pan.toLowerCase();
             case DOB_DDMMYYYY -> dob == null ? null : dob.format(DDMMYYYY);
@@ -72,6 +96,16 @@ public enum PasswordStrategy {
         };
     }
 
+    private static String first4Letters(String name) {
+        if (name == null) return null;
+        StringBuilder b = new StringBuilder();
+        for (char c : name.toCharArray()) {
+            if (Character.isLetter(c)) b.append(c);
+            if (b.length() == 4) return b.toString();
+        }
+        return null;
+    }
+
     /** Human-readable description for the UI. Describes the *format*, never the value. */
     public String describe() {
         return switch (this) {
@@ -82,6 +116,9 @@ public enum PasswordStrategy {
             case PAN_UPPERCASE_PLUS_DOB_DDMMYYYY -> "PAN + date of birth (DDMMYYYY)";
             case PAN_FIRST4_PLUS_DOB_DDMMYYYY -> "First 4 of PAN + date of birth (DDMMYYYY)";
             case PAN_FIRST5_PLUS_DOB_DDMMYYYY -> "First 5 of PAN + date of birth (DDMMYYYY)";
+            case DOB_DDMM -> "Date of birth (DDMM)";
+            case NAME_FIRST4_UPPER_PLUS_DDMM -> "First 4 letters of name (caps) + DDMM";
+            case NAME_FIRST4_LOWER_PLUS_DDMM -> "First 4 letters of name (lowercase) + DDMM";
             case CUSTOM_SAVED -> "Saved credential";
         };
     }
@@ -93,8 +130,14 @@ public enum PasswordStrategy {
             || this == PAN_FIRST5_PLUS_DOB_DDMMYYYY;
     }
 
+    public boolean needsName() {
+        return this == NAME_FIRST4_UPPER_PLUS_DDMM || this == NAME_FIRST4_LOWER_PLUS_DDMM;
+    }
+
     public boolean needsDob() {
-        return this == DOB_DDMMYYYY || this == DOB_DDMMYY
+        return this == DOB_DDMM || this == NAME_FIRST4_UPPER_PLUS_DDMM
+            || this == NAME_FIRST4_LOWER_PLUS_DDMM
+            || this == DOB_DDMMYYYY || this == DOB_DDMMYY
             || this == PAN_UPPERCASE_PLUS_DOB_DDMMYYYY
             || this == PAN_FIRST4_PLUS_DOB_DDMMYYYY
             || this == PAN_FIRST5_PLUS_DOB_DDMMYYYY;

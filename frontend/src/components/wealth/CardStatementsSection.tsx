@@ -26,6 +26,18 @@ type Filter = 'ALL' | 'DEBITS' | 'CREDITS' | 'ADDED' | 'MISSING';
  * expenses already on record; charges no earlier sync caught are added to expenses from the
  * statement (and can be taken back out). Payments and refunds are listed but never counted.
  */
+// Flags a statement line that is a card-bill payment (money paid TO the card — not income, not
+// spending) or a recurring subscription. Matched on the merchant text the statement gives us.
+const BILL_RE = /(payment (received|thank)|thank you|bbps|bill ?pay|autopay|auto debit|\bneft\b|\bimps\b|\bupi\b.*payment|cc payment|repayment|card payment)/i;
+const SUBSCRIPTION_RE = /(netflix|spotify|prime video|amazon prime|hotstar|jiocinema|sony ?liv|zee5|youtube (premium|music)|google (one|play|youtube)|apple\.com\/bill|itunes|icloud|openai|chatgpt|anthropic|claude\.ai|midjourney|notion|canva|adobe|microsoft 365|office 365|linkedin|github|dropbox|zoom|audible|kindle unlimited|cult\.?fit|gaana|wynk|medium\.com|duolingo|coursera|udemy|swiggy one|zomato gold|times prime|tinder|bumble)/i;
+type LineTag = 'BILL' | 'SUBSCRIPTION' | null;
+function lineTag(l: { merchant: string | null; debit: boolean; evidence: string | null }): LineTag {
+  const text = `${l.merchant ?? ''} ${l.evidence ?? ''}`;
+  if (!l.debit && BILL_RE.test(text)) return 'BILL';
+  if (l.debit && SUBSCRIPTION_RE.test(text)) return 'SUBSCRIPTION';
+  return null;
+}
+
 export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards: CardResponse[]; refreshKey?: number; onFetched?: () => void }) {
   const maskText = useMaskedText();
   const [cardId, setCardId] = useState<number | null>(cards[0]?.id ?? null);
@@ -74,10 +86,11 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
   const locked = useMemo(() => {
     const card = cards.find(c => c.id === cardId);
     if (!card) return [];
-    const own = card.name.toLowerCase().replace(card.issuer.toLowerCase(), '').replace(/\bbank\b/g, '').trim();
+    const issuer = (card.issuer ?? '').toLowerCase();
+    const own = (card.name ?? '').toLowerCase().replace(issuer, '').replace(/\bbank\b/g, '').trim();
     return pending.filter(p => (p.status === 'PASSWORD_FAILED' || p.status === 'NEEDS_PASSWORD')
       && /credit card/i.test(p.subject ?? '')
-      && (own ? (p.subject ?? '').toLowerCase().includes(own) : (p.subject ?? '').toLowerCase().includes(card.issuer.toLowerCase())));
+      && (own ? (p.subject ?? '').toLowerCase().includes(own) : (p.subject ?? '').toLowerCase().includes(issuer)));
   }, [pending, cards, cardId]);
 
   const loadDetail = useCallback(() => {
@@ -108,6 +121,13 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
     if (q && !(l.merchant ?? '').toLowerCase().includes(q.toLowerCase())) return false;
     return true;
   }), [lines, filter, q]);
+
+  const flagged = useMemo(() => {
+    const bills = lines.filter(l => lineTag(l) === 'BILL');
+    const subs = lines.filter(l => lineTag(l) === 'SUBSCRIPTION');
+    return { bills, subs,
+      billTotal: bills.reduce((t, l) => t + l.amount, 0), subTotal: subs.reduce((t, l) => t + l.amount, 0) };
+  }, [lines]);
 
   const byCategory = useMemo(() => {
     const m = new Map<string, number>();
@@ -141,6 +161,19 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
       const added = (r.statement.tally?.added ?? 0) - before;
       setMsg(added > 0 ? `${added} more charge${added > 1 ? 's' : ''} added to expenses.` : 'Everything on this statement is accounted for.');
     } catch { setMsg('Could not re-check this statement.'); }
+    finally { setBusy(null); }
+  };
+
+  const seed = async () => {
+    if (cardId == null || statementId == null) return;
+    setBusy('tally'); setMsg(null);
+    try {
+      const r = (await cardApi.seedStatement(cardId, statementId)).data;
+      setDetail(r);
+      setMsg(r.statement.tally
+        ? `${r.statement.tally.lines} transaction${r.statement.tally.lines === 1 ? '' : 's'} read from the statement; ${r.statement.tally.added} missing from your expenses ${r.statement.tally.added === 1 ? 'was' : 'were'} added.`
+        : 'The earlier read of this statement has no transaction lines to use. Use Full resync on the Data Sync panel to read it again.');
+    } catch { setMsg('Could not read this statement\'s transactions.'); }
     finally { setBusy(null); }
   };
 
@@ -219,10 +252,16 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
           </div>
 
           {!t ? (
-            <p className="text-2xs text-gray-500">
-              This statement was read before transaction lines were kept, so there is nothing to list. Statements read from now on
-              show every line here.
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-2xs text-gray-500">
+                No transactions are listed for this statement yet. Read them from the statement and any charge missing from your
+                expenses is added.
+              </p>
+              <button onClick={seed} disabled={busy === 'tally'} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1">
+                {busy === 'tally' ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} Read transactions from this statement
+              </button>
+              {msg && <div className="text-2xs text-gray-400">{msg}</div>}
+            </div>
           ) : (
             <>
               {(byCategory.length > 0 || topMerchants.length > 0) && (
@@ -266,6 +305,23 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
               </div>
               {msg && <div className="text-2xs text-gray-400">{msg}</div>}
 
+              {(flagged.bills.length > 0 || flagged.subs.length > 0) && (
+                <div className="rounded-lg border border-neutral/30 bg-neutral/5 p-2.5 text-2xs text-gray-400 space-y-1">
+                  {flagged.bills.length > 0 && (
+                    <div>
+                      <span className="pill-info text-2xs mr-1.5">Card bill payment</span>
+                      {flagged.bills.length} payment{flagged.bills.length > 1 ? 's' : ''} toward this card, {maskText(fmtINR2(flagged.billTotal))} in all — money you paid to settle the card, not income or new spending.
+                    </div>
+                  )}
+                  {flagged.subs.length > 0 && (
+                    <div>
+                      <span className="pill-neutral text-2xs mr-1.5">Subscription</span>
+                      {flagged.subs.length} charge{flagged.subs.length > 1 ? 's' : ''} that look like subscriptions, {maskText(fmtINR2(flagged.subTotal))}: {[...new Set(flagged.subs.map(l => l.merchant ?? 'Unknown'))].slice(0, 6).join(', ')}.
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
@@ -287,6 +343,8 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
                             {l.merchant ?? 'Unknown'}
                             {l.category && <span className="text-2xs text-gray-600"> · {l.category}</span>}
                             {l.currency && l.currency !== 'INR' && <span className="text-2xs text-neutral"> · {l.currency}</span>}
+                            {lineTag(l) === 'BILL' && <span className="pill-info text-2xs ml-1.5" title="A payment toward this card's bill — not income and not spending">Card bill payment</span>}
+                            {lineTag(l) === 'SUBSCRIPTION' && <span className="pill-neutral text-2xs ml-1.5" title="Looks like a recurring subscription">Subscription</span>}
                           </td>
                           <td className={`text-right font-mono whitespace-nowrap ${l.debit ? 'text-gray-200' : 'text-bull'}`}>
                             {!l.debit && <ArrowDownLeft size={10} className="inline mr-0.5" />}{maskText(fmtINR2(l.amount))}

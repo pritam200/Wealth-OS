@@ -30,6 +30,9 @@ spring:
       minimum-idle: 2
       connection-timeout: 30000
       keepalive-time: 120000
+      # Neon closes idle connections; retire ours first so none is handed out already dead.
+      max-lifetime: 600000
+      idle-timeout: 300000
 
   jpa:
     hibernate:

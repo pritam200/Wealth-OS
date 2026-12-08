@@ -268,7 +268,7 @@ function CardBenefitsExplorer({ catalog, ownedNames, onAdd }:
   const filtered = catalog.filter(c => {
     if (!search) return true;
     const s = search.toLowerCase();
-    return c.name.toLowerCase().includes(s) || c.issuer.toLowerCase().includes(s) || c.bestFor?.toLowerCase().includes(s);
+    return (c.name ?? '').toLowerCase().includes(s) || (c.issuer ?? '').toLowerCase().includes(s) || !!c.bestFor?.toLowerCase().includes(s);
   });
 
   const grouped = filtered.reduce((acc, c) => {

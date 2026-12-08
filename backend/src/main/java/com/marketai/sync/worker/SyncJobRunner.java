@@ -174,7 +174,7 @@ public class SyncJobRunner {
             // Documented recovery for an aged-out historyId is a full sync. Anything else
             // would skip every message between the stale mark and now.
             log.info("Incremental sync unusable for user {} ({}) — running full sync", userId, delta.getReason());
-            return runFull(userId, "14d");
+            return runFull(userId, "60d"); // watermark may be weeks old; dedupe makes a wide rescan safe
         }
 
         List<String> ids = delta.getAddedMessageIds();

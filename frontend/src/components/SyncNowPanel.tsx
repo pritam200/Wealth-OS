@@ -1,5 +1,7 @@
-import { RefreshCw, CheckCircle2, AlertTriangle, Clock } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { RefreshCw, CheckCircle2, AlertTriangle, Clock, Mail } from 'lucide-react';
 import { useSyncJob } from '../hooks/useSyncJob';
+import { gmailApi } from '../api/gmail';
 
 /**
  * Queues a sync and shows its real progress.
@@ -10,6 +12,28 @@ import { useSyncJob } from '../hooks/useSyncJob';
  */
 export function SyncNowPanel({ onFinished }: { onFinished?: () => void }) {
   const { job, error, running, progress, start } = useSyncJob(() => onFinished?.());
+  const [needsReconnect, setNeedsReconnect] = useState(false);
+  const [reconnectMsg, setReconnectMsg] = useState('');
+
+  // Google rejects an expired/revoked token with "token expired ... reconnect"; only signing in
+  // again fixes it, so offer that right where the failure is shown.
+  const tokenDead = needsReconnect || /token expired|reconnect|invalid_grant/i.test(`${error} ${job?.lastError ?? ''}`);
+
+  useEffect(() => {
+    gmailApi.getStatus().then(({ data }) => setNeedsReconnect(!!data.needsReconnect)).catch(() => {});
+  }, [job?.status]);
+
+  const reconnect = async () => {
+    setReconnectMsg('');
+    try {
+      const { data } = await gmailApi.getAuthUrl();
+      if (data.error) { setReconnectMsg(data.error); return; }
+      window.open(data.url, '_blank', 'width=500,height=600');
+      setReconnectMsg('Finish signing in in the popup, then click "Sync new mail".');
+    } catch {
+      setReconnectMsg('Could not reach the backend to start Google sign-in.');
+    }
+  };
 
   const statusPill = () => {
     if (!job) return null;
@@ -35,6 +59,10 @@ export function SyncNowPanel({ onFinished }: { onFinished?: () => void }) {
         </div>
         <div className="flex items-center gap-1.5">
           {statusPill()}
+          <button onClick={reconnect} className="btn-secondary text-xs flex items-center gap-1"
+                  title="Sign in to Google again to replace the stored Gmail token (keeps your data)">
+            <Mail size={12} /> Reconnect Gmail
+          </button>
           <button onClick={() => start()} disabled={running} className="btn-primary text-xs">
             {running ? 'Syncing…' : 'Sync new mail'}
           </button>
@@ -72,6 +100,14 @@ export function SyncNowPanel({ onFinished }: { onFinished?: () => void }) {
           Retry <span className="font-mono tabular-nums">{job.attempts}</span> — a previous attempt failed and was requeued.
         </p>
       )}
+
+      {tokenDead && (
+        <p className="text-xs text-bear mt-2 flex items-start gap-1.5">
+          <AlertTriangle size={12} className="shrink-0 mt-0.5" />
+          Google has expired or revoked Gmail access, so no new mail can be read. Click “Reconnect Gmail” — your data is kept.
+        </p>
+      )}
+      {reconnectMsg && <p className="text-2xs text-gray-500 mt-1">{reconnectMsg}</p>}
 
       {error && (
         <p className="text-2xs text-bear mt-2 flex items-start gap-1.5">

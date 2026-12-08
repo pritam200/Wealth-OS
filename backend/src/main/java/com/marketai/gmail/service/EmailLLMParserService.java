@@ -99,6 +99,8 @@ public class EmailLLMParserService {
     private LearnedTemplateService learnedTemplates;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DepositoryMovementService depositoryMovements;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.scheduled.service.SipNoticeRecorder sipNoticeRecorder;
 
     private static final TransactionFingerprinter FINGERPRINTER = new TransactionFingerprinter();
 
@@ -236,6 +238,11 @@ public class EmailLLMParserService {
                 PasswordStrategy.PAN_FIRST4_PLUS_DOB_DDMMYYYY;
             case "PAN_FIRST5_DOB", "PAN_FIRST5_PLUS_DOB_DDMMYYYY" ->
                 PasswordStrategy.PAN_FIRST5_PLUS_DOB_DDMMYYYY;
+            case "DOB_DDMM" -> PasswordStrategy.DOB_DDMM;
+            case "NAME_FIRST4_DDMM", "NAME_FIRST4_UPPER_DDMM", "NAME_FIRST4_UPPER_PLUS_DDMM" ->
+                PasswordStrategy.NAME_FIRST4_UPPER_PLUS_DDMM;
+            case "NAME_FIRST4_LOWER_DDMM", "NAME_FIRST4_LOWER_PLUS_DDMM" ->
+                PasswordStrategy.NAME_FIRST4_LOWER_PLUS_DDMM;
             default -> null; // USER_DEFINED, UNKNOWN, or anything unrecognised
         };
     }
@@ -457,6 +464,23 @@ public class EmailLLMParserService {
         String statementProvider = classification != null && classification.statementProvider() != null
             ? classification.statementProvider() : domain;
         boolean exchangeTradeAlert = isExchangeTradeAlert(domain, subject);
+
+        // A "your SIP is due" notice states no completed transaction, so the extractor finds nothing
+        // in it, but it names the fund, amount and due date: that is a scheduled investment.
+        if (!src.isDocument() && !senderBlocked && sipNoticeRecorder != null) {
+            var notice = com.marketai.scheduled.service.SipNoticeParser.parse(sourceText);
+            if (notice.isPresent()) {
+                try {
+                    var created = sipNoticeRecorder.record(userId, notice.get());
+                    return Result.builder().outcome(Outcome.NOT_FINANCIAL)
+                        .detail(created.isPresent()
+                            ? "SIP schedule registered from this notice: " + created.get()
+                            : "SIP due notice — the schedule for this fund is already registered").build();
+                } catch (RuntimeException e) {
+                    log.warn("Could not register a SIP schedule from {}: {}", gmailMessageId, e.getMessage());
+                }
+            }
+        }
 
         // A bank's offers, reminders and notices that state no amount at all are recognised here,
         // so they never reach the extractor; anything stating an amount still does.
@@ -1072,6 +1096,23 @@ public class EmailLLMParserService {
         pe.setExtractionConfidence(confidence);
         pe.setOccurrenceInSource(occurrences.merge(occurrenceKey(pe), 1, Integer::sum) - 1);
         return pe;
+    }
+
+    /** The statement lines an earlier read held (grounded in the text), for a statement kept without them. */
+    public List<com.marketai.card.service.CardStatementFacts.Line> recoverCardStatementLines(List<String> modelOutputs, String sourceText) {
+        JsonNode node = null;
+        List<JsonNode> txns = new ArrayList<>();
+        for (String out : modelOutputs) {
+            Optional<JsonNode> root = json.parse(out);
+            if (root.isEmpty()) continue;
+            JsonNode cs = root.get().get("card_statement");
+            if (node == null && cs != null && cs.isObject()) node = cs;
+            JsonNode t = root.get().get("transactions");
+            if (t != null && t.isArray()) t.forEach(txns::add);
+        }
+        if (node == null) return List.of();
+        var f = cardStatementFacts(node, txns, sourceText);
+        return f == null ? List.of() : f.lines();
     }
 
     public boolean recoverCardStatement(Long userId, String gmailMessageId, List<String> modelOutputs, String sourceText) {
@@ -1761,6 +1802,14 @@ public class EmailLLMParserService {
                 return Extraction.noMoneyMoved(INVESTMENT_MONEY_REASON);
             }
             String resolvedMerchant = merchant != null ? merchant : SpendCategorizer.extractMerchant(lineText);
+            // A debit whose payee could not be read and that matched no category could be a
+            // transfer to the user's own account, a fund purchase or a card bill. Counting it as
+            // spend inflated the month's expenses, so the user is asked instead.
+            if (category == ExpenseCategory.UNCATEGORIZED
+                    && (resolvedMerchant == null || resolvedMerchant.isBlank())) {
+                return Extraction.review("A debit of ₹" + amount.toPlainString()
+                    + " with no readable payee — confirm whether it is spending, a transfer or an investment.");
+            }
             return Extraction.ok(ParsedEmail.builder()
                 .type(ParsedEmail.Type.EXPENSE)
                 .category(category.getLabel())

@@ -31,6 +31,7 @@ public class CardStatementController {
     private final com.marketai.card.repository.CardStatementLineRepository lineRepository;
     private final com.marketai.card.service.CardStatementTallyService tallyService;
     private final com.marketai.expense.repository.ExpenseRepository expenseRepository;
+    private final com.marketai.gmail.service.CardStatementRecovery statementRecovery;
 
     @GetMapping("/statements")
     public ResponseEntity<List<StatementResponse>> statements(@AuthenticationPrincipal User user,
@@ -57,6 +58,22 @@ public class CardStatementController {
     }
 
     /** Re-checks the statement's still-missing lines against expenses, adding any no sync caught. */
+    /**
+     * Fills in the transactions of a statement that was kept without them, from the earlier read
+     * of that statement (no new model call), and tallies them against expenses. Lines already
+     * stored are never duplicated.
+     */
+    @PostMapping("/statements/{statementId}/seed")
+    public ResponseEntity<StatementDetail> seed(@AuthenticationPrincipal User user, @PathVariable Long cardId,
+                                                @PathVariable Long statementId) {
+        CardStatement st = requireStatement(user.getId(), cardId, statementId);
+        if (lineRepository.findByStatementIdOrderByTxnDateAscIdAsc(st.getId()).isEmpty()) {
+            var card = cardRepository.findByIdAndUserId(cardId, user.getId()).orElseThrow();
+            statementRecovery.seedLines(user.getId(), st, card, tallyService);
+        }
+        return ResponseEntity.ok(detail(st));
+    }
+
     @PostMapping("/statements/{statementId}/tally")
     public ResponseEntity<StatementDetail> tally(@AuthenticationPrincipal User user, @PathVariable Long cardId,
                                                  @PathVariable Long statementId) {

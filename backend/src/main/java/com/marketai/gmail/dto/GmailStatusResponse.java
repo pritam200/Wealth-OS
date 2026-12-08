@@ -10,4 +10,6 @@ public class GmailStatusResponse {
     private String connectedEmail;
     private LocalDateTime lastSyncAt;
     private long importedCount;
+    /** Google rejected the stored refresh token (expired/revoked); the user must reconnect. */
+    private boolean needsReconnect;
 }

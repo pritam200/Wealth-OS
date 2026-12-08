@@ -165,7 +165,7 @@ public class PdfImportService {
         }
         // Statements with no known password format get one model read of their email, here in the
         // background rather than in the page request.
-        backfillHints(userId, locked.stream().filter(p -> p.getPasswordHint() == null).toList(), true);
+        backfillHints(userId, locked.stream().filter(p -> p.getPasswordHint() == null || "PASSWORD_FAILED".equals(p.getStatus())).toList(), true);
         int unlocked = 0;
         for (PendingPdf pdf : locked) {
             if (pdf.getProviderKey() == null && !"NEEDS_OCR".equals(pdf.getStatus())) continue;
@@ -304,7 +304,8 @@ public class PdfImportService {
         return true;
     }
 
-    @Transactional
+    // Not @Transactional: downloads, calls the LLM and imports; a transaction held open across that
+    // can lose its connection and roll back booked work. Each repository call commits itself.
     public void tryAutoUnlock(Long userId, PendingPdf pdf) {
         if (settleIfExchangeAlert(userId, pdf)) return;
         // 0. Many statements and contract notes are not encrypted at all. They used to sit in
@@ -345,7 +346,10 @@ public class PdfImportService {
         if (saved == null && pdf.getPasswordHint() != null && pdf.getPasswordHint().toLowerCase().contains("pan")) {
             List<SavedPdfPassword> allPasswords = savedPasswordRepo.findByUserIdOrderByUpdatedAtDescCreatedAtDesc(userId);
             for (SavedPdfPassword sp : allPasswords) {
-                if (sp.getPasswordHint() != null && sp.getPasswordHint().toLowerCase().contains("pan")) {
+                // Only the SAME format may be borrowed. A bare "contains pan" test lent a plain-PAN
+                // password to statements that use PAN-first-4 + date of birth, or name + DDMM,
+                // so every one of them failed once per sweep for nothing.
+                if (sp.getPasswordHint() != null && sp.getPasswordHint().trim().equalsIgnoreCase(pdf.getPasswordHint().trim())) {
                     saved = sp;
                     log.info("Hint-based password sharing: using {} password (hint: {}) for {}", sp.getProviderKey(), sp.getPasswordHint(), pdf.getProviderKey());
                     break;
@@ -388,8 +392,9 @@ public class PdfImportService {
                 String password;
                 try { password = passwordCipher.decrypt(candidate.getEncryptedPassword()); }
                 catch (Exception e) {
-                    log.warn("Deleting corrupted saved password for provider {} (encryption key changed): {}", candidate.getProviderKey(), e.getMessage());
-                    savedPasswordRepo.delete(candidate);
+                    // Never delete: a missing or changed PDF_PASSWORD_ENC_KEY would otherwise wipe every
+                    // saved password. Skip it; it becomes readable again once the key is restored.
+                    log.warn("Cannot decrypt saved password for provider {} (encryption key changed?) — keeping it: {}", candidate.getProviderKey(), e.getMessage());
                     continue;
                 }
 
@@ -536,7 +541,8 @@ public class PdfImportService {
             + "correct, or enter the password once to save it for this provider.";
     }
 
-    @Transactional
+    // Not @Transactional: downloads, calls the LLM and imports; a transaction held open across that
+    // can lose its connection and roll back booked work. Each repository call commits itself.
     public PdfUnlockResult unlock(Long userId, Long pendingId, String password) {
         // Null preserves the historical behaviour of saving on success, so existing callers
         // are unaffected. A caller that passes FALSE is declining explicitly.

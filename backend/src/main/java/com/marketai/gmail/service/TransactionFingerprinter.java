@@ -20,7 +20,20 @@ import java.time.LocalDate;
 @Component
 public class TransactionFingerprinter {
 
+    /** Fingerprint with the symbol reduced to its base, so "BSE", "BSE.NS" and "bse.bo" agree. */
     public String fingerprint(ParsedEmail pe) {
+        return fingerprint(pe, true);
+    }
+
+    /**
+     * The hash as it was computed before symbols were normalised. Rows already stored carry
+     * this value, so the importer checks it too and keeps matching them.
+     */
+    public String legacyFingerprint(ParsedEmail pe) {
+        return fingerprint(pe, false);
+    }
+
+    private String fingerprint(ParsedEmail pe, boolean canonicalSymbol) {
         StringBuilder sb = new StringBuilder();
         sb.append(pe.getType() != null ? pe.getType().name() : "UNKNOWN");
         // The transaction's own date, under whichever field the parser populated for this type.
@@ -31,7 +44,7 @@ public class TransactionFingerprinter {
         sb.append('|').append(norm(pe.getMonthlyAmount()));
         sb.append('|').append(norm(pe.getUnits()));
         sb.append('|').append(pe.getQuantity() != null ? pe.getQuantity().toString() : "");
-        sb.append('|').append(key(pe.getSymbol()));
+        sb.append('|').append(canonicalSymbol ? symbolKey(pe.getSymbol()) : key(pe.getSymbol()));
         sb.append('|').append(key(pe.getFolio()));
         sb.append('|').append(key(pe.getFundName()));
         sb.append('|').append(key(pe.getBank()));
@@ -94,6 +107,12 @@ public class TransactionFingerprinter {
     // Case/whitespace-insensitive so "HDFC Bank" and "hdfc  bank" don't fingerprint differently.
     private static String key(String s) {
         return s == null ? "" : s.trim().toLowerCase().replaceAll("\\s+", " ");
+    }
+
+    // Exchange suffixes name the venue, not the security, and different parsers add or drop them.
+    private static String symbolKey(String s) {
+        String k = key(s);
+        return k.replaceFirst("\\.(ns|bo|nse|bse)$", "");
     }
 
     private static String sha256(String input) {

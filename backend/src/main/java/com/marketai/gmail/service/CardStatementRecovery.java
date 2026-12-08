@@ -84,4 +84,31 @@ public class CardStatementRecovery {
             return false;
         }
     }
+
+    /**
+     * Reads the transaction lines of a statement already on file that kept none, from the
+     * earlier read in the audit trail (no new model call), and tallies them against expenses.
+     * @return how many lines were stored; 0 when the earlier read has none to give
+     */
+    public int seedLines(Long userId, com.marketai.card.entity.CardStatement st, com.marketai.card.entity.CreditCard card,
+                         com.marketai.card.service.CardStatementTallyService tally) {
+        String ref = st.getSourceEmailId();
+        if (ref == null) return 0;
+        List<Map<String, Object>> parts = jdbc.queryForList(
+            "select prompt, raw_output from ai_audit_trail where user_id = ? and reference_id = ? and task = ?"
+            + " and raw_output is not null order by created_at", userId, ref, TASK);
+        Set<String> chunks = new LinkedHashSet<>();
+        List<String> outputs = new ArrayList<>();
+        for (Map<String, Object> p : parts) {
+            String prompt = (String) p.get("prompt");
+            if (prompt != null) {
+                int body = prompt.indexOf("\n\n");
+                chunks.add(body >= 0 ? prompt.substring(body + 2) : prompt);
+            }
+            outputs.add((String) p.get("raw_output"));
+        }
+        var lines = parser.recoverCardStatementLines(outputs, String.join("\n", chunks));
+        if (lines.isEmpty()) return 0;
+        return tally.recordAndTally(st, card, lines).lines();
+    }
 }

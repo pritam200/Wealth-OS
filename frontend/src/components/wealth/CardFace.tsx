@@ -44,9 +44,9 @@ const BY_ISSUER: Record<string, Theme> = {
 
 const FALLBACK: Theme = { bg: 'linear-gradient(135deg,#334155 0%,#1e293b 60%,#0f172a 100%)', ink: '#f1f5f9', accent: '#94a3b8' };
 
-function themeFor(name: string, issuer: string): Theme {
-  for (const [re, t] of BY_NAME) if (re.test(name)) return t;
-  return BY_ISSUER[issuer] ?? FALLBACK;
+function themeFor(name: string | null, issuer: string | null): Theme {
+  for (const [re, t] of BY_NAME) if (re.test(name ?? '')) return t;
+  return BY_ISSUER[issuer ?? ''] ?? FALLBACK;
 }
 
 function Chip() {
@@ -73,7 +73,7 @@ function Contactless({ color }: { color: string }) {
 
 /** The network as a plain mark — two overlapping circles for Mastercard, a wordmark otherwise. */
 function NetworkMark({ network, ink }: { network: string; ink: string }) {
-  const n = network.toLowerCase();
+  const n = (network ?? '').toLowerCase();
   if (n.includes('master')) {
     return (
       <svg width="40" height="25" viewBox="0 0 40 25" aria-label="Mastercard">
@@ -81,7 +81,7 @@ function NetworkMark({ network, ink }: { network: string; ink: string }) {
       </svg>
     );
   }
-  const label = n.includes('visa') ? 'VISA' : n.includes('rupay') ? 'RuPay' : n.includes('amex') ? 'AMEX' : n.includes('diners') ? 'Diners Club' : network;
+  const label = n.includes('visa') ? 'VISA' : n.includes('rupay') ? 'RuPay' : n.includes('amex') ? 'AMEX' : n.includes('diners') ? 'Diners Club' : (network ?? '');
   return <span style={{ color: ink }} className={`font-bold tracking-wide ${n.includes('visa') ? 'italic text-lg' : 'text-xs'}`}>{label}</span>;
 }
 
