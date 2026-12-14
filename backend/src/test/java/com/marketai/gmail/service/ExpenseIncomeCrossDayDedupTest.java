@@ -292,4 +292,44 @@ class ExpenseIncomeCrossDayDedupTest {
         assertThat(incomes).containsExactly(byHand);
         assertThat(byHand.getSourceEmailId()).isEqualTo("salary-1");
     }
+
+    @Test
+    @DisplayName("a debit the bank gave no payee for is booked and tagged needs_category")
+    void noPayeeDebitCarriesTheTag() throws Exception {
+        ParsedEmail pe = expense("Payee not stated", "4000.00", DAY, 0).toBuilder().category("Uncategorized").needsCategory(true).build();
+
+        importAll("msg-np", pe);
+
+        assertThat(expenses).singleElement().satisfies(e -> assertThat(e.getNote()).contains("[needs_category]"));
+    }
+
+    @Test
+    @DisplayName("a second source for the same payment names the record it duplicates")
+    void duplicateNamesTheExistingRecord() throws Exception {
+        importAll("msg-a", expense("Airtel", "590.00", DAY, 0));
+        expenses.get(0).setId(812L);
+
+        assertThatThrownBy(() -> importAll("msg-b", expense("Airtel Payments", "590.00", DAY, 0)))
+            .isInstanceOf(ImportRejectedException.class)
+            .hasMessageContaining("(expense #812)");
+    }
+
+    @Test
+    @DisplayName("an FD payout with no deposit tracked is held, then booked as a credit kept out of income once assumed")
+    void untrackedFdPayout() throws Exception {
+        ParsedEmail payout = ParsedEmail.builder().type(ParsedEmail.Type.DEPOSIT_CLOSE).bank("SBI").instrumentKind("FD")
+            .amount(new BigDecimal("150000.00")).tradeDate(DAY).sourceDescription("FD payout ₹150000 from SBI").build();
+
+        assertThatThrownBy(() -> importer.importParsedEmail(USER, new User(), payout, "msg-fd"))
+            .isInstanceOf(ImportRejectedException.class).hasMessageContaining("no open fixed deposit");
+        assertThat(incomes).isEmpty();
+
+        importer.importParsedEmail(USER, new User(), payout.toBuilder().assumeOpening(true).build(), "msg-fd");
+
+        assertThat(incomes).singleElement().satisfies(i -> {
+            assertThat(i.getSource()).isEqualTo(com.marketai.income.entity.IncomeSource.UNMATCHED_SALE);
+            assertThat(i.getAmount()).isEqualByComparingTo("150000.00");
+            assertThat(i.getNote()).contains("[fd_maturity]");
+        });
+    }
 }

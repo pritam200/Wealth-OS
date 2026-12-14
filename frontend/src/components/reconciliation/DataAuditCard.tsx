@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Database, Download, ShieldAlert } from 'lucide-react';
 import { reconciliationApi } from '../../api/reconciliation';
 import type { AuditClass, AuditFinding, BackupInfo, DataAuditReport } from '../../api/reconciliation';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 }).format(n || 0);
@@ -77,11 +78,15 @@ export function DataAuditCard() {
     } catch { setError('The backup could not be downloaded.'); }
   };
 
+  const confirm = useConfirm();
   const rebuild = async () => {
     if (!usableBackup || !report) return;
     const remove = report.findings.filter(f => selected.has(key(f))).map(f => ({ entity: f.entity, id: f.id }));
-    const ok = window.confirm(`Remove ${remove.length} duplicate or misread record(s) and re-derive holdings from their trades?\n\n`
-      + `Backup ${usableBackup.id} (${new Date(usableBackup.createdAt).toLocaleString('en-IN')}) will be used and can't be reused.`);
+    const ok = await confirm({
+      title: `Remove ${remove.length} duplicate or misread record(s)?`,
+      description: `Holdings are re-derived from their trades. Backup ${usableBackup.id} (${new Date(usableBackup.createdAt).toLocaleString('en-IN')}) will be used and can't be reused.`,
+      confirmLabel: 'Remove and rebuild',
+    });
     if (!ok) return;
     setBusy(true); setMessage(null); setError(null);
     try {
@@ -105,7 +110,7 @@ export function DataAuditCard() {
 
   return (
     <div className="card space-y-3">
-      <h2 className="text-sm font-bold text-ink flex items-center gap-2"><Database size={14} /> Existing data audit</h2>
+      <h2 className="text-sm font-bold text-ink flex items-center gap-2"><span className="icon-badge icon-badge-sm tone-indigo" aria-hidden><Database size={16} /></span> Existing data audit</h2>
       <p className="text-2xs text-gray-500">
         Every stored record, checked against its source and the records around it. Read-only — nothing here changes your data
         unless you take a backup and confirm a rebuild below.
@@ -159,13 +164,13 @@ export function DataAuditCard() {
           <button onClick={takeBackup} disabled={busy} className="btn-secondary text-xs">Take backup</button>
           {usableBackup && (
             <button onClick={() => download(usableBackup.id)} className="btn-ghost text-xs flex items-center gap-1">
-              <Download size={11} /> Download backup {usableBackup.id}
+              <Download size={16} /> Download backup {usableBackup.id}
             </button>
           )}
           <button onClick={rebuild} disabled={busy || !usableBackup}
             className="btn-primary text-xs flex items-center gap-1 ml-auto"
             title={usableBackup ? '' : 'Take a backup first'}>
-            <ShieldAlert size={11} /> Rebuild{selected.size > 0 ? ` and remove ${selected.size}` : ''}
+            <ShieldAlert size={16} /> Rebuild{selected.size > 0 ? ` and remove ${selected.size}` : ''}
           </button>
         </div>
         <p className="text-2xs text-gray-600">

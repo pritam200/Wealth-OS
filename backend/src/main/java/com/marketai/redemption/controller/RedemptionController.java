@@ -2,6 +2,7 @@ package com.marketai.redemption.controller;
 
 import com.marketai.auth.entity.User;
 import com.marketai.redemption.dto.DeploymentPlan;
+import com.marketai.redemption.dto.PurchaseFunding;
 import com.marketai.redemption.dto.ReinvestmentRequest;
 import com.marketai.redemption.entity.MfRedemption;
 import com.marketai.redemption.service.RedemptionService;
@@ -29,10 +30,17 @@ public class RedemptionController {
         return ResponseEntity.ok(redemptionService.getDeploymentPlan(user.getId(), id));
     }
 
+    /** Every redemption that paid for one purchase in the ledger, and how much of it each one paid. */
+    @GetMapping("/funding/purchases/{transactionId}")
+    public ResponseEntity<List<PurchaseFunding>> fundingForPurchase(
+            @AuthenticationPrincipal User user, @PathVariable Long transactionId) {
+        return ResponseEntity.ok(redemptionService.fundingForPurchase(user.getId(), transactionId));
+    }
+
     @PostMapping("/{id}/reinvestments")
     public ResponseEntity<MfRedemption> recordReinvestment(
             @AuthenticationPrincipal User user, @PathVariable Long id, @RequestBody @jakarta.validation.Valid ReinvestmentRequest req) {
         return ResponseEntity.ok(redemptionService.recordReinvestment(
-            user.getId(), id, req.getAmount(), req.getDate(), req.getTargetFund(), req.getNote()));
+            user.getId(), id, req.getAmount(), req.getDate(), req.getTargetFund(), req.getNote(), req.getTransactionId()));
     }
 }

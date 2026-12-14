@@ -54,6 +54,8 @@ public interface ExpenseRepository extends JpaRepository<Expense, Long> {
 
     java.util.Optional<Expense> findByIdAndUserId(Long id, Long userId);
 
+    List<Expense> findByIdInAndUserId(java.util.Collection<Long> ids, Long userId);
+
     /**
      * Whether this exact email has already produced an expense row — checked directly, not by
      * scanning same-day rows. A parser that couldn't extract a transaction date falls back to

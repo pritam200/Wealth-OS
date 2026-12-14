@@ -50,6 +50,10 @@ public final class NumberGuard {
             if (f.asOf() != null) a.addAll(figures(f.asOf()));
         }
         for (Evidence e : evidence) {
+            if (e == null) continue;
+            // Only primary / reliable / curated evidence feeds may whitelist numeric figures.
+            // Raw WEB search snippets or UNVERIFIED social/blog text must never bypass NumberGuard.
+            if ("WEB".equalsIgnoreCase(e.kind()) || "UNVERIFIED".equalsIgnoreCase(e.tier())) continue;
             if (e.title() != null) a.addAll(figures(e.title()));
             if (e.detail() != null) a.addAll(figures(e.detail()));
         }

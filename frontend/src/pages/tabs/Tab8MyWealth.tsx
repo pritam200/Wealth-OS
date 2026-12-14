@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { UploadCloud, Wallet } from 'lucide-react';
 import { BulkImportModal } from '../../components/BulkImportModal';
 import { DividendSection } from '../../components/wealth/DividendSection';
@@ -13,86 +13,81 @@ import { WealthCalculator } from '../../components/wealth/WealthCalculator';
 import { CashAccountsSection } from '../../components/wealth/CashAccountsSection';
 import { ChunkRebalancingTracker } from '../../components/wealth/ChunkRebalancingTracker';
 import { ConcentrationRiskCard } from '../../components/wealth/ConcentrationRiskCard';
-import { trackingApi } from '../../api/tracking';
-import type { TrackingSummary } from '../../api/tracking';
-import { wealthApi } from '../../api/wealth';
-import type { PortfolioContext } from '../../api/wealth';
+import { useCachedQuery } from '../../data/useCachedQuery';
+import { Q } from '../../data/queries';
 import { PortfolioSection, NetWorthBar } from './Tab7RiskMatrix';
 import { LoadFailure } from '../../components/shared/LoadFailure';
+import { StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
+import { Button } from '../../components/shared/Button';
+import { SectionHeader } from '../../components/shared/SectionHeader';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 /* ─────────────────────────────────────────────────────────────
    MAIN TAB — MY WEALTH
 ───────────────────────────────────────────────────────────── */
 export function Tab8MyWealth() {
-  const [summary, setSummary] = useState<TrackingSummary | null>(null);
-  const [wealth, setWealth] = useState<PortfolioContext | null>(null);
   const [showImport, setShowImport] = useState(false);
 
   // Both loads used to swallow their error, leaving wealth null — which renders a net worth of
   // ₹0 and silently hides the trend chart, indistinguishable from a genuinely empty account.
-  const [failed, setFailed] = useState(false);
-  const loadSummary = useCallback(async () => {
-    let anyFailed = false;
-    try { const { data } = await trackingApi.getSummary(); setSummary(data); } catch { anyFailed = true; }
-    try { const { data } = await wealthApi.getSummary(); setWealth(data); } catch { anyFailed = true; }
-    setFailed(anyFailed);
-  }, []);
-
-  useEffect(() => { loadSummary(); }, [loadSummary]);
+  // Cached: coming back shows the last figures immediately and refreshes them behind the page.
+  const trackingQ = useCachedQuery(Q.trackingSummary.key, Q.trackingSummary.fetch);
+  const wealthQ = useCachedQuery(Q.wealthSummary.key, Q.wealthSummary.fetch);
+  const summary = trackingQ.data;
+  const wealth = wealthQ.data;
+  const failed = trackingQ.error !== null || wealthQ.error !== null;
+  const reloadTracking = trackingQ.reload;
+  const reloadWealth = wealthQ.reload;
+  const loadSummary = useCallback(() => { void reloadTracking(); void reloadWealth(); }, [reloadTracking, reloadWealth]);
 
   const totalAssets = wealth?.totalAssets ?? 0;
 
   return (
-    <div className="space-y-5">
+    <TabWorkspace className="!space-y-5">
       {showImport && (
         <BulkImportModal
           onClose={() => setShowImport(false)}
           onDone={() => { loadSummary(); setShowImport(false); }}
         />
       )}
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-bull/10 border border-bull/25 flex items-center justify-center text-bull shrink-0">
-            <Wallet size={20} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">My Wealth</h2>
-            <p className="text-gray-500 text-xs">What you own and owe, by asset class — cash, equity, funds, deposits and liabilities</p>
-          </div>
-        </div>
-        <button
-          onClick={() => setShowImport(true)}
-          className="btn-secondary flex items-center gap-1.5 text-sm"
-        >
-          <UploadCloud size={14} /> Bulk Import
-        </button>
+      <PageHeader art="wealth" Icon={Wallet} title="My Wealth" subtitle="Everything you own and owe: cash, deposits, investments, loans and insurance" />
+      <StickyToolbar
+        title="My Wealth"
+        actions={<Button size="sm" Icon={UploadCloud} onClick={() => setShowImport(true)}>Bulk import</Button>}
+        below={<SectionNav embedded items={PAGE_ANCHORS[8]} />}
+      />
+
+      <div id="wealth-networth" className="scroll-mt-anchor space-y-5">
+        {failed
+          ? <LoadFailure what="your wealth summary" onRetry={loadSummary} />
+          : <NetWorthBar wealth={wealth} emi={summary?.totalMonthlyEmi ?? 0} />}
+
+        {!failed && totalAssets > 0 && <NetWorthTrend />}
       </div>
-
-      {failed
-        ? <LoadFailure what="your wealth summary" onRetry={loadSummary} />
-        : <NetWorthBar wealth={wealth} emi={summary?.totalMonthlyEmi ?? 0} />}
-
-      {!failed && totalAssets > 0 && <NetWorthTrend />}
 
       {/* Asset breakdown — what you own, by class. Kept separate from the transaction
           ledger below it, which is the record of how it got that way. */}
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Liquid Assets</h3>
+      <div id="wealth-liquid" className="scroll-mt-anchor">
+        <SectionHeader title="Liquid Assets" description="Cash accounts and rebalancing buckets" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <CashAccountsSection />
           <ChunkRebalancingTracker />
         </div>
       </div>
 
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Equity &amp; Funds</h3>
+      <div id="wealth-equity" className="scroll-mt-anchor">
+        <SectionHeader title="Equity &amp; Funds" description="Stocks and mutual funds you hold" />
         <PortfolioSection onValues={() => {}} />
       </div>
 
-      <ConcentrationRiskCard />
+      <div id="wealth-concentration" className="scroll-mt-anchor">
+        <ConcentrationRiskCard />
+      </div>
 
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Fixed Income &amp; Retirement</h3>
+      <div id="wealth-fixed" className="scroll-mt-anchor">
+        <SectionHeader title="Fixed Income &amp; Retirement" description="Deposits and provident fund" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <FDSection onRefresh={loadSummary} />
           <RDSection onRefresh={loadSummary} />
@@ -100,8 +95,8 @@ export function Tab8MyWealth() {
         </div>
       </div>
 
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Other Assets &amp; Liabilities</h3>
+      <div id="wealth-other" className="scroll-mt-anchor">
+        <SectionHeader title="Other Assets &amp; Liabilities" description="Property, loans and insurance" />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <OtherAssetsSection onRefresh={loadSummary} />
           <LoanSection onRefresh={loadSummary} />
@@ -109,15 +104,15 @@ export function Tab8MyWealth() {
         </div>
       </div>
 
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Passive Income</h3>
+      <div id="wealth-income" className="scroll-mt-anchor">
+        <SectionHeader title="Passive Income" description="Dividends received" />
         <DividendSection />
       </div>
 
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Wealth Projections</h3>
+      <div id="wealth-projections" className="scroll-mt-anchor">
+        <SectionHeader title="Wealth Projections" description="What your savings could grow into" />
         <WealthCalculator />
       </div>
-    </div>
+    </TabWorkspace>
   );
 }

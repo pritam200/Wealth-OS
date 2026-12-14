@@ -1,5 +1,7 @@
 package com.marketai.card.dto;
 
+import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import lombok.*;
 import java.math.BigDecimal;
 import java.util.List;
@@ -13,11 +15,15 @@ public class CardDtos {
         private String issuer;
         private String network;
         private String lastFour;
+        @PositiveOrZero
         private BigDecimal annualFee;
+        @PositiveOrZero
         private Integer pointsBalance;
+        @PositiveOrZero
         private BigDecimal pointValue;
         private Integer billingDay;
         private Integer dueDay;
+        @PositiveOrZero
         private BigDecimal creditLimit;
         private String benefits;
         private String bestFor;
@@ -51,6 +57,7 @@ public class CardDtos {
     @Data
     public static class RecommendRequest {
         private String category;
+        @PositiveOrZero
         private BigDecimal amount;
         private String merchant; // optional free text
     }
@@ -82,7 +89,9 @@ public class CardDtos {
 
     @Data
     public static class RewardEntryRequest {
+        @Positive
         private Integer points;
+        @PositiveOrZero
         private BigDecimal monetaryValue;
         private java.time.LocalDate date;
         private String note;

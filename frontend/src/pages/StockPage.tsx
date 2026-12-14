@@ -6,6 +6,7 @@ import { recommendationApi, isInsufficient, NON_CALL_LABEL, PENDING_RETRY_MS } f
 import type { AnalystAssessment } from '../api/analyst';
 import { AiCopilot } from '../components/ai/AiCopilot';
 import { AnalysisDetails } from '../components/market/AnalysisDetails';
+import { ValuationCard } from '../components/market/ValuationCard';
 import { ResearchPanel } from '../components/research/ResearchPanel';
 import { useResearch } from '../components/research/useResearch';
 import type { QuoteDto, TechnicalAnalysis, PriceHistory, NewsItem } from '../types';
@@ -18,8 +19,18 @@ const fmt = (n: number) => n == null || Number.isNaN(n) ? '—' :
 
 // Indicators are null whenever they couldn't be computed from real stored history —
 // formatting a null through Intl would print a confident "₹0.00" that isn't a measurement.
-const fmtOr = (n: number | null | undefined) => (n == null ? '—' : fmt(n));
-const numOr = (n: number | null | undefined, digits: number) => (n == null ? '—' : n.toFixed(digits));
+const fmtOr = (n: number | null | undefined) => (n == null || Number.isNaN(n) ? '—' : fmt(n));
+const numOr = (n: number | null | undefined, digits: number) => (n == null || Number.isNaN(n) ? '—' : n.toFixed(digits));
+const pctOr = (fraction: number | null | undefined, digits = 2) =>
+  fraction == null || Number.isNaN(fraction) ? '—' : `${(fraction * 100).toFixed(digits)}%`;
+const fmtCrore = (n: number | null | undefined) => {
+  if (n == null || Number.isNaN(n)) return '—';
+  const abs = Math.abs(n);
+  if (abs >= 1e12) return `₹${(n / 1e12).toFixed(2)} L Cr`;
+  if (abs >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (abs >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return fmt(n);
+};
 
 // The verdict shown here comes from the centralized RecommendationEngine (the same call
 // AnalystPanel and HoldingTrendBadge make), never from the raw 4-vote technical signal —
@@ -194,8 +205,8 @@ export function StockPage() {
           ))}
         </div>
 
-        {/* 52W + Market Cap */}
-        <div className="grid grid-cols-3 gap-4 mt-4 pt-4 border-t border-surface-border">
+        {/* 52W + Valuation Strip */}
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-4 mt-4 pt-4 border-t border-surface-border">
           <div>
             <div className="stat-label">52W High</div>
             <div className="text-bull font-medium mt-1">{fmt(q.weekHigh52)}</div>
@@ -205,15 +216,78 @@ export function StockPage() {
             <div className="text-bear font-medium mt-1">{fmt(q.weekLow52)}</div>
           </div>
           <div>
+            <div className="stat-label">Market Cap</div>
+            <div className="text-ink font-medium mt-1">{fmtCrore(q.marketCap)}</div>
+          </div>
+          <div>
             <div className="stat-label">P/E Ratio</div>
-            <div className="text-ink font-medium mt-1">{q.pe == null || Number.isNaN(q.pe) ? '—' : q.pe.toFixed(1)}</div>
+            <div className="text-ink font-medium mt-1">{numOr(q.pe, 1)}</div>
+          </div>
+          <div>
+            <div className="stat-label">P/B Ratio</div>
+            <div className="text-ink font-medium mt-1">{numOr(q.pb, 2)}</div>
+          </div>
+          <div>
+            <div className="stat-label">Div Yield</div>
+            <div className="text-ink font-medium mt-1">{pctOr(q.dividendYield)}</div>
           </div>
         </div>
       </div>
 
+      {/* Fundamentals & Cash Flow */}
+      {(q.pb != null || q.roe != null || q.totalRevenue != null || q.eps != null || q.debtToEquity != null || q.dividendYield != null) && (
+        <div className="card">
+          <div className="flex items-start justify-between gap-2 mb-4 flex-wrap">
+            <div>
+              <h2 className="font-semibold text-ink">Fundamentals &amp; Cash Flow</h2>
+              <p className="text-2xs text-gray-600 mt-0.5">
+                {q.industry ? `${q.industry} · ` : ''}
+                {q.mostRecentQuarter ? `MRQ ${q.mostRecentQuarter}` : ''}
+                {q.lastFiscalYearEnd ? `${q.mostRecentQuarter ? ' · ' : ''}FY ended ${q.lastFiscalYearEnd}` : ''}
+                {q.financialCurrency ? ` · ${q.financialCurrency}` : ''}
+              </p>
+            </div>
+            {q.fundamentalsUpdatedAt && (
+              <span className="text-2xs text-gray-600">
+                Updated {format(new Date(q.fundamentalsUpdatedAt), 'd MMM yyyy')}
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
+            {[
+              { label: 'EPS (TTM)', value: q.eps == null ? '—' : `₹${q.eps.toFixed(2)}` },
+              { label: 'ROE', value: pctOr(q.roe, 1) },
+              { label: 'Gross Margin', value: pctOr(q.grossMargin, 1) },
+              { label: 'Operating Margin', value: pctOr(q.operatingMargin, 1) },
+              { label: 'Net Profit Margin', value: pctOr(q.profitMargin, 1) },
+              { label: 'Revenue Growth', value: pctOr(q.revenueGrowth, 1) },
+              { label: 'Earnings Growth', value: pctOr(q.earningsGrowth, 1) },
+              { label: 'Debt / Equity', value: q.debtToEquity == null ? '—' : `${q.debtToEquity.toFixed(2)}×` },
+              { label: 'Current Ratio', value: numOr(q.currentRatio, 2) },
+              { label: 'Revenue (TTM)', value: fmtCrore(q.totalRevenue) },
+              { label: 'EBITDA', value: fmtCrore(q.ebitda) },
+              { label: 'Operating Cash Flow', value: fmtCrore(q.operatingCashflow) },
+              { label: 'Free Cash Flow', value: fmtCrore(q.freeCashflow) },
+              { label: 'Total Cash', value: fmtCrore(q.totalCash) },
+              { label: 'Total Debt', value: fmtCrore(q.totalDebt) },
+            ].map(item => (
+              <div key={item.label} className="bg-surface-hover rounded-lg p-3">
+                <div className="stat-label">{item.label}</div>
+                <div className="text-ink font-medium font-mono text-sm mt-1">{item.value}</div>
+              </div>
+            ))}
+          </div>
+          <p className="text-2xs text-gray-600 mt-3">
+            Values marked — were not published by Yahoo Finance for this ticker (never substituted with zero).
+          </p>
+        </div>
+      )}
+
+      {symbol && <ValuationCard symbol={symbol} />}
+
       {/* Price Chart */}
       <div className="card">
-        <div className="flex items-center justify-between mb-4">
+        <div className="row-split mb-4">
           <h2 className="font-semibold text-ink">Price History</h2>
           <div className="flex gap-1">
             {RANGES.map(r => (
@@ -222,7 +296,7 @@ export function StockPage() {
                 onClick={() => setRange(r)}
                 className={`px-3 py-1 rounded text-xs font-medium transition-all ${
                   range.label === r.label
-                    ? 'bg-brand text-white'
+                    ? 'bg-brand-dark text-white'
                     : 'text-gray-500 hover:text-ink hover:bg-surface-hover'
                 }`}
               >
@@ -234,7 +308,7 @@ export function StockPage() {
 
         {chartData.length > 0 ? (
           <ResponsiveContainer width="100%" height={260}>
-            <AreaChart data={chartData} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
+            <AreaChart data={chartData} margin={{ top: 4, right: 8, left: 4, bottom: 4 }}>
               <defs>
                 <linearGradient id="chartGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor={chartColor} stopOpacity={0.25} />
@@ -246,6 +320,7 @@ export function StockPage() {
                 tick={{ fill: CHART.text, fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
+                padding={{ left: 18, right: 12 }}
                 interval="preserveStartEnd"
               />
               <YAxis
@@ -352,7 +427,7 @@ export function StockPage() {
               >
                 <div className="flex items-start gap-2">
                   <p className="text-sm text-gray-300 group-hover:text-ink line-clamp-2 flex-1">{item.title}</p>
-                  <ExternalLink size={12} className="text-gray-600 shrink-0 mt-0.5" />
+                  <ExternalLink size={16} className="text-gray-600 shrink-0 mt-0.5" />
                 </div>
                 <div className="flex gap-2 mt-1">
                   <span className="text-xs text-gray-600">{item.source}</span>
@@ -387,7 +462,7 @@ function EngineVerdict({ a, failed, pending, onRetry }: { a: AnalystAssessment |
     return (
       <button type="button" onClick={onRetry} title="The recommendation engine didn't respond — click to try again."
         className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-300 shrink-0">
-        <RotateCw size={12} /> Verdict failed to load · retry
+        <RotateCw size={16} /> Verdict failed to load · retry
       </button>
     );
   }
@@ -395,11 +470,11 @@ function EngineVerdict({ a, failed, pending, onRetry }: { a: AnalystAssessment |
     return (
       <span className="inline-flex items-center gap-1 text-xs text-gray-500 shrink-0"
         title="Price history for this symbol is still downloading; the verdict appears once it's in.">
-        <Loader2 size={12} className="animate-spin" /> Loading history…
+        <Loader2 size={16} className="animate-spin" /> Loading history…
       </span>
     );
   }
-  if (!a) return <span className="inline-flex items-center gap-1 text-xs text-gray-600 shrink-0"><Loader2 size={12} className="animate-spin" /> Loading verdict…</span>;
+  if (!a) return <span className="inline-flex items-center gap-1 text-xs text-gray-600 shrink-0"><Loader2 size={16} className="animate-spin" /> Loading verdict…</span>;
 
   if (isInsufficient(a)) {
     return (
@@ -407,7 +482,7 @@ function EngineVerdict({ a, failed, pending, onRetry }: { a: AnalystAssessment |
         title={a.nextActionReason ?? a.risks?.join(' · ') ?? 'Not enough stored price history to analyse this symbol.'}
         className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full border border-dashed border-gray-700 text-gray-500 shrink-0"
       >
-        <HelpCircle size={12} /> Insufficient data
+        <HelpCircle size={16} /> Insufficient data
       </span>
     );
   }

@@ -24,7 +24,8 @@ public class AccountResolver {
     public Resolved resolve(Long userId, AccountRef ref) {
         Long owner = ref.ownerUserId() != null ? ref.ownerUserId() : userId;
         String inst = normalise(ref.institution());
-        String ext = ref.externalAccountId() == null || ref.externalAccountId().isBlank() ? null : ref.externalAccountId().trim().toUpperCase();
+        String ext = ref.externalAccountId() == null || ref.externalAccountId().isBlank()
+            ? null : ref.externalAccountId().trim().replaceAll("\\s+", "").toUpperCase();
         String key = ext == null ? inst + ":DEFAULT" : inst + ":" + ext;
         FinancialAccount acct = accounts.findByOwnerUserIdAndAccountKey(owner, key).orElseGet(() ->
             accounts.save(FinancialAccount.builder()
@@ -38,18 +39,41 @@ public class AccountResolver {
         return new Resolved(acct, ext != null);
     }
 
-    /** The accounts whose entries make up one account's position: itself, plus placeholders at the same institution. */
+    /** The accounts whose entries make up one account's position: itself, plus placeholders and legacy masked rows at the same institution. */
     public List<Long> scopeFor(FinancialAccount account) {
         List<FinancialAccount> same = accounts.findByOwnerUserIdAndInstitutionIgnoreCase(account.getOwnerUserId(), account.getInstitution());
-        long specific = same.stream().filter(a -> !isPlaceholder(a)).count();
+        long specific = same.stream().filter(a -> !isPlaceholder(a) && !isLegacyMasked(a)).count();
         List<Long> ids = new java.util.ArrayList<>();
         ids.add(account.getId());
         // With two or more specific accounts a placeholder cannot be attributed to either.
-        if (specific <= 1) same.stream().filter(AccountResolver::isPlaceholder).map(FinancialAccount::getId).filter(i -> !ids.contains(i)).forEach(ids::add);
+        if (specific <= 1) {
+            same.stream().filter(AccountResolver::isPlaceholder).map(FinancialAccount::getId)
+                .filter(i -> !ids.contains(i)).forEach(ids::add);
+        }
+        // Bridge pre-fix masked email accounts (e.g. INST:••••1234) into the matching unmasked account
+        // when the last 4 digits uniquely identify it at the same institution.
+        String masked = account.getMaskedNumber();
+        if (!isPlaceholder(account) && !isLegacyMasked(account) && masked != null && masked.startsWith("••••")) {
+            long withSameLast4 = same.stream()
+                .filter(a -> !isPlaceholder(a) && !isLegacyMasked(a) && masked.equals(a.getMaskedNumber()))
+                .count();
+            if (withSameLast4 == 1) {
+                same.stream()
+                    .filter(a -> isLegacyMasked(a) && masked.equals(a.getMaskedNumber()))
+                    .map(FinancialAccount::getId)
+                    .filter(i -> !ids.contains(i))
+                    .forEach(ids::add);
+            }
+        }
         return ids;
     }
 
     public static boolean isPlaceholder(FinancialAccount a) { return a.getAccountKey().endsWith(":DEFAULT"); }
+
+    static boolean isLegacyMasked(FinancialAccount a) {
+        int colon = a.getAccountKey().indexOf(':');
+        return colon >= 0 && a.getAccountKey().substring(colon + 1).startsWith("••••");
+    }
 
     static String normalise(String institution) {
         return institution == null ? "" : institution.trim().toUpperCase().replaceAll("\\s+", " ");

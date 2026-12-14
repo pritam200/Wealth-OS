@@ -9,6 +9,8 @@ import type { TechnicalAnalysis, QuoteDto } from '../../types';
 import { Target, Zap, AlertTriangle, Search } from 'lucide-react';
 import { AnalystPanel } from '../../components/market/AnalystPanel';
 import { StockChart } from '../../components/market/StockChart';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { clickable } from '../../components/shared/clickable';
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -55,7 +57,7 @@ function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
   if (!quote || !tech) return null;
 
   return (
-    <div className="card hover:border-brand/30 transition-colors cursor-pointer" onClick={() => navigate(`/stock/${symbol}`)}>
+    <div className="card hover:border-brand/30 transition-colors cursor-pointer" {...clickable(() => navigate(`/stock/${symbol}`))}>
       <div className="flex items-start justify-between mb-4">
         <div>
           <h3 className="font-bold font-mono text-ink text-lg">{symbol.replace('.NS', '')}</h3>
@@ -81,11 +83,11 @@ function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
 
       <div className="space-y-1 text-xs border-t border-surface-border pt-3">
         <div className="flex items-center gap-2 text-gray-400">
-          <Target size={12} className="text-brand" />
+          <Target size={16} className="text-brand" />
           <span>S/R: {tech.support == null ? 'no reliable level' : fmt(tech.support)} / {tech.resistance == null ? 'no reliable level' : fmt(tech.resistance)}</span>
         </div>
         <div className="flex items-center gap-2 text-gray-400">
-          <Zap size={12} className="text-neutral" />
+          <Zap size={16} className="text-neutral" />
           <span>
             RSI {tech.rsi?.toFixed(1) ?? '—'} · MACD{' '}
             {tech.macd == null ? '—' : `${tech.macd > 0 ? '+' : ''}${tech.macd.toFixed(2)}`}
@@ -94,7 +96,7 @@ function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
         </div>
         {aiSummary && (
           <div className="flex items-start gap-2 text-gray-500 mt-2">
-            <AlertTriangle size={12} className="text-brand shrink-0 mt-0.5" />
+            <AlertTriangle size={16} className="text-brand shrink-0 mt-0.5" />
             <span className="line-clamp-2"><span className="text-gray-600">AI summary (advisory): </span>{aiSummary}</span>
           </div>
         )}
@@ -148,15 +150,7 @@ export function Tab4StockProjections() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Target size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Price Projections</h2>
-          <p className="text-gray-500 text-sm">Model-estimated 1–3 month ranges, volatility and technical levels</p>
-        </div>
-      </div>
+      <PageHeader art="stocks" Icon={Target} title="Price Projections" subtitle="Model-estimated 1–3 month ranges, volatility and technical levels" />
 
       <div className="flex gap-2">
         <div className="relative flex-1 max-w-sm">
@@ -170,7 +164,7 @@ export function Tab4StockProjections() {
             <div className="absolute z-20 left-0 right-0 mt-1 bg-surface-card border border-surface-border rounded-lg shadow-xl max-h-60 overflow-y-auto">
               {suggestions.map(s => (
                 <button key={s.symbol} onMouseDown={() => analyze(s.symbol)}
-                  className="w-full text-left px-3 py-1.5 hover:bg-surface-hover flex items-center justify-between">
+                  className="w-full text-left px-3 py-1.5 hover:bg-surface-hover row-split">
                   <span className="text-ink text-xs font-mono font-medium">{s.symbol.replace('.NS', '')}</span>
                   <span className="text-2xs text-gray-500 truncate max-w-[180px] ml-2">{s.name}</span>
                 </button>
@@ -179,13 +173,13 @@ export function Tab4StockProjections() {
           )}
         </div>
         <button onClick={() => analyze()} disabled={loading || !search.trim()} className="btn-primary flex items-center gap-2 disabled:opacity-50">
-          <Search size={15} /> {loading ? 'Analyzing…' : 'Analyze'}
+          <Search size={20} /> {loading ? 'Analyzing…' : 'Analyze'}
         </button>
       </div>
 
       {cards.length === 0 && (
         <div className="card text-center py-16 text-gray-600">
-          <Target size={36} className="mx-auto mb-3 opacity-30" />
+          <Target size={24} className="mx-auto mb-3 opacity-30" />
           <p>Search for a stock above to see its projection</p>
           <p className="text-xs mt-2">Try: RELIANCE, TCS, HDFCBANK, INFY</p>
         </div>

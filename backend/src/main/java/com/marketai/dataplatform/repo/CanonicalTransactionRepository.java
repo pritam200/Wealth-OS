@@ -25,6 +25,7 @@ public interface CanonicalTransactionRepository extends JpaRepository<CanonicalT
     List<CanonicalTransaction> findByAnySourceReference(@Param("userId") Long userId, @Param("ref") String ref);
 
     Optional<CanonicalTransaction> findByUserIdAndLegacyTransactionId(Long userId, Long legacyTransactionId);
+    List<CanonicalTransaction> findByUserIdOrderByIdAsc(Long userId);
 
     @Query("select t.legacyTransactionId from CanonicalTransaction t where t.userId = :userId and t.legacyTransactionId is not null")
     List<Long> findLegacyTransactionIds(@Param("userId") Long userId);

@@ -124,6 +124,10 @@ public class YahooFinanceClient {
 
             BigDecimal pe = numOrNull(result.at("/summaryDetail/trailingPE"));
             BigDecimal marketCap = numOrNull(result.at("/summaryDetail/marketCap"));
+            BigDecimal dividendYield = numOrNull(result.at("/summaryDetail/dividendYield"), 4);
+            if (dividendYield == null) {
+                dividendYield = numOrNull(result.at("/summaryDetail/trailingAnnualDividendYield"), 4);
+            }
             String sector = result.at("/assetProfile/sector").isMissingNode() ? null : result.at("/assetProfile/sector").asText(null);
 
             // Fractions (0.184 = 18.4%) keep 6 dp — rounding them to 2 dp would throw away
@@ -148,6 +152,7 @@ public class YahooFinanceClient {
             return Fundamentals.builder()
                     .pe(pe)
                     .marketCap(marketCap)
+                    .dividendYield(dividendYield)
                     .sector(sector)
                     .roe(roe)
                     .debtToEquity(debtToEquity)
@@ -268,6 +273,7 @@ public class YahooFinanceClient {
     public static class Fundamentals {
         private final BigDecimal pe;
         private final BigDecimal marketCap;
+        private final BigDecimal dividendYield; // fraction, e.g. 0.0150 = 1.50%
         private final String sector;
         private final BigDecimal roe;              // fraction, e.g. 0.184 = 18.4%
         private final BigDecimal debtToEquity;

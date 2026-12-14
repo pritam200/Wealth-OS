@@ -169,6 +169,7 @@ public class ResolutionService {
             .sourceType(SourceType.MANUAL).sourceProvider("manual-adjustment").sourceReference("adjustment-issue-" + issue.getId())
             .ingestedAt(LocalDateTime.now()).confidence(SourceType.MANUAL.baseConfidence())
             .status(TxnStatus.CONFIRMED).reconciliationStatus(ReconStatus.MATCHED)
+            .acquisitionDateUnknown(true)
             .notes("Manual adjustment to match the institution's reported holding" + (note == null ? "" : ": " + note)).build());
         audit.record(userId, String.valueOf(userId), "TRANSACTION", adj.getId(), "MANUAL_ADJUSTMENT", null,
             adj.getTransactionType() + " " + qty.stripTrailingZeros().toPlainString(), "resolves issue " + issue.getId());

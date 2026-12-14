@@ -113,7 +113,9 @@ public class GmailController {
 
             response.sendRedirect(frontendUrl + "/#gmail-connected");
         } catch (Exception e) {
-            response.sendRedirect(frontendUrl + "/#gmail-error?msg=" + e.getMessage());
+            String msg = e.getMessage() != null ? e.getMessage() : "OAuth callback failed";
+            String encoded = java.net.URLEncoder.encode(msg, java.nio.charset.StandardCharsets.UTF_8);
+            response.sendRedirect(frontendUrl + "/#gmail-error?msg=" + encoded);
         }
     }
 
@@ -161,6 +163,12 @@ public class GmailController {
     @GetMapping("/pending-pdfs")
     public ResponseEntity<List<PendingPdf>> pendingPdfs(@AuthenticationPrincipal User user) {
         return ResponseEntity.ok(pdfImportService.list(user.getId()));
+    }
+
+    // Family members' statements found in the user's inbox: listed apart, never unlocked or imported.
+    @GetMapping("/pending-pdfs/family")
+    public ResponseEntity<List<PendingPdf>> familyPdfs(@AuthenticationPrincipal User user) {
+        return ResponseEntity.ok(pdfImportService.listFamily(user.getId()));
     }
 
     @PostMapping("/pending-pdfs/{id}/unlock")
@@ -330,7 +338,7 @@ public class GmailController {
     @GetMapping("/saved-passwords")
     public ResponseEntity<List<SavedPasswordResponse>> listSavedPasswords(@AuthenticationPrincipal User user) {
         return ResponseEntity.ok(pdfImportService.listSavedPasswords(user.getId()).stream()
-                .map(SavedPasswordResponse::from).collect(Collectors.toList()));
+                .map(sp -> SavedPasswordResponse.from(sp, pdfImportService.isSavedPasswordReadable(sp))).collect(Collectors.toList()));
     }
 
     @PutMapping("/saved-passwords/{id}")
@@ -339,6 +347,7 @@ public class GmailController {
         String password = body.get("password");
         if (password == null || password.trim().isEmpty()) return ResponseEntity.badRequest().build();
         pdfImportService.updateSavedPassword(user.getId(), id, password);
+        pdfImportService.retryLockedInBackground(user.getId());
         return ResponseEntity.noContent().build();
     }
 

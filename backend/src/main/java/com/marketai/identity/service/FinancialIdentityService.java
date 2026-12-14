@@ -83,6 +83,16 @@ public class FinancialIdentityService {
         return repo.findByUserId(userId).map(FinancialIdentity::hasDob).orElse(false);
     }
 
+    /**
+     * True when a PAN or date of birth is stored but cannot be decrypted with the key in use now,
+     * which is the signature of a changed or missing encryption key rather than a wrong value.
+     */
+    public boolean hasUnreadableValue(Long userId) {
+        return repo.findByUserId(userId).map(i ->
+            (i.hasPan() && !cipher.canDecrypt(i.getEncryptedPan()))
+                || (i.hasDob() && !cipher.canDecrypt(i.getEncryptedDob()))).orElse(false);
+    }
+
     /** True when at least one derived password strategy could be attempted. */
     public boolean canDeriveAnyPassword(Long userId) {
         return repo.findByUserId(userId)
@@ -132,6 +142,31 @@ public class FinancialIdentityService {
             ? userRepo.findById(userId).map(com.marketai.auth.entity.User::getName).orElse(null)
             : null;
         return Optional.ofNullable(strategy.derive(pan, dob, name));
+    }
+
+    /**
+     * Whether a masked PAN an issuer printed ("MQXXXXXX7N", X for hidden characters) agrees with the
+     * stored PAN at every visible position. Empty when no PAN is stored or readable, or the mask is not
+     * PAN-shaped. Answers yes/no only; the PAN never leaves this method.
+     */
+    public Optional<Boolean> panMatchesMasked(Long userId, String masked) {
+        if (masked == null || masked.length() != 10) return Optional.empty();
+        String pan = resolvePan(userId).orElse(null);
+        if (pan == null || pan.length() != 10) return Optional.empty();
+        String m = masked.toUpperCase(java.util.Locale.ROOT);
+        int visible = 0;
+        for (int i = 0; i < 10; i++) {
+            char c = m.charAt(i);
+            if (c == 'X' || c == '*') continue;
+            visible++;
+            if (c != pan.charAt(i)) return Optional.of(false);
+        }
+        return visible >= 3 ? Optional.of(true) : Optional.empty();
+    }
+
+    /** When the stored PAN or date of birth last changed. */
+    public Optional<java.time.LocalDateTime> updatedAt(Long userId) {
+        return repo.findByUserId(userId).map(i -> i.getUpdatedAt() != null ? i.getUpdatedAt() : i.getCreatedAt());
     }
 
     // --- Narrow plaintext access, for the password engine only ---

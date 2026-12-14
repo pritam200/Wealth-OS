@@ -7,8 +7,13 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -31,8 +36,38 @@ class ProdProfileConfigTest {
         if (ctx != null) ctx.close();
     }
 
+    private static final List<String> CONTROLLED_PREFIXES = List.of(
+        "DB_", "REDIS_", "JWT_", "PDF_PASSWORD_ENC_KEY", "FRONTEND_URL", "GMAIL_", "SPRING_PROFILES_", "SPRING_CONFIG_");
+
+    private static boolean isControlled(String name) {
+        String upper = name.toUpperCase().replace('.', '_');
+        return CONTROLLED_PREFIXES.stream().anyMatch(upper::startsWith);
+    }
+
+    /**
+     * The OS environment and JVM system properties outrank the default properties this test passes
+     * in, so a developer shell that exports DB_HOST, DB_PASSWORD, SPRING_PROFILES_ACTIVE and the like
+     * would silently override (or fill in) the values under test. Drop those keys from both sources.
+     */
+    private static StandardEnvironment hermeticEnvironment() {
+        return new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(MutablePropertySources sources) {
+                Map<String, Object> props = new HashMap<>();
+                System.getProperties().forEach((k, v) -> {
+                    if (!isControlled(String.valueOf(k))) props.put(String.valueOf(k), v);
+                });
+                Map<String, Object> osEnv = new HashMap<>(System.getenv());
+                osEnv.keySet().removeIf(ProdProfileConfigTest::isControlled);
+                sources.addLast(new MapPropertySource(SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME, props));
+                sources.addLast(new SystemEnvironmentPropertySource(SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, osEnv));
+            }
+        };
+    }
+
     private Environment prod(Map<String, Object> env) {
         ctx = new SpringApplicationBuilder(NoBeans.class)
+            .environment(hermeticEnvironment())
             .web(WebApplicationType.NONE)
             .profiles("prod")
             .properties(env)
@@ -75,7 +110,8 @@ class ProdProfileConfigTest {
         assertThat(env.getProperty("app.signup.open-when-empty", Boolean.class)).isFalse();
         assertThat(env.getProperty("springdoc.swagger-ui.enabled", Boolean.class)).isFalse();
         assertThat(env.getProperty("springdoc.api-docs.enabled", Boolean.class)).isFalse();
-        assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("update");
+        assertThat(env.getProperty("spring.jpa.hibernate.ddl-auto")).isEqualTo("validate");
+        assertThat(env.getProperty("spring.flyway.enabled", Boolean.class)).isTrue();
         assertThat(env.getProperty("spring.datasource.url")).isEqualTo("jdbc:postgresql://postgres:5432/marketai_db?sslmode=prefer&channelBinding=prefer");
         assertThat(env.getProperty("app.cors.allowed-origins")).isEqualTo("https://family.duckdns.org");
     }

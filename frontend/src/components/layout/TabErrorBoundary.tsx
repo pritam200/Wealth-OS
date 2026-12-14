@@ -43,7 +43,7 @@ export class TabErrorBoundary extends Component<Props, State> {
     const stale = this.isChunkLoadFailure(error);
     return (
       <div className="card-elevated max-w-xl mx-auto mt-8 text-center">
-        <div className="icon-badge icon-badge-bear mx-auto mb-3"><AlertTriangle size={15} /></div>
+        <div className="icon-badge icon-badge-bear mx-auto mb-3"><AlertTriangle size={16} /></div>
         <h3 className="font-bold text-ink text-sm mb-1">
           {stale ? 'This tab needs a refresh' : `Could not display ${this.props.tabLabel ?? 'this tab'}`}
         </h3>
@@ -54,11 +54,11 @@ export class TabErrorBoundary extends Component<Props, State> {
         </p>
         {stale ? (
           <button className="btn-primary text-xs" onClick={() => window.location.reload()}>
-            <RotateCw size={13} /> Reload
+            <RotateCw size={16} /> Reload
           </button>
         ) : (
           <button className="btn-secondary text-xs" onClick={() => this.setState({ error: null })}>
-            <RotateCw size={13} /> Try again
+            <RotateCw size={16} /> Try again
           </button>
         )}
         <p className="text-2xs text-gray-700 mt-3 font-mono break-words">{error.message}</p>

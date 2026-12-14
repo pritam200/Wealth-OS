@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { AlertTriangle, ShieldCheck } from 'lucide-react';
 import { cardApi } from '../../api/card';
 import type { ChargesReport } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number | null | undefined) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -29,9 +29,9 @@ export function CardChargesPanel({ refreshKey }: { refreshKey?: number }) {
 
   return (
     <div className="card border border-bear/20">
-      <div className="flex items-center justify-between mb-2">
+      <div className="row-split mb-2">
         <div className="flex items-center gap-2">
-          <AlertTriangle size={14} className="text-bear" />
+          <AlertTriangle size={16} className="text-bear" />
           <h3 className="font-semibold text-ink text-sm">Unusual activity &amp; bank charges</h3>
         </div>
         {r && r.statementsChecked > 0 && (
@@ -50,7 +50,7 @@ export function CardChargesPanel({ refreshKey }: { refreshKey?: number }) {
 
       {r && r.statementsChecked > 0 && r.statements.length === 0 && (
         <p className="text-xs text-bull flex items-center gap-1.5">
-          <ShieldCheck size={13} /> No bank charges or unusual activity on any statement read so far.
+          <ShieldCheck size={16} /> No bank charges or unusual activity on any statement read so far.
         </p>
       )}
 

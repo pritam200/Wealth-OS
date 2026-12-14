@@ -3,6 +3,8 @@ import { marketApi } from '../../api/market';
 import type { MarketOverview, IndexQuote } from '../../types';
 import { TrendingUp, TrendingDown, Minus, Activity } from 'lucide-react';
 import { LoadFailure } from '../../components/shared/LoadFailure';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { useVisibleInterval } from '../../hooks/useTabVisible';
 
 const fmtPct = (n: number | null | undefined) =>
   n == null ? '—' : `${n >= 0 ? '+' : ''}${n.toFixed(2)}%`;
@@ -72,7 +74,7 @@ function SentimentMeter({ sectors }: { sectors: { changePercent: number }[] }) {
       </div>
 
       <div className={`flex items-center gap-2 mb-1 ${color}`}>
-        <Icon size={22} />
+        <Icon size={24} />
         <span className="text-2xl font-bold">{label}</span>
       </div>
       <div className="text-2xs text-gray-500 mb-5">
@@ -132,11 +134,8 @@ export function Tab1MarketTrends() {
       .finally(() => setLoading(false));
   }, []);
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
+  useVisibleInterval(load, 60_000);
 
   if (loading) return (
     <div className="space-y-4">
@@ -163,21 +162,13 @@ export function Tab1MarketTrends() {
         { label: 'NIFTY MIDCAP', index: overview?.niftyMidcap },
       ]} />
 
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Activity size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Market Trends</h2>
-          <p className="text-gray-500 text-sm">Where the market is leaning today, and which sectors are driving it</p>
-        </div>
-      </div>
+      <PageHeader art="markets" Icon={Activity} title="Market Trends" subtitle="Where the market is leaning today, and which sectors are driving it" />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <SentimentMeter sectors={sectors} />
 
         <div className="card">
-          <h3 className="section-title"><TrendingUp size={15} className="text-bull" /> Leading Sectors</h3>
+          <h3 className="section-title"><TrendingUp size={16} className="text-bull" /> Leading Sectors</h3>
           <div className="space-y-2.5">
             {topGain.map(s => <SectorRow key={s.sector} sector={s.sector} changePercent={s.changePercent} max={maxAbs} />)}
             {topGain.length === 0 && <p className="text-gray-600 text-xs text-center py-6">No data</p>}
@@ -185,7 +176,7 @@ export function Tab1MarketTrends() {
         </div>
 
         <div className="card">
-          <h3 className="section-title"><TrendingDown size={15} className="text-bear" /> Lagging Sectors</h3>
+          <h3 className="section-title"><TrendingDown size={16} className="text-bear" /> Lagging Sectors</h3>
           <div className="space-y-2.5">
             {topLose.map(s => <SectorRow key={s.sector} sector={s.sector} changePercent={s.changePercent} max={maxAbs} />)}
             {topLose.length === 0 && <p className="text-gray-600 text-xs text-center py-6">No data</p>}

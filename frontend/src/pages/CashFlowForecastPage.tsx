@@ -5,6 +5,7 @@ import type { DailyProjection, ProjectedEvent } from '../api/cashflow';
 import { LoadFailure } from '../components/shared/LoadFailure';
 import { formatINR, formatINRCompact } from '../utils/currency';
 import { Amount } from '../components/shared/Amount';
+import { PageHeader } from '../components/shared/PageHeader';
 
 const HORIZONS = [30, 90, 180] as const;
 
@@ -135,15 +136,7 @@ export function CashFlowForecastPage() {
   return (
     <div className="space-y-4">
       <div className="flex items-start justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-            <Calendar size={20} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">Cash Flow Forecast</h2>
-            <p className="text-gray-500 text-sm">Day-by-day projected balance from your income, expenses, SIPs and deposit maturities.</p>
-          </div>
-        </div>
+        <PageHeader art="forecast" Icon={Calendar} title="Cash Flow Forecast" subtitle="Day-by-day projected balance from your income, expenses, SIPs and deposit maturities." />
         <div className="flex items-center gap-2">
           {HORIZONS.map(h => (
             <button key={h} onClick={() => setHorizon(h)}
@@ -152,7 +145,7 @@ export function CashFlowForecastPage() {
             </button>
           ))}
           <button onClick={() => load(horizon)} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading}>
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
       </div>
@@ -169,13 +162,13 @@ export function CashFlowForecastPage() {
         <>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             <div className="card-elevated">
-              <h3 className="section-title"><Wallet size={15} className="text-brand-light" /> Today</h3>
+              <h3 className="section-title"><Wallet size={16} className="text-brand-light" /> Today</h3>
               <div className="stat-value-hero"><Amount value={formatINR(days[0].projectedBalance)} /></div>
               <div className="text-2xs text-gray-500 mt-1">Current cash balance across all accounts.</div>
             </div>
             {lowest && (
               <div className="card-elevated">
-                <h3 className="section-title"><TrendingDown size={15} className="text-bear" /> Lowest Point</h3>
+                <h3 className="section-title"><TrendingDown size={16} className="text-bear" /> Lowest Point</h3>
                 <div className={`stat-value-hero ${lowest.projectedBalance < 0 ? 'text-bear' : ''}`}><Amount value={formatINR(lowest.projectedBalance)} /></div>
                 <div className="text-2xs text-gray-500 mt-1">
                   Projected on {new Date(lowest.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}
@@ -183,7 +176,7 @@ export function CashFlowForecastPage() {
               </div>
             )}
             <div className="card-elevated">
-              <h3 className="section-title"><Info size={15} className="text-brand-light" /> Confidence</h3>
+              <h3 className="section-title"><Info size={16} className="text-brand-light" /> Confidence</h3>
               <p className="text-2xs text-gray-400">
                 SIP debits and FD/RD maturities use their stored schedule and are shown as known.
                 Recurring income and everyday expenses are inferred from your last 3 months of
@@ -195,7 +188,7 @@ export function CashFlowForecastPage() {
 
           {anyEstimated && (
             <div className="flex items-start gap-2.5 rounded-lg border border-neutral/30 bg-neutral/5 p-3">
-              <AlertTriangle size={14} className="text-neutral shrink-0 mt-0.5" />
+              <AlertTriangle size={16} className="text-neutral shrink-0 mt-0.5" />
               <p className="text-2xs text-gray-400">
                 Some days ahead rest partly on estimated (not scheduled) income or spend — those
                 cells render balances in italics and their breakdown below tags each estimated

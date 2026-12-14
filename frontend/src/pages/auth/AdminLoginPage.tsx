@@ -43,7 +43,7 @@ export function AdminLoginPage() {
     <div className="min-h-screen app-canvas flex items-center justify-center p-4">
       <form onSubmit={submit} className="card p-6 w-full max-w-sm space-y-4" autoComplete="off">
         <div className="flex items-center gap-2 text-ink">
-          <ShieldCheck className="text-brand-light" size={22} />
+          <ShieldCheck className="text-brand-light" size={24} />
           <div>
             <h1 className="text-lg font-bold leading-tight">Admin console</h1>
             <p className="text-[11px] text-gray-500">Authorised administrators only. Activity is logged.</p>

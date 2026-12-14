@@ -1,5 +1,5 @@
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
-import { useMaskedText } from './Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import type { PortfolioContext } from '../../api/todaysActions';
 import { CHART, tooltipStyle } from '../../theme/chartTheme';
 
@@ -15,7 +15,7 @@ const SLICES = [
   { key: 'equity', label: 'Equity',      color: CHART.bull },
   { key: 'debt',   label: 'Debt / Fixed', color: CHART.brand },
   { key: 'other',  label: 'Other',       color: '#64748B' },
-  { key: 'cash',   label: 'Cash',        color: '#22C55E' },
+  { key: 'cash',   label: 'Cash',        color: '#84CC16' },
 ] as const;
 
 export function AssetAllocationRing({ wealth }: { wealth: PortfolioContext | null }) {
@@ -28,16 +28,17 @@ export function AssetAllocationRing({ wealth }: { wealth: PortfolioContext | nul
   const equityValue = (wealth.stocksValue ?? 0) + (wealth.mfValue ?? 0);
   const debtValue = (wealth.fdValue ?? 0) + (wealth.rdValue ?? 0) + (wealth.epfValue ?? 0);
   const otherValue = wealth.otherAssetsValue ?? 0;
-  const cashValue = wealth.cashValue ?? 0;
-  // Percentages are the server's, of total assets (which includes cash) — so they match the
-  // equity/debt split every other screen shows.
+  const pendingProceeds = wealth.redemptionProceedsPending ?? 0;
+  const cashValue = (wealth.cashValue ?? 0) + pendingProceeds;
+  // Percentages are the server's, of total assets (which includes cash and pending redemption proceeds)
+  // — so they match the equity/debt split every other screen shows.
   const total = wealth.totalAssets;
 
   const data = [
     { key: 'equity', label: 'Equity', value: equityValue },
     { key: 'debt', label: 'Debt / Fixed', value: debtValue },
     { key: 'other', label: 'Other', value: otherValue },
-    { key: 'cash', label: 'Cash', value: cashValue },
+    { key: 'cash', label: pendingProceeds > 0 ? 'Cash & proceeds pending' : 'Cash', value: cashValue },
   ].filter(d => d.value > 0);
 
   if (data.length === 0) {

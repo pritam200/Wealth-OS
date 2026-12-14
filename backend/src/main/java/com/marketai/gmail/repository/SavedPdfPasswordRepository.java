@@ -23,7 +23,20 @@ public interface SavedPdfPasswordRepository extends JpaRepository<SavedPdfPasswo
     // The type-aware lookup: a saved password only auto-applies to a PDF of the same kind it
     // was learned from. Spring Data translates a null documentType into "IS NULL", so
     // unclassified PDFs still match each other consistently.
-    Optional<SavedPdfPassword> findByUserIdAndProviderKeyAndDocumentType(Long userId, String providerKey, String documentType);
+    List<SavedPdfPassword> findAllByUserIdAndProviderKeyAndDocumentType(Long userId, String providerKey, String documentType);
+
+    /** The sender-wide password for this kind saved before holders were told apart (no holder key). */
+    default Optional<SavedPdfPassword> findByUserIdAndProviderKeyAndDocumentType(Long userId, String providerKey, String documentType) {
+        return findAllByUserIdAndProviderKeyAndDocumentType(userId, providerKey, documentType).stream()
+            .filter(sp -> sp.getHolderKey() == null).findFirst();
+    }
+
+    /** The password saved for one holder's statements of this kind from this sender; a null key is the legacy bucket. */
+    default Optional<SavedPdfPassword> findForHolder(Long userId, String providerKey, String documentType, String holderKey) {
+        if (holderKey == null) return findByUserIdAndProviderKeyAndDocumentType(userId, providerKey, documentType);
+        return findAllByUserIdAndProviderKeyAndDocumentType(userId, providerKey, documentType).stream()
+            .filter(sp -> holderKey.equals(sp.getHolderKey())).findFirst();
+    }
 
     List<SavedPdfPassword> findByUserIdOrderByUpdatedAtDescCreatedAtDesc(Long userId);
     Optional<SavedPdfPassword> findByIdAndUserId(Long id, Long userId);

@@ -25,6 +25,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.*;
 
@@ -38,6 +39,7 @@ class EmailLLMParserEventTypesTest {
     private EmailReviewService review;
     private ParsedEmailImporter importer;
     private EmailLLMParserService service;
+    private com.marketai.gmail.ledger.FinancialEventLedger ledger;
     private User user;
 
     @BeforeEach
@@ -49,7 +51,7 @@ class EmailLLMParserEventTypesTest {
         importer = mock(ParsedEmailImporter.class);
         service = new EmailLLMParserService(llm, new LlmJsonParser(new ObjectMapper()), mock(AiAuditService.class),
             marketData, mfLink, new SenderTrustEvaluator(), review, importer, mock(CasBalanceSnapshotRepository.class),
-            mock(com.marketai.gmail.ledger.FinancialEventLedger.class));
+            ledger = mock(com.marketai.gmail.ledger.FinancialEventLedger.class));
         ReflectionTestUtils.setField(service, "minConfidence", 0.85);
         user = new User();
         user.setId(USER_ID);
@@ -358,5 +360,46 @@ class EmailLLMParserEventTypesTest {
             + "\"amount_inr\":5000,\"nav\":100.50,\"units\":49.75,\"evidence\":\"" + line + "\"}");
         assertThat(pe.getType()).isEqualTo(ParsedEmail.Type.MF_REDEEM);
         assertThat(pe.getLinkGroup()).isEqualTo("SWITCH");
+    }
+
+    @Test
+    @DisplayName("a redemption request stating neither units nor an amount is recorded as a pending request, not closed")
+    void redemptionRequestWithoutUnitsIsPending() throws Exception {
+        String line = "Your redemption request for HDFC Flexi Cap Fund Direct Plan Growth(02T) in folio XXXX6883 was initiated on 06-Nov-2026";
+        ParsedEmail pe = extract(line, "{\"instrument_type\":\"MF\",\"transaction_type\":\"REDEMPTION\","
+            + "\"scheme_name\":\"HDFC Flexi Cap Fund Direct Plan Growth\",\"folio_number\":\"XXXX6883\","
+            + "\"transaction_date\":\"2026-11-06\",\"evidence\":\"" + line + "\"}");
+        assertThat(pe).isNull();
+        verify(review, never()).enqueue(any(), any(), anyInt(), any(), any(), any());
+        ArgumentCaptor<com.marketai.gmail.ledger.EmailFinancialEvent> ev = ArgumentCaptor.forClass(com.marketai.gmail.ledger.EmailFinancialEvent.class);
+        verify(ledger).record(ev.capture());
+        assertThat(ev.getValue().getState()).isEqualTo(com.marketai.gmail.ledger.EventState.RESOLVED);
+        assertThat(MfRedemptionRequests.isPending(ev.getValue())).isTrue();
+        assertThat(ev.getValue().getEventDate()).isEqualTo(java.time.LocalDate.of(2026, 11, 6));
+    }
+
+    @Test
+    @DisplayName("a scheme AMFI cannot match is matched to the fund held, with the holding's name, ISIN and scheme code")
+    void heldFundFallback() throws Exception {
+        when(mfLink.resolveSchemeCodeByFundName(anyString())).thenReturn(Optional.empty());
+        when(mfLink.resolveSchemeCodeByFundName(anyString(), any())).thenReturn(Optional.empty());
+        com.marketai.portfolio.entity.Holding h = new com.marketai.portfolio.entity.Holding();
+        h.setId(83L);
+        h.setName("ICICI Prudential Small Cap Fund - Growth (formerly ICICI Prudential Smallcap Fund)");
+        h.setIsin("INF109K01BI0");
+        h.setAmfiSchemeCode("106823");
+        com.marketai.mf.service.HeldFundResolver resolver = mock(com.marketai.mf.service.HeldFundResolver.class);
+        when(resolver.find(eq(USER_ID), anyString(), any(), any(), any()))
+            .thenReturn(Optional.of(new com.marketai.mf.service.HeldFundResolver.Held(new com.marketai.portfolio.entity.Portfolio(), h)));
+        ReflectionTestUtils.setField(service, "heldFunds", resolver);
+
+        String line = "Processing of systematic Purchase of Rs. 11,000.00 in ICICI Prudential Small Cap Fund - Growth, folio XXXX3217, on 04-Nov-2026. Units 126.678 NAV 86.83";
+        ParsedEmail pe = extract(line, "{\"instrument_type\":\"MF\",\"transaction_type\":\"SIP\","
+            + "\"scheme_name\":\"ICICI Prudential Small Cap Fund - Growth\",\"folio_number\":\"XXXX3217\","
+            + "\"transaction_date\":\"2026-11-04\",\"amount_inr\":11000,\"units\":126.678,\"nav\":86.83,\"evidence\":\"" + line + "\"}");
+        assertThat(pe).isNotNull();
+        assertThat(pe.getType()).isEqualTo(ParsedEmail.Type.MF_SIP);
+        assertThat(pe.getFundName()).isEqualTo(h.getName());
+        assertThat(pe.getUnits()).isEqualByComparingTo("126.678");
     }
 }

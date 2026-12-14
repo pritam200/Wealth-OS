@@ -57,6 +57,11 @@ public class CsvImportService {
     }
 
     public Summary importCsv(Long userId, String csv, Options opt) {
+        return importCsv(userId, csv, opt, null);
+    }
+
+    /** As above; {@code sink} receives the ingestion's result so the caller can link the records it touched. */
+    public Summary importCsv(Long userId, String csv, Options opt, java.util.function.Consumer<IngestionPipeline.Result> sink) {
         if (opt.institution() == null || opt.institution().isBlank())
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Say which institution this statement is from");
         if (opt.sourceType() == null || !(opt.sourceType() == SourceType.STATEMENT || opt.sourceType() == SourceType.CAS
@@ -99,6 +104,7 @@ public class CsvImportService {
         String provider = opt.provider() == null || opt.provider().isBlank() ? "csv-import" : opt.provider();
         IngestionPipeline.Result res = pipeline.ingest(new IngestionPipeline.Request(userId, null, null, opt.sourceType(), provider,
             ProviderMode.LIVE, records, coverage));
+        if (sink != null) sink.accept(res);
         return new Summary(records.size(), res.created, res.duplicated + res.updated, res.rejected, res.errors.stream().limit(25).toList(), min, max);
     }
 

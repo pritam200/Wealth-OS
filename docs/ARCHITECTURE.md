@@ -1,259 +1,143 @@
-# Wealth-OS — Architecture
+# Architecture Documentation — Indian Markets AI Platform
 
-Personal wealth-management platform for Indian markets: tracks stocks, mutual funds, FD/RD, EPF,
-bank cash, income, expenses, credit cards and loans; ingests transactions from Gmail; and produces
-advisory recommendations.
+## 1. Overall Application Architecture
 
-## The rule everything else follows
+The platform is a **modular monolith** backed by Spring Boot 3.5.3 (Java 25) and a React 19 + TypeScript 6 SPA, deployed behind Caddy 2 and Nginx on an ARM64 VM (or via Docker Compose locally).
 
-> **Do not fabricate, estimate, duplicate, silently drop, or overwrite financial records.**
+```mermaid
+flowchart TB
+    Browser["Browser (React 19 SPA)"]
+    Caddy["Caddy 2 (TLS 80/443)"]
+    Nginx["Frontend Container (Nginx)"]
+    API["Spring Boot 3.5.3 Backend (48 Domain Modules)"]
+    PG[("PostgreSQL 16 / Neon")]
+    Redis[("Redis 7 (Provisioned, Unused by Cache)")]
+    Ollama["Ollama (Local LLM)"]
+    Gemini["Google Gemini API"]
+    Gmail["Google Gmail API + Pub/Sub"]
+    Market["Yahoo Finance / NSE / AMFI / RSS"]
+    Setu["Setu Account Aggregator"]
+    SMTP["SMTP Relay / Mailgun Inbound"]
 
-Every architectural decision below exists to enforce some part of that. When adding code, the
-question is not "does this work" but "can this produce a number nobody can trace".
-
----
-
-## 1. Stack
-
-| Layer | Technology |
-|---|---|
-| Backend | Java 8, Spring Boot 2.7.18, Hibernate/JPA, Maven |
-| Database | PostgreSQL 16 (`ddl-auto: update` in dev, `validate` in prod) |
-| Cache | Redis 7 (optional; `cache.type: simple` in dev) |
-| Frontend | React 19, TypeScript, Vite, Tailwind 3.4, recharts, zustand |
-| AI | Local Ollama (default), Gemini (optional fallback) |
-
-**Java 8 constraint** — no `List.of()`, no `var`, no `Optional.orElseThrow()` without args. This
-has caused real compile breaks; check before using a modern API.
-
----
-
-## 2. Module map
-
-```
-backend/src/main/java/com/marketai/
-├── auth/           JWT auth, refresh tokens, roles
-├── portfolio/      Holding, Transaction, PortfolioService, XirrCalculator
-├── recommendation/ PortfolioContextService  ← THE net-worth calculator
-├── analyst/        AnalystService — deterministic factor model per stock
-├── actions/        TodaysActionsService (computed) + ActionItem (persisted disposition)
-├── ledger/         CashAccount, LedgerTransfer  ← net-worth invariant
-├── tracking/       FixedDeposit, RecurringDeposit, EpfAccount, Loan, OtherAsset
-├── redemption/     MfRedemption + Reinvestment (chunked redeployment)
-├── income/         Income + IncomeSource enum
-├── expense/        Expense + ExpenseCategory enum
-├── card/           CreditCard, CardCatalog, CardService (optimizer)
-├── gmail/          OAuth, sync, parsers, PDF import, fingerprint dedup
-├── ai/
-│   ├── llm/        LlmProvider abstraction, OllamaProvider, LlmJsonParser
-│   ├── intel/      EmailIntelAgent — semantic classification
-│   ├── review/     EmailReviewItem — human review queue
-│   └── audit/      AiAuditTrail
-├── reconciliation/ Cross-domain integrity checks
-├── market/         Stock, PriceHistory, MarketIndex, MarketDataService
-└── networth/       NetWorthSnapshot history
+    Browser -->|HTTPS| Caddy
+    Caddy --> Nginx
+    Nginx -->|Static Assets| Browser
+    Nginx -->|/api/* proxy| API
+    API -->|JPA / HikariCP| PG
+    API -.->|Configured but cache=simple| Redis
+    API --> Ollama
+    API --> Gemini
+    API --> Gmail
+    API --> Market
+    API --> Setu
+    API --> SMTP
 ```
 
 ---
 
-## 3. Load-bearing invariants
+## 2. Frontend Architecture
 
-These are the five things that must not be broken. Each was a real bug before it was a rule.
-
-### 3.1 One net-worth calculation
-
-`PortfolioContextService.build(userId)` is the **only** place net worth, total assets and asset
-allocation are computed. Exposed as `GET /api/wealth/summary`.
-
-```
-totalAssets = stocks + mutualFunds + FD + RD + EPF + otherAssets + cash
-netWorth    = totalAssets − loansOutstanding
-```
-
-*Why:* the same figure was previously recomputed in six places (three of them in one file), which
-is why different tabs showed different net worth. Any new screen must call this, never re-derive.
-
-### 3.2 The transaction ledger is the source of truth for holdings
-
-`Holding.quantity` and `Holding.averageCost` are **never** assigned directly. Every mutation goes
-through `PortfolioService.recomputeFromLedger(holding)`, which replays all `Transaction` rows.
-
-Manual corrections are modelled as **synthetic offsetting transactions** (an offsetting SELL at the
-old figures, then a corrective BUY at the new ones) rather than field overwrites — so the ledger
-always explains the current position. A nightly `HoldingReconciliationScheduler` replays every
-user's ledger and logs any drift.
-
-### 3.3 A transfer never changes net worth
-
-Three distinct money events:
-
-| Event | Effect on net worth |
-|---|---|
-| Expense | decreases |
-| Income | increases |
-| **Transfer** | **unchanged** — only allocation moves |
-
-`LedgerTransfer` debits the source and credits the destination by the same amount, guarded by an
-`applied` flag so a replay cannot move money twice; deletion reverses exactly.
-
-*Why cash exists at all:* before `CashAccount`, assets had no cash component, so moving ₹50,000
-bank→MF raised the MF value with nothing decreasing — net worth grew by the full transfer. The
-invariant was not merely unenforced, it was unrepresentable.
-
-### 3.4 Recommendations never mutate holdings
-
-`ActionItemService` is constructed with the action repository **alone** — it has no holding,
-portfolio or transaction collaborator, so advice cannot write to the ledger even by accident
-(there is a test asserting this). Marking an action `EXECUTED` records only that the user placed
-the trade; the portfolio moves when the resulting `Transaction` is booked.
-
-### 3.5 Imports are idempotent at the content level
-
-Two independent gates:
-
-1. `ProcessedEmail(user_id, gmail_message_id)` — per-message, and `FAILED` rows are **retried** on
-   the next sync (a transient error used to drop an email permanently).
-2. `ImportedTransactionFingerprint(user_id, fingerprint)` — a **DB-level unique constraint** on a
-   SHA-256 of the transaction's intrinsic content (type, date, amounts, symbol/folio/bank/merchant,
-   quantity). Excludes message id, sender and description, so a forwarded copy hashes identically.
-
-Checked at the single chokepoint `ParsedEmailImporter.importParsedEmail`, so no import path can
-double-book by forgetting its own check. Full Resync clears fingerprints deliberately.
+- **Entry & Routing (`frontend/src/App.tsx`):** `BrowserRouter` defines 5 top-level routes (`/login`, `/register`, `/admin/login`, `/admin`, `/stock/:symbol`, `/*` → `AppShell`). All 25+ main tabs are rendered inside `AppShell` via React state (`activeTab`, default `1` = Market Trends) rather than URL routes.
+- **Code Splitting:** Every major tab and page is loaded with `React.lazy` inside a `Suspense` boundary (`TabSkeleton`) and isolated by `TabErrorBoundary` (keyed by `activeTab`).
+- **State Management:** 3 persisted Zustand stores (`authStore`, `themeStore`, `privacyStore`), zero React Contexts, and 2 domain hooks (`useSyncJob`, `useResearch`).
+- **API Layer (`frontend/src/api/client.ts` + 41 modules):**
+  - Axios instance attaches `Authorization: Bearer <access_token>` from `localStorage`.
+  - Implements an in-memory GET deduplication and 20-second response cache for summary/overview endpoints (cleared on non-GET mutations).
+  - 401 response interceptor attempts a refresh via `/api/auth/refresh` (note: contains a critical rotation bug — see `docs/BUG_REPORT.md`).
 
 ---
 
-## 4. AI layer
+## 3. Backend Architecture
 
-The AI layer is **strictly additive**. `app.llm.provider=none` disables every model call and the
-deterministic parsers and all arithmetic keep working unchanged.
-
-```
-Email ─► deterministic parsers ─► (only if empty) EmailIntelAgent ─► confidence gate
-                                                                        │
-                            ┌───────────────────────────────────────────┤
-                            ▼                    ▼                      ▼
-                       IMPORT (≥0.85)     REVIEW_REQUIRED        NOT_A_TRANSACTION
-                            │                    │
-                    ParsedEmailImporter    EmailReviewItem ──► human ACCEPT/EDIT/REJECT
-                    (fingerprint gate)                              │
-                                                                    └──► same importer
-```
-
-### Deterministic safety boundary
-
-The model supplies **semantics only**. Backend code does all arithmetic, all validation and all DB
-writes. Concretely:
-
-- `LlmJsonParser` refuses to coerce. `"₹5,000 approx"` → **null, not 5000**. A fractional share
-  count → null, not rounded. Confidence of `95` (percent) → null, not 95.0. Prose or truncated
-  JSON → parse failure, never salvaged.
-- Every AI-proposed ticker is resolved against the real stock master; ambiguous → the trade is
-  **dropped**, because a plausible-but-wrong ticker silently creates a second holding for a stock
-  already owned.
-- Missing fields yield `null`, never a default — a missing amount can never become `0`.
-
-### Confidence routing
-
-Threshold `app.llm.min-confidence` (default `0.85`). **Unknown confidence is treated exactly like
-low confidence** — absence of evidence is never read as permission. Classifications that must not
-be auto-booked (`INTERNAL_TRANSFER`, `SELF_TRANSFER`, `MF_SWITCH`, `FD_MATURITY`,
-`RD_INSTALLMENT`) go to review even at 0.99.
-
-### Providers
-
-`LlmProvider` → `OllamaProvider` (default) | `GeminiLlmProvider`, selected by
-`LlmProviderRouter`. Ollama uses `/api/chat` with `format: json` (constrains decoding — far more
-effective than prompt wording on a small model) and `temperature: 0` (classification must be
-reproducible run to run).
-
-### Audit
-
-`ai_audit_trail` stores prompt, output, confidence, status, latency and tokens per call.
-Prompts **are** persisted (that's the audit value) with secret redaction on write — statement
-passwords, API keys, `Bearer` tokens, `ya29.` Google tokens and JWTs. Nothing sensitive is logged.
-
-**Known performance constraint:** ~8.2s per email on `qwen2.5:7b`. The agent is therefore a
-fallback for emails no parser could read, not a per-email step. Before a real 300-email sync,
-review-queue population should move off the synchronous request or the sync will appear hung.
+- **Modular Monolith (`com.marketai.*`):** 48 domain packages following a standard layered structure (`controller` → `service` → `repository` → `entity` / `dto`).
+- **Cross-Cutting Infrastructure (`com.marketai.common`):**
+  - `SecurityConfig` + `CorsConfig`
+  - `GlobalExceptionHandler` (centralized RFC-style error responses)
+  - `SlowRequestLog` (logs `/api/*` requests ≥ 500 ms with SQL statement counts to `logs/slow-requests.log`)
+  - `QueryCounter` (Hibernate `StatementInspector` counting SQL queries per HTTP request)
+  - `PageCaches` (in-memory page cache executor)
+  - `SchemaPatches` (post-startup idempotent DDL patching)
+  - `JobHealthRecorder` (persists last run status/duration for scheduled jobs in `scheduled_job_health`)
+- **Architecture Enforcement:** ArchUnit (`HoldingLedgerInvariantTest`) enforces bytecode-level single-writer invariants on `Holding` quantities.
 
 ---
 
-## 5. Reconciliation
+## 4. Authentication & Authorization Flow
 
-`ReconciliationService.checkAll(userId)` aggregates, via `GET /api/reconciliation/report`:
+```mermaid
+sequenceDiagram
+    participant U as User / Browser
+    participant FE as React SPA
+    participant F1 as JwtAuthFilter
+    participant F2 as AdminAccessFilter
+    participant Auth as AuthController / AuthService
+    participant DB as PostgreSQL
 
-- **Portfolio** — mismatched tickers, duplicate symbols, unverifiable symbols
-- **FD/RD** — matured-but-idle > 30 days, orphaned renewal links
-- **Net worth** — server-computed value vs. last persisted snapshot, tolerance
-  `max(₹1000, 1%)`
+    U->>FE: Register (email)
+    FE->>Auth: POST /api/auth/register/otp/request
+    Auth->>DB: Store BCrypt(OTP) in email_otps
+    Auth-->>U: Send OTP via SMTP
+    U->>FE: Enter OTP
+    FE->>Auth: POST /api/auth/register/otp/verify
+    Auth-->>FE: Short-lived verificationToken (20m)
+    FE->>Auth: POST /api/auth/register (with verificationToken)
+    Auth->>DB: Create User (BCrypt-12) + SHA-256(refreshToken)
+    Auth-->>FE: accessToken (24h HS256) + refreshToken (7d UUID)
 
-Surfaced as banners on the Dashboard. The principle: **flag it, never silently display a number
-you cannot stand behind.**
-
----
-
-## 6. FD/RD lifecycle
-
-```
-ACTIVE ──► MATURED ──► CLOSED
-                  └──► MATURED_RENEWED  (renewedToId / renewedFromId cross-links)
+    Note over FE,F2: Subsequent Authenticated Request
+    FE->>F1: GET /api/... (Bearer accessToken)
+    F1->>F1: Validate JWT -> set SecurityContext
+    F1->>F2: If /api/admin/** -> check RateLimit, Lockdown, IP Allowlist, Email Allowlist, X-Confirm-Environment, MFA
+    F2-->>FE: 200 OK (or opaque 403 + AdminRequestLog)
 ```
 
-Renewal detection (`detectAndLinkRenewal` / `detectAndLinkRdRenewal`): same bank + maturity date
-within a day window + amount within tolerance. Runs on **every** creation path (manual add and
-Gmail import) — it was previously wired only into the import path, so a manually-entered renewal
-double-counted.
-
-`getSummary()` excludes `CLOSED` and `MATURED_RENEWED` from asset totals. **Any new FD/RD query
-must apply the same filter or it will double-count.**
+### Dual Admin Model
+1. **Installation Admin (`AdminAccess`):** Gates `/api/llm-config/**`. Allows `ADMIN_EMAILS`, `ROLE_ADMIN`, or the first-created user.
+2. **Admin Console (`admin` package):** Gates `/api/admin/**` via `AdminAccessFilter` + `AdminAuthz`. Enforces IP allowlist, email allowlist, per-minute rate limit, emergency lockdown, `X-Confirm-Environment` header in `PRODUCTION`, TOTP MFA step-up (15-min window) for mutating/sensitive operations, and append-only hash-chained audit events.
 
 ---
 
-## 7. Frontend
+## 5. Data Processing & Ingestion Flow
 
-Tabs are a `useState` index in `App.tsx`, not routes (only `/login`, `/register`, `/stock/:symbol`
-are real routes). `TabContent` dispatches on the index.
+```mermaid
+flowchart LR
+    Sources["Gmail / Forwarded Mail / Manual Upload / CAS PDF / Setu AA"]
+    Unlock["PdfImportService (PasswordStrategy + Saved Passwords + PAN/DOB)"]
+    Parse["Deterministic Parsers + LearnedTemplates + EmailLLMParserService (Gemini/Ollama)"]
+    Guard{"Confidence >= 0.85?"}
+    Review["ReviewQueue (email_review_items)"]
+    Import["ParsedEmailImporter + TransactionFingerprinter"]
+    Domain["Domain Tables (holdings, transactions, expenses, incomes, card_statements, ...)"]
+    Canonical["Canonical Data Platform (transaction_candidates -> canonical_transactions)"]
+    Recon["Reconciliation Center & DataAuditService"]
 
-### Design tokens
-
-All theming lives in `tailwind.config.js` + `src/index.css`. Components use semantic tokens
-(`surface-card`, `surface-border`, `text-ink`, `bull`/`bear`/`neutral`/`brand`), so a full theme
-flip is a two-file change.
-
-Two conventions worth knowing:
-
-- **`gray` is a text-emphasis scale, not a lightness scale.** Lower number = more prominent. This
-  is how all ~660 usages already read, and inverting the values flips the app between light and
-  dark without touching a component. All text tiers clear WCAG AA (≥4.5:1).
-- **`text-ink` is primary text; `text-white` means literally white** and is correct only on a
-  saturated fill (a blue button, the active nav pill).
-
-### Privacy
-
-All monetary values render through `<Amount>` / `useMaskedText()` backed by `privacyStore`. New
-number rendering must go through it or the privacy toggle silently stops working.
+    Sources --> Unlock --> Parse --> Guard
+    Guard -->|No| Review -->|Human Approval| Import
+    Guard -->|Yes| Import
+    Import --> Domain --> Canonical --> Recon
+```
 
 ---
 
-## 8. Scheduled jobs
+## 6. Background Jobs & Asynchronous Processing
 
-| Job | Cadence | Purpose |
-|---|---|---|
-| `GmailSyncScheduler` | periodic | pull new email |
-| `HoldingReconciliationScheduler` | nightly | replay ledgers, log drift |
-| `DepositMaturityScheduler` | nightly | flip `ACTIVE` → `MATURED` past maturity |
-| `MfNavHistoryScheduler` | periodic | refresh NAV history |
+Spring `@EnableScheduling` is enabled with a **6-thread scheduler pool** (`spring.task.scheduling.pool.size: 6`). `@EnableAsync` is **not** used; background work uses dedicated `ThreadPoolExecutor` instances or daemon threads.
+
+| Mechanism | Component | Schedule / Trigger | Concurrency & Locking |
+|---|---|---|---|
+| **Durable Sync Queue** | `SyncJobWorker` + `SyncJobRunner` | Polls every 5s; stale reclaim every 120s | Pool size 2 (`app.sync.worker.concurrency`); DB-backed `SyncLockService` (`sync_locks`, 30s heartbeat, 3m stale takeover) |
+| **Gmail Polling & Watch** | `GmailSyncScheduler` | Incremental 30m; retry failed 7d; watch renew 1d | Enqueues `SyncJob` rows; tracked by `JobHealthRecorder` |
+| **Market & NAV Refresh** | `HoldingPriceRefreshScheduler`, `AmfiNavService`, `MfNavHistoryScheduler`, `MarketDataService` | Market hours 30m cron; AMFI 21:30; MF history 22:00; sector 18:30 weekdays | Per-user / per-ticker isolation |
+| **Ledger & Reconciliation** | `HoldingReconciliationScheduler`, `ReconciliationScheduler`, `DataPlatformScheduler` | Daily fixedDelay; AA sync 05:30; grace sweep 03:15; startup backfill | Per-user / per-connection try/catch |
+| **Personal Finance Sweeps** | `DepositMaturityScheduler`, `NetWorthSnapshotScheduler`, `SipScheduleAutoCreator`, `InboundService`, `LlmUsageService` | Daily / nightly crons (23:30, 03:20, 03:30, 06:30) | Per-user isolation |
+| **Daily LLM Research** | `ResearchScheduler` | 16:00 IST weekdays (*disabled by default*) | Quota-aware pacing (60s between subjects) |
+| **News RSS** | `NewsService` | FixedRate 30m | Per-feed try/catch |
 
 ---
 
-## 9. Known gaps
+## 7. Error Handling & Observability
 
-- **AI latency in the sync path** (§4) — the most important one to address next.
-- `DB_PASSWORD` still has a committed dev default (`marketai_pass`). Local-only DB, but it is a
-  committed credential. `JWT_SECRET` was fixed (§SETUP).
-- 12 entities use a bare `Long userId` with an index but **no FK** to `users` — no DB-enforced
-  orphan protection. `Holding`/`Portfolio`/`ActionItem`/`CashAccount` use proper `@JoinColumn` and
-  are the pattern to follow.
-- AMFI NAV fetch fails on a PKIX/SSL cert-trust error against `amfiindia.com`.
-- No `RewardTransaction` ledger — card points are a single mutable integer, so "expiring points"
-  and redemption history can't be built yet.
+- **Backend Exceptions:** `GlobalExceptionHandler` maps domain/Spring exceptions cleanly (`400`, `401`, `403`, `404`, `405`, `409`, `503`, `500`) without leaking stack traces to clients.
+- **Performance Telemetry:** `SlowRequestLog` + `QueryCounter` log slow endpoints (≥500 ms) with exact SQL query counts and in-flight concurrency.
+- **Auditability:** `AdminRequestLog`, hash-chained `AdminAuditEvent`, `AiAuditTrail`, `LlmCallLog`, `LedgerAuditEvent`, and `ScheduledJobHealth`.
+- **Health Check:** `/actuator/health` (details hidden) used by Docker healthchecks.

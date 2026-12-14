@@ -28,18 +28,24 @@ public class ScheduledInvestmentsService {
         List<ScheduledInvestmentSummary> out = new ArrayList<>();
 
         for (RecurringInvestmentResponse ri : recurringInvestmentService.list(userId)) {
+            String freqLabel = switch (ri.getFrequency() != null ? ri.getFrequency() : "MONTHLY") {
+                case "WEEKLY" -> "Weekly";
+                case "QUARTERLY" -> "Quarterly";
+                default -> "Monthly";
+            };
             out.add(ScheduledInvestmentSummary.builder()
                 .sourceKind("RECURRING_INVESTMENT")
                 .sourceId(ri.getId())
                 .investmentType(ri.getType())
                 .label(ri.getLabel())
                 .amount(ri.getAmount())
-                .frequency("Monthly")
+                .frequency(freqLabel)
                 .dueDayOfMonth(ri.getStartDate() != null ? ri.getStartDate().getDayOfMonth() : null)
                 .sourceAccountId(ri.getSourceAccountId())
                 .destination(ri.getLinkedSymbol())
                 .status(ri.getStatus())
                 .startDate(ri.getStartDate())
+                .nextInstallmentDate(ri.getNextInstallmentDate())
                 .build());
         }
 

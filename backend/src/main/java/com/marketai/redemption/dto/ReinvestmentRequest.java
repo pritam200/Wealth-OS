@@ -25,6 +25,8 @@ public class ReinvestmentRequest {
     @Size(max = 200)
     private String targetFund;
 
+    private Long transactionId;
+
     @Size(max = 500)
     private String note;
 }

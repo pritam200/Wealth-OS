@@ -2,6 +2,7 @@ package com.marketai.dataplatform.domain;
 
 public enum TransactionType {
     BUY(Family.PURCHASE, 1), SELL(Family.SALE, -1), SIP(Family.PURCHASE, 1), STP(Family.PURCHASE, 1),
+    OPENING_BALANCE(Family.PURCHASE, 1),
     SWP(Family.SALE, -1), SWITCH_IN(Family.PURCHASE, 1), SWITCH_OUT(Family.SALE, -1),
     DIVIDEND(Family.INCOME, 0), INTEREST(Family.INCOME, 0), BONUS(Family.CORPORATE_ACTION, 1),
     SPLIT(Family.CORPORATE_ACTION, 0), MERGER(Family.CORPORATE_ACTION, 0),

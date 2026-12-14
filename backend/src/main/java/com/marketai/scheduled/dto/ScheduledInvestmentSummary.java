@@ -26,4 +26,5 @@ public class ScheduledInvestmentSummary {
     private String destination; // linkedSymbol (RI) or bank (RD)
     private String status;
     private LocalDate startDate;
+    private LocalDate nextInstallmentDate;
 }

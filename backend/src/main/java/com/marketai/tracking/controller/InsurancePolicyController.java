@@ -31,7 +31,7 @@ public class InsurancePolicyController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<InsurancePolicyResponse> update(@AuthenticationPrincipal User user, @PathVariable Long id, @RequestBody InsurancePolicyRequest req) {
+    public ResponseEntity<InsurancePolicyResponse> update(@AuthenticationPrincipal User user, @PathVariable Long id, @Valid @RequestBody InsurancePolicyRequest req) {
         return ResponseEntity.ok(insurancePolicyService.updatePolicy(id, user.getId(), req));
     }
 

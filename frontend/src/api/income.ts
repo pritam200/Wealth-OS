@@ -6,6 +6,9 @@ export interface IncomeRequest {
   source: string;
   incomeDate: string;
   note?: string;
+  holdingId?: number | null;
+  symbol?: string | null;
+  isin?: string | null;
   confirmSeparate?: boolean;
 }
 
@@ -19,6 +22,9 @@ export interface IncomeResponse {
   paymentMethod: string | null;
   sourceEmailId: string | null;
   alreadyRecorded?: boolean;
+  holdingId?: number | null;
+  symbol?: string | null;
+  isin?: string | null;
   note: string | null;
   createdAt: string;
 }

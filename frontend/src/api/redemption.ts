@@ -25,7 +25,21 @@ export interface MfRedemption {
   status: 'ACTIVE' | 'COMPLETED';
   reinvestments: Reinvestment[];
   cashRemaining: number;
+  folio?: string | null;
+  redemptionType?: 'REDEMPTION' | 'SWITCH_OUT' | string;
+  /** IN_PROGRESS: units have left the fund and the payout is on its way to the bank. */
+  proceedsStatus?: 'IN_PROGRESS' | 'SETTLED';
+  /** Proceeds estimated at the applicable NAV while the payout is in progress. */
+  estimatedProceeds?: number | null;
+  /** Date the bank credit landed. */
+  settlementDate?: string | null;
 }
+
+export const isProceedsInProgress = (r: Pick<MfRedemption, 'proceedsStatus'>) => r.proceedsStatus === 'IN_PROGRESS';
+
+/** The rupees still on their way to the bank for an in-progress redemption; 0 once settled. */
+export const pendingProceeds = (r: MfRedemption) =>
+  isProceedsInProgress(r) ? (r.estimatedProceeds ?? r.redeemedAmount ?? 0) : 0;
 
 export interface DeploymentTranche {
   label: string;

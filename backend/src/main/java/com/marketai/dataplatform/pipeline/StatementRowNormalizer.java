@@ -76,6 +76,8 @@ public class StatementRowNormalizer implements RecordNormalizer {
             .sourceType(sourceType).sourceProvider(provider)
             .sourceReference(Parse.text(n, "reference")).linkGroup(Parse.text(n, "linkGroup"))
             .reversal("true".equalsIgnoreCase(Parse.text(n, "reversal")))
+            .acquisitionDateUnknown("true".equalsIgnoreCase(Parse.text(n, "acquisitionDateUnknown")))
+            .notes(Parse.text(n, "notes"))
             .build();
         return List.of(AmountMath.complete(t));
     }

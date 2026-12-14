@@ -22,12 +22,17 @@ public class CardService {
     private final CreditCardRepository repo;
     private final RewardLedgerService rewardLedger;
 
+    /** Optional so the service still builds without the benefits pipeline (plain unit tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.card.benefits.service.CardBenefitLookup benefitLookup;
+
     /* ── Catalog ── */
     public List<CatalogEntry> catalog() {
         return CardCatalog.CARDS.stream().map(c -> CatalogEntry.builder()
             .name(c.name).issuer(c.issuer).network(c.network).bestFor(c.bestFor)
             .annualFee(c.annualFee).pointValue(c.pointValue)
-            .benefits(c.benefits).rewardRates(c.rewardRates).build())
+            .benefits(benefitLookup != null ? benefitLookup.forCatalogEntry(c.name, c.issuer, c.benefits) : c.benefits)
+            .rewardRates(c.rewardRates).build())
             .collect(Collectors.toList());
     }
 
@@ -310,7 +315,7 @@ public class CardService {
         return "RuPay".equalsIgnoreCase(network);
     }
 
-    private static String checkEligibility(String network, String category, String merchant) {
+    public static String checkEligibility(String network, String category, String merchant) {
         // UPI requires RuPay
         if ("UPI".equals(category)) {
             if (!"RuPay".equalsIgnoreCase(network)) {
@@ -399,9 +404,19 @@ public class CardService {
             .id(c.getId()).name(c.getName()).issuer(c.getIssuer()).network(c.getNetwork())
             .lastFour(c.getLastFour()).annualFee(c.getAnnualFee()).pointValue(c.getPointValue())
             .pointsBalance(balance).billingDay(c.getBillingDay()).dueDay(c.getDueDay())
-            .benefits(c.getBenefits()).bestFor(c.getBestFor())
+            .benefits(refreshedBenefits(c)).bestFor(c.getBestFor())
             .rewardRates(c.getRewardRates()).pointsCashValue(cash)
             .currentDue(c.getCurrentDue()).currentDueDate(c.getCurrentDueDate())
             .creditLimit(c.getCreditLimit()).build();
+    }
+
+    /** What the bank's own documents say, when the refresh has read them; else the text saved with the card. */
+    private String refreshedBenefits(CreditCard c) {
+        if (benefitLookup == null) return c.getBenefits();
+        try {
+            return benefitLookup.forCard(c).map(lines -> String.join("\n", lines)).orElse(c.getBenefits());
+        } catch (RuntimeException e) {
+            return c.getBenefits();
+        }
     }
 }

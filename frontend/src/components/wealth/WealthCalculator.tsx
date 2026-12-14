@@ -22,7 +22,7 @@ export function WealthCalculator() {
   return (
     <div className="card">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-brand"><TrendingUp size={15} /></div>
+        <div className="icon-badge-brand"><TrendingUp size={16} /></div>
         <h3 className="font-bold text-ink text-sm">Wealth Growth Calculator</h3>
       </div>
       <div className="space-y-2 mb-4">
@@ -43,7 +43,7 @@ export function WealthCalculator() {
           return (
             <div key={s.label} className={`rounded-lg p-2.5 border ${s.border} ${s.bg}`}>
               <div className={`flex items-center gap-1.5 mb-1.5 ${s.color}`}>
-                <Icon size={11} /><span className="font-semibold text-xs">{s.label} ({s.rate}%)</span>
+                <Icon size={16} /><span className="font-semibold text-xs">{s.label} ({s.rate}%)</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div><div className="text-gray-500 text-2xs">Projected Corpus</div><div className={`font-bold ${s.color} text-sm`}>{fmtINR(corpus)}</div></div>

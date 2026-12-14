@@ -13,6 +13,8 @@ import java.util.Optional;
 
 public interface RawFinancialDataRepository extends JpaRepository<RawFinancialData, Long> {
     Optional<RawFinancialData> findByUserIdAndIdempotencyKey(Long userId, String idempotencyKey);
+    List<RawFinancialData> findByUserIdAndSourceTypeOrderByIdAsc(Long userId, SourceType sourceType);
+    List<RawFinancialData> findByUserIdAndExternalRecordId(Long userId, String externalRecordId);
     List<RawFinancialData> findByUserIdAndProcessingStatus(Long userId, ProcessingStatus status);
     List<RawFinancialData> findByConnectionIdAndProcessingStatus(Long connectionId, ProcessingStatus status);
     long countByUserIdAndProcessingStatus(Long userId, ProcessingStatus status);

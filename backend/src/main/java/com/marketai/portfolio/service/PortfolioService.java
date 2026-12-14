@@ -45,6 +45,54 @@ public class PortfolioService {
     private final com.marketai.mf.service.MfNavHistoryService mfNavHistoryService;
     private final com.marketai.market.repository.PriceHistoryRepository priceHistoryRepository;
 
+    private org.springframework.transaction.support.TransactionTemplate txTemplate;
+    private org.springframework.transaction.PlatformTransactionManager txManager;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.tax.lot.InvestmentLotService investmentLotService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.income.repository.IncomeRepository incomeRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.redemption.repository.MfRedemptionRepository mfRedemptionRepository;
+
+    void setMfRedemptionRepository(com.marketai.redemption.repository.MfRedemptionRepository repo) {
+        this.mfRedemptionRepository = repo;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransactionManager(org.springframework.transaction.PlatformTransactionManager tm) {
+        this.txManager = tm;
+        this.txTemplate = tm != null ? new org.springframework.transaction.support.TransactionTemplate(tm) : null;
+    }
+
+    /**
+     * Reads IN_PROGRESS MF redemptions in an isolated REQUIRES_NEW read-only transaction when not
+     * inside an outer uncommitted write transaction, so a schema lag or query error cannot poison
+     * the enclosing summary transaction.
+     */
+    private List<com.marketai.redemption.entity.MfRedemption> readPendingRedemptionsIsolated(Long userId) {
+        if (mfRedemptionRepository == null || userId == null) return List.of();
+        try {
+            boolean inWriteTx = org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+            List<com.marketai.redemption.entity.MfRedemption> res;
+            if (txManager != null && !inWriteTx) {
+                var tt = new org.springframework.transaction.support.TransactionTemplate(txManager);
+                tt.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                tt.setReadOnly(true);
+                res = tt.execute(status -> mfRedemptionRepository.findByUserIdAndProceedsStatus(userId, "IN_PROGRESS"));
+            } else {
+                res = mfRedemptionRepository.findByUserIdAndProceedsStatus(userId, "IN_PROGRESS");
+            }
+            return res != null ? res : List.of();
+        } catch (Exception e) {
+            log.warn("Pending MF redemption proceeds unavailable for user {}: {}", userId, e.getMessage());
+            return List.of();
+        }
+    }
+
     @Transactional
     public Portfolio createPortfolio(Long userId, String name, String description) {
         User user = userRepository.findById(userId)
@@ -131,6 +179,16 @@ public class PortfolioService {
      */
     public boolean isDuplicateTrade(Long portfolioId, String symbol, LocalDate date, BigDecimal quantity,
                                     BigDecimal price, String tradeReference, int occurrence) {
+        return isDuplicateTrade(portfolioId, symbol, date, quantity, price, tradeReference, occurrence, null);
+    }
+
+    /**
+     * Same check with {@code sourceEmailId}: two partial fills in the same contract note carrying
+     * distinct exchange trade numbers are always separate fills, never collapsed by the fuzzy
+     * LLM order-number fallback.
+     */
+    public boolean isDuplicateTrade(Long portfolioId, String symbol, LocalDate date, BigDecimal quantity,
+                                    BigDecimal price, String tradeReference, int occurrence, String sourceEmailId) {
         if (tradeReference == null || tradeReference.isBlank()) {
             if (occurrence <= 0) return isDuplicateTrade(portfolioId, symbol, date, quantity, price);
             // Several identical fills in one source and no trade number: the n-th is a duplicate
@@ -157,12 +215,70 @@ public class PortfolioService {
                 && t.getQuantity().compareTo(quantity) == 0 && t.getPrice() != null && t.getPrice().compareTo(price) == 0;
             boolean sameRef = theirs != null && theirs.equalsIgnoreCase(ref)
                 && (t.getQuantity() == null || t.getQuantity().compareTo(quantity) == 0);
+            boolean sameSourceDifferentRef = sourceEmailId != null && t.getProvenance() != null
+                && sourceEmailId.equals(t.getProvenance().getSourceEmailId())
+                && theirs != null && !theirs.isBlank() && !theirs.equalsIgnoreCase(ref);
+            if (sameSourceDifferentRef) continue;
             // The model sometimes took the order number for the trade number, so a fill it booked
             // carries a reference no other read will quote; its figures are what identify it.
+            // Two distinct short trade numbers (partial fills of an order on the same day) must
+            // NOT be collapsed by this fallback.
             boolean modelRead = t.getProvenance() != null && t.getProvenance().getExtractionMethod() != null
                 && t.getProvenance().getExtractionMethod().endsWith("_LLM");
-            if ((sameRef || sameFigures && modelRead) && ++sameFills > occurrence) return true;
+            boolean orderNumberFallback = modelRead && (theirs == null || theirs.isBlank()
+                || theirs.length() >= 12 || theirs.endsWith(ref) || ref.endsWith(theirs));
+            if ((sameRef || sameFigures && orderNumberFallback) && ++sameFills > occurrence) return true;
             if (sameFigures && theirs == null) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Cross-source trade deduplication across different emails/documents:
+     * catches the same buy or sell reported by two distinct sources (e.g. a broker summary email
+     * on trade date T and a contract note PDF or settlement alert on T+1/T+2, OR one source
+     * quoting gross-of-charges price and the other quoting net price + separate charges).
+     *
+     * <p>Never merges fills inside the same document, never merges opposite sides (BUY vs SELL),
+     * and never merges two fills that carry distinct non-blank trade references.
+     */
+    public boolean isCrossSourceDuplicateTrade(Long portfolioId, String symbol, boolean sell,
+                                               LocalDate date, BigDecimal quantity, BigDecimal price,
+                                               BigDecimal charges, String tradeReference, String sourceEmailId) {
+        if (portfolioId == null || symbol == null || date == null || quantity == null || price == null) return false;
+        Optional<Holding> holding = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, symbol.toUpperCase());
+        if (holding.isEmpty()) return false;
+        Transaction.TransactionType expectedType = sell ? Transaction.TransactionType.SELL : Transaction.TransactionType.BUY;
+        BigDecimal qtyTol = quantity.abs().multiply(new BigDecimal("0.001")).max(new BigDecimal("0.001"));
+        BigDecimal candCharges = charges != null && charges.signum() > 0 ? charges : BigDecimal.ZERO;
+        BigDecimal candBase = quantity.multiply(price);
+        BigDecimal candTotal = sell ? candBase.subtract(candCharges) : candBase.add(candCharges);
+        BigDecimal valueTol = candBase.abs().multiply(new BigDecimal("0.015")).max(new BigDecimal("50"));
+        String cleanRef = tradeReference != null && !tradeReference.isBlank() ? tradeReference.trim() : null;
+
+        for (Transaction t : transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holding.get().getId())) {
+            if (t.getType() != expectedType || t.getTransactionDate() == null
+                    || t.getQuantity() == null || t.getPrice() == null) continue;
+            if (t.getNotes() != null && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains(OPENING_LOT_MARKER)) continue;
+            String existingEmailId = t.getProvenance() != null ? t.getProvenance().getSourceEmailId() : null;
+            if (sourceEmailId != null && sourceEmailId.equals(existingEmailId)) continue;
+            String existingRef = t.getProvenance() != null ? t.getProvenance().getSourceReference() : null;
+            if (cleanRef != null && existingRef != null && !existingRef.isBlank()
+                    && !cleanRef.equalsIgnoreCase(existingRef.trim())) {
+                continue;
+            }
+            if (Math.abs(ChronoUnit.DAYS.between(t.getTransactionDate(), date)) > 2) continue;
+            if (t.getQuantity().subtract(quantity).abs().compareTo(qtyTol) > 0) continue;
+
+            BigDecimal txnCharges = t.getCharges() != null && t.getCharges().signum() > 0 ? t.getCharges() : BigDecimal.ZERO;
+            BigDecimal txnBase = t.getQuantity().multiply(t.getPrice());
+            BigDecimal txnTotal = sell ? txnBase.subtract(txnCharges) : txnBase.add(txnCharges);
+
+            boolean closeValue = candBase.subtract(txnBase).abs().compareTo(valueTol) <= 0
+                || candTotal.subtract(txnTotal).abs().compareTo(valueTol) <= 0
+                || candTotal.subtract(txnBase).abs().compareTo(valueTol) <= 0
+                || candBase.subtract(txnTotal).abs().compareTo(valueTol) <= 0;
+            if (closeValue) return true;
         }
         return false;
     }
@@ -175,18 +291,46 @@ public class PortfolioService {
      * rounding) or the same rupee amount is the same purchase.
      */
     public boolean isDuplicateFundPurchase(Long portfolioId, String symbol, LocalDate date, BigDecimal units, BigDecimal nav) {
+        return isDuplicateFundActivity(portfolioId, symbol, date, units, nav, false);
+    }
+
+    /**
+     * Cross-source MF redemption dedup (request email vs CAMS/KFintech allotment confirmation,
+     * T vs T+1/T+2 date, 3dp vs 4dp unit rounding).
+     */
+    public boolean isDuplicateFundRedemption(Long portfolioId, String symbol, LocalDate date, BigDecimal units, BigDecimal nav) {
+        return isDuplicateFundActivity(portfolioId, symbol, date, units, nav, true);
+    }
+
+    private boolean isDuplicateFundActivity(Long portfolioId, String symbol, LocalDate date, BigDecimal units, BigDecimal nav, boolean redemption) {
         if (portfolioId == null || symbol == null || date == null || units == null || nav == null) return false;
         Optional<Holding> holding = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, symbol.toUpperCase());
         if (holding.isEmpty()) return false;
         BigDecimal amount = units.multiply(nav);
         BigDecimal unitTolerance = units.abs().multiply(new BigDecimal("0.002")).max(new BigDecimal("0.005"));
+        BigDecimal amountTolerance = amount.abs().multiply(new BigDecimal("0.0002")).max(new BigDecimal("2"));
         for (Transaction t : transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holding.get().getId())) {
-            if (t.getType() != Transaction.TransactionType.BUY || t.getTransactionDate() == null || t.getQuantity() == null) continue;
+            boolean matchesType = redemption
+                ? (t.getType() == Transaction.TransactionType.SELL)
+                : (t.getType() == Transaction.TransactionType.BUY);
+            if (!matchesType || t.getTransactionDate() == null || t.getQuantity() == null) continue;
             if (t.getNotes() != null && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains(OPENING_LOT_MARKER)) continue;
             if (Math.abs(ChronoUnit.DAYS.between(t.getTransactionDate(), date)) > 4) continue;
+            // Consecutive daily SIPs share the same amount within 4 days, but have distinct
+            // allotment dates and distinct exact NAVs; only collapse across dates when the NAV
+            // matches (same allotment reported a day apart) or the stored row was an estimated order.
+            boolean estimated = t.getNotes() != null && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains("estimated");
+            boolean bothExactNav = t.getPrice() != null
+                && t.getPrice().stripTrailingZeros().scale() >= 3
+                && nav.stripTrailingZeros().scale() >= 3;
+            BigDecimal navTol = bothExactNav ? new BigDecimal("0.0005") : new BigDecimal("0.01");
+            if (!date.equals(t.getTransactionDate()) && !estimated && t.getPrice() != null
+                    && t.getPrice().subtract(nav).abs().compareTo(navTol) > 0) {
+                continue;
+            }
             boolean sameUnits = t.getQuantity().subtract(units).abs().compareTo(unitTolerance) <= 0;
             boolean sameAmount = t.getPrice() != null
-                && t.getQuantity().multiply(t.getPrice()).subtract(amount).abs().compareTo(BigDecimal.ONE) <= 0;
+                && t.getQuantity().multiply(t.getPrice()).subtract(amount).abs().compareTo(amountTolerance) <= 0;
             if (sameUnits || sameAmount) return true;
         }
         return false;
@@ -218,6 +362,10 @@ public class PortfolioService {
             .quantity(BigDecimal.ZERO).price(BigDecimal.ZERO).ratioFrom(from).ratioTo(to)
             .transactionDate(recordDate).notes("Split " + from.stripTrailingZeros().toPlainString() + ":" + to.stripTrailingZeros().toPlainString())
             .provenance(provenance).build());
+        if (h.getCurrentPrice() != null && h.getCurrentPrice().signum() > 0) {
+            h.setCurrentPrice(h.getCurrentPrice().multiply(from).divide(to, 4, RoundingMode.HALF_UP));
+        }
+        h.setPriceAsOf(null);
         recomputeFromLedger(h);
         return CorporateActionResult.ok("Split " + from.stripTrailingZeros().toPlainString() + ":"
             + to.stripTrailingZeros().toPlainString() + " recorded for " + h.getSymbol());
@@ -237,11 +385,11 @@ public class PortfolioService {
         if (hasAction(h, Transaction.TransactionType.BONUS, allotmentDate)) {
             return CorporateActionResult.dup("The bonus issue of " + h.getSymbol() + " on " + allotmentDate + " is already recorded.");
         }
+        BigDecimal heldBefore = unitsHeldOn(h, allotmentDate);
         BigDecimal units = statedUnits;
         if (units == null || units.signum() <= 0) {
             requireRatio(from, to, "bonus issue");
-            BigDecimal held = unitsHeldOn(h, allotmentDate);
-            units = held.multiply(to).divide(from, 0, RoundingMode.FLOOR);
+            units = heldBefore.multiply(to).divide(from, 0, RoundingMode.FLOOR);
         }
         if (units.signum() <= 0) {
             throw new IllegalArgumentException("No bonus shares of " + h.getSymbol() + " are due on " + allotmentDate
@@ -250,6 +398,18 @@ public class PortfolioService {
         transactionRepository.save(Transaction.builder().holding(h).type(Transaction.TransactionType.BONUS)
             .quantity(units).price(BigDecimal.ZERO).ratioFrom(from).ratioTo(to)
             .transactionDate(allotmentDate).notes("Bonus shares").provenance(provenance).build());
+        if (h.getCurrentPrice() != null && h.getCurrentPrice().signum() > 0) {
+            if (heldBefore.signum() > 0) {
+                h.setCurrentPrice(h.getCurrentPrice().multiply(heldBefore)
+                    .divide(heldBefore.add(units), 4, RoundingMode.HALF_UP));
+            } else if (from != null && to != null && from.signum() > 0 && to.signum() > 0) {
+                h.setCurrentPrice(h.getCurrentPrice().multiply(from)
+                    .divide(from.add(to), 4, RoundingMode.HALF_UP));
+            } else {
+                h.setCurrentPrice(null);
+            }
+        }
+        h.setPriceAsOf(null);
         recomputeFromLedger(h);
         return CorporateActionResult.ok(units.stripTrailingZeros().toPlainString() + " bonus share(s) of " + h.getSymbol() + " recorded");
     }
@@ -295,6 +455,341 @@ public class PortfolioService {
             + ":" + to.stripTrailingZeros().toPlainString());
     }
 
+    /**
+     * A tax-neutral demerger (Income Tax Act s.49(2C)/(2D) & s.2(42A)): the parent position retains
+     * {@code (1 - costApportionmentShare)} of its historical cost basis, while the resulting company
+     * receives {@code floor(held * ratioTo / ratioFrom)} shares via {@code TRANSFER_IN} carrying
+     * {@code costApportionmentShare} of each open parent lot's cost and preserving the original
+     * purchase dates for long-term/short-term holding period determination.
+     */
+    @Transactional
+    public CorporateActionResult recordDemerger(Long portfolioId, String symbol, String newSymbol,
+                                              BigDecimal ratioFrom, BigDecimal ratioTo,
+                                              BigDecimal costApportionmentShare, LocalDate effectiveDate,
+                                              com.marketai.common.ledger.Provenance provenance) {
+        Holding parent = requireHeld(portfolioId, symbol, "demerger");
+        requireRatio(ratioFrom, ratioTo, "demerger");
+        if (costApportionmentShare == null || costApportionmentShare.signum() <= 0
+                || costApportionmentShare.compareTo(BigDecimal.ONE) >= 0) {
+            throw new IllegalArgumentException("Demerger cost apportionment share must be strictly between 0 and 1.");
+        }
+        if (newSymbol == null || newSymbol.isBlank()) {
+            throw new IllegalArgumentException("The demerger of " + parent.getSymbol() + " does not name the resulting company.");
+        }
+        LocalDate date = effectiveDate != null ? effectiveDate : LocalDate.now();
+        if (hasAction(parent, Transaction.TransactionType.DEMERGER, date)) {
+            return CorporateActionResult.dup("The demerger of " + parent.getSymbol() + " on " + date + " is already recorded.");
+        }
+
+        List<Transaction> parentLedger = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(parent.getId());
+        List<Transaction> upToDate = parentLedger.stream()
+            .filter(t -> t.getTransactionDate() != null && !t.getTransactionDate().isAfter(date))
+            .toList();
+        BigDecimal held = unitsHeldOn(parent, date);
+        if (held.signum() <= 0) {
+            throw new IllegalArgumentException("No shares of " + parent.getSymbol() + " were held on " + date + " for demerger.");
+        }
+
+        BigDecimal newUnitsTotal = held.multiply(ratioTo).divide(ratioFrom, 0, RoundingMode.FLOOR);
+        BigDecimal parentRemainingShare = BigDecimal.ONE.subtract(costApportionmentShare);
+        LedgerPosition posBefore = upToDate.isEmpty()
+            ? new LedgerPosition(held, parent.getAverageCost() != null ? parent.getAverageCost() : BigDecimal.ZERO)
+            : replayPosition(upToDate);
+        BigDecimal totalParentCost = posBefore.quantity().multiply(posBefore.averageCost());
+
+        transactionRepository.save(Transaction.builder()
+            .holding(parent)
+            .type(Transaction.TransactionType.DEMERGER)
+            .quantity(BigDecimal.ZERO)
+            .price(BigDecimal.ZERO)
+            .ratioFrom(BigDecimal.ONE)
+            .ratioTo(parentRemainingShare)
+            .transactionDate(date)
+            .notes("Demerger of " + newSymbol.trim().toUpperCase()
+                + " (parent retains " + parentRemainingShare.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "% cost)")
+            .provenance(provenance)
+            .build());
+        parent.setPriceAsOf(null);
+        recomputeFromLedger(parent);
+
+        if (newUnitsTotal.signum() > 0) {
+            Portfolio pf = parent.getPortfolio();
+            String targetSym = newSymbol.trim().toUpperCase();
+            Holding resulting = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, targetSym)
+                .orElseGet(() -> holdingRepository.save(Holding.builder()
+                    .portfolio(pf)
+                    .symbol(targetSym)
+                    .name(targetSym.replace(".NS", "").replace(".BO", ""))
+                    .broker(parent.getBroker())
+                    .dpId(parent.getDpId())
+                    .clientId(parent.getClientId())
+                    .quantity(BigDecimal.ZERO)
+                    .averageCost(BigDecimal.ZERO)
+                    .build()));
+
+            List<com.marketai.tax.lot.FifoLedger.Trade> trades = upToDate.stream()
+                .map(t -> com.marketai.tax.lot.FifoLedger.Trade.of(t, grandfatherFmv(parent.getSymbol(), t)))
+                .toList();
+            List<com.marketai.tax.lot.TaxLot> openLots = com.marketai.tax.lot.FifoLedger.replay(trades).openLots();
+
+            BigDecimal costToTransfer = totalParentCost.multiply(costApportionmentShare).setScale(4, RoundingMode.HALF_UP);
+            if (openLots.isEmpty()) {
+                LocalDate acqDate = parent.getBuyDate() != null ? parent.getBuyDate() : date;
+                BigDecimal perUnit = costToTransfer.divide(newUnitsTotal, 4, RoundingMode.HALF_UP);
+                transactionRepository.save(Transaction.builder()
+                    .holding(resulting)
+                    .type(Transaction.TransactionType.TRANSFER_IN)
+                    .quantity(newUnitsTotal)
+                    .price(perUnit)
+                    .charges(BigDecimal.ZERO)
+                    .transactionDate(acqDate)
+                    .acquisitionDateUnknown(parent.getBuyDate() == null)
+                    .notes("Demerger allotment from " + parent.getSymbol() + " (effective " + date + ")")
+                    .provenance(provenance)
+                    .build());
+                if (resulting.getBuyDate() == null || acqDate.isBefore(resulting.getBuyDate())) {
+                    resulting.setBuyDate(acqDate);
+                }
+            } else {
+                BigDecimal openQtySum = openLots.stream()
+                    .map(com.marketai.tax.lot.TaxLot::units)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+                BigDecimal unitsAssigned = BigDecimal.ZERO;
+                BigDecimal costAssigned = BigDecimal.ZERO;
+                for (int i = 0; i < openLots.size(); i++) {
+                    var lot = openLots.get(i);
+                    boolean last = (i == openLots.size() - 1);
+                    BigDecimal lotNewUnits = last
+                        ? newUnitsTotal.subtract(unitsAssigned)
+                        : newUnitsTotal.multiply(lot.units()).divide(openQtySum, 0, RoundingMode.FLOOR);
+                    if (lotNewUnits.signum() <= 0 && !last) continue;
+                    if (lotNewUnits.signum() <= 0) break;
+                    BigDecimal lotCost = last
+                        ? costToTransfer.subtract(costAssigned).max(BigDecimal.ZERO)
+                        : lot.units().multiply(lot.costPerUnit()).multiply(costApportionmentShare).setScale(4, RoundingMode.HALF_UP);
+                    unitsAssigned = unitsAssigned.add(lotNewUnits);
+                    costAssigned = costAssigned.add(lotCost);
+                    BigDecimal perUnit = lotCost.divide(lotNewUnits, 4, RoundingMode.HALF_UP);
+                    LocalDate acqDate = lot.acquiredOn() != null ? lot.acquiredOn() : date;
+                    transactionRepository.save(Transaction.builder()
+                        .holding(resulting)
+                        .type(Transaction.TransactionType.TRANSFER_IN)
+                        .quantity(lotNewUnits)
+                        .price(perUnit)
+                        .charges(BigDecimal.ZERO)
+                        .transactionDate(acqDate)
+                        .acquisitionDateUnknown(lot.acquisitionDateUnknown())
+                        .notes("Demerger allotment from " + parent.getSymbol() + " (effective " + date + ")")
+                        .provenance(provenance)
+                        .build());
+                    if (resulting.getBuyDate() == null || acqDate.isBefore(resulting.getBuyDate())) {
+                        resulting.setBuyDate(acqDate);
+                    }
+                }
+            }
+            recomputeFromLedger(resulting);
+        }
+        return CorporateActionResult.ok(parent.getSymbol() + " demerged into " + newSymbol.trim().toUpperCase()
+            + " (" + newUnitsTotal.stripTrailingZeros().toPlainString() + " share(s))");
+    }
+
+    /**
+     * Tax-neutral transfer of {@code qty} units between two portfolios owned by the same user
+     * (e.g., broker-to-broker demat transfer). Uses {@code TRANSFER_OUT} / {@code TRANSFER_IN} so
+     * no capital-gains disposal or {@code MfRedemption} is emitted, while preserving each transferred
+     * FIFO lot's original cost basis and purchase date.
+     */
+    @Transactional
+    public Holding transferHolding(Long fromPortfolioId, Long toPortfolioId, Long holdingId, Long userId,
+                                   BigDecimal qty, LocalDate transferDate,
+                                   com.marketai.common.ledger.Provenance provenance) {
+        if (fromPortfolioId.equals(toPortfolioId)) {
+            throw new IllegalArgumentException("Source and destination portfolios must be different.");
+        }
+        portfolioRepository.findByIdAndUserId(fromPortfolioId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", fromPortfolioId));
+        Portfolio targetPortfolio = portfolioRepository.findByIdAndUserId(toPortfolioId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", toPortfolioId));
+        Holding source = holdingRepository.findByIdAndPortfolioId(holdingId, fromPortfolioId)
+            .orElseThrow(() -> new ResourceNotFoundException("Holding", "id", holdingId));
+
+        if (qty == null || qty.signum() <= 0) {
+            throw new IllegalArgumentException("Transfer quantity must be greater than zero.");
+        }
+        BigDecimal held = source.getQuantity() == null ? BigDecimal.ZERO : source.getQuantity();
+        if (qty.compareTo(held) > 0) {
+            throw new IllegalArgumentException("Cannot transfer " + qty.stripTrailingZeros().toPlainString()
+                + " units of " + source.getSymbol() + ": only " + held.stripTrailingZeros().toPlainString() + " are held.");
+        }
+        LocalDate date = transferDate != null ? transferDate : LocalDate.now();
+        if (date.isAfter(LocalDate.now())) {
+            throw new IllegalArgumentException("Transfer date " + date + " is in the future.");
+        }
+
+        List<Transaction> ledger = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(source.getId());
+        if (ledger.isEmpty() && held.signum() > 0) {
+            Transaction opening = transactionRepository.save(Transaction.builder()
+                .holding(source)
+                .type(Transaction.TransactionType.BUY)
+                .quantity(held)
+                .price(source.getAverageCost() != null ? source.getAverageCost() : BigDecimal.ZERO)
+                .charges(BigDecimal.ZERO)
+                .transactionDate(source.getBuyDate() != null ? source.getBuyDate() : date)
+                .acquisitionDateUnknown(source.getBuyDate() == null)
+                .notes("Opening balance recorded before portfolio transfer")
+                .build());
+            ledger = List.of(opening);
+        }
+
+        List<Transaction> withOut = new ArrayList<>(ledger);
+        withOut.add(Transaction.builder().type(Transaction.TransactionType.TRANSFER_OUT).quantity(qty)
+            .price(BigDecimal.ZERO).transactionDate(date).build());
+        withOut.sort(Comparator.comparing(Transaction::getTransactionDate, Comparator.nullsFirst(Comparator.naturalOrder())));
+        String shortfall = firstOversell(withOut);
+        if (shortfall != null) {
+            throw new IllegalArgumentException("Cannot transfer " + source.getSymbol() + ": " + shortfall);
+        }
+
+        // Determine the exact FIFO lots that leave source on `date` via a synthetic probe sale.
+        List<Transaction> upToDate = ledger.stream()
+            .filter(t -> t.getTransactionDate() != null && !t.getTransactionDate().isAfter(date))
+            .toList();
+        List<com.marketai.tax.lot.FifoLedger.Trade> probeTrades = new ArrayList<>();
+        for (Transaction t : upToDate) {
+            probeTrades.add(com.marketai.tax.lot.FifoLedger.Trade.of(t, grandfatherFmv(source.getSymbol(), t)));
+        }
+        probeTrades.add(new com.marketai.tax.lot.FifoLedger.Trade("TRANSFER-PROBE", date, false, qty, BigDecimal.ZERO));
+        List<com.marketai.tax.lot.FifoLedger.Disposal> movedLots = com.marketai.tax.lot.FifoLedger.replay(probeTrades).disposals().stream()
+            .filter(d -> "TRANSFER-PROBE".equals(d.saleId()))
+            .toList();
+
+        BigDecimal totalMovedCost = movedLots.stream()
+            .map(com.marketai.tax.lot.FifoLedger.Disposal::cost)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal weightedUnitCost = totalMovedCost.signum() > 0
+            ? totalMovedCost.divide(qty, 4, RoundingMode.HALF_UP)
+            : (source.getAverageCost() != null ? source.getAverageCost() : BigDecimal.ZERO);
+
+        transactionRepository.save(Transaction.builder()
+            .holding(source)
+            .type(Transaction.TransactionType.TRANSFER_OUT)
+            .quantity(qty)
+            .price(weightedUnitCost)
+            .charges(BigDecimal.ZERO)
+            .transactionDate(date)
+            .notes("Transferred to portfolio #" + toPortfolioId)
+            .provenance(provenance)
+            .build());
+        recomputeFromLedger(source);
+
+        Optional<Holding> existingTarget = holdingRepository.findByPortfolioIdAndSymbol(toPortfolioId, source.getSymbol().toUpperCase());
+        if (existingTarget.isEmpty() && source.getIsin() != null && !source.getIsin().isBlank()) {
+            existingTarget = holdingRepository.findByPortfolioIdAndIsinIgnoreCase(toPortfolioId, source.getIsin().trim()).stream().findFirst();
+        }
+        Holding target = existingTarget.orElseGet(() -> holdingRepository.save(Holding.builder()
+            .portfolio(targetPortfolio)
+            .symbol(source.getSymbol().toUpperCase())
+            .name(source.getName())
+            .isin(source.getIsin())
+            .amfiSchemeCode(source.getAmfiSchemeCode())
+            .folio(source.getFolio())
+            .dpId(source.getDpId())
+            .clientId(source.getClientId())
+            .currentPrice(source.getCurrentPrice())
+            .priceAsOf(source.getPriceAsOf())
+            .quantity(BigDecimal.ZERO)
+            .averageCost(BigDecimal.ZERO)
+            .build()));
+
+        if (movedLots.isEmpty()) {
+            LocalDate acqDate = source.getBuyDate() != null ? source.getBuyDate() : date;
+            transactionRepository.save(Transaction.builder()
+                .holding(target)
+                .type(Transaction.TransactionType.TRANSFER_IN)
+                .quantity(qty)
+                .price(weightedUnitCost)
+                .charges(BigDecimal.ZERO)
+                .transactionDate(acqDate)
+                .acquisitionDateUnknown(source.getBuyDate() == null)
+                .notes("Transferred from portfolio #" + fromPortfolioId + " on " + date)
+                .provenance(provenance)
+                .build());
+            if (target.getBuyDate() == null || acqDate.isBefore(target.getBuyDate())) {
+                target.setBuyDate(acqDate);
+            }
+        } else {
+            for (var d : movedLots) {
+                LocalDate acqDate = d.acquiredOn() != null ? d.acquiredOn() : date;
+                BigDecimal unitCost = d.units().signum() > 0
+                    ? d.cost().divide(d.units(), 4, RoundingMode.HALF_UP)
+                    : weightedUnitCost;
+                transactionRepository.save(Transaction.builder()
+                    .holding(target)
+                    .type(Transaction.TransactionType.TRANSFER_IN)
+                    .quantity(d.units())
+                    .price(unitCost)
+                    .charges(BigDecimal.ZERO)
+                    .transactionDate(acqDate)
+                    .acquisitionDateUnknown(d.acquisitionDateUnknown())
+                    .notes("Transferred from portfolio #" + fromPortfolioId + " on " + date)
+                    .provenance(provenance)
+                    .build());
+                if (target.getBuyDate() == null || acqDate.isBefore(target.getBuyDate())) {
+                    target.setBuyDate(acqDate);
+                }
+            }
+        }
+        return recomputeFromLedger(target);
+    }
+
+    /** Matches an equity or MF dividend against one of the user's tracked holdings by ISIN, symbol, or company name. */
+    @Transactional(readOnly = true)
+    public Optional<Holding> findDividendTarget(Long userId, String companyOrSymbol, String isin) {
+        if (userId == null) return Optional.empty();
+        List<Holding> all = new ArrayList<>();
+        for (Portfolio p : getUserPortfolios(userId)) {
+            all.addAll(holdingRepository.findByPortfolioId(p.getId()));
+        }
+        if (all.isEmpty()) return Optional.empty();
+
+        if (isin != null && !isin.isBlank()) {
+            String cleanIsin = isin.trim();
+            List<Holding> byIsin = all.stream()
+                .filter(h -> cleanIsin.equalsIgnoreCase(h.getIsin()))
+                .toList();
+            if (!byIsin.isEmpty()) {
+                return Optional.of(byIsin.stream()
+                    .filter(h -> h.getQuantity() != null && h.getQuantity().signum() > 0)
+                    .findFirst().orElse(byIsin.get(0)));
+            }
+        }
+        if (companyOrSymbol == null || companyOrSymbol.isBlank()) return Optional.empty();
+        String norm = companyOrSymbol.trim().toUpperCase(java.util.Locale.ROOT);
+        String bare = norm.replace(".NS", "").replace(".BO", "");
+
+        for (Holding h : all) {
+            if (h.getSymbol() == null) continue;
+            String hs = h.getSymbol().toUpperCase(java.util.Locale.ROOT);
+            if (hs.equals(norm) || nseBase(hs).equals(bare)) {
+                return Optional.of(h);
+            }
+        }
+        String alphaTarget = companyOrSymbol.toLowerCase(java.util.Locale.ROOT)
+            .replaceAll("\\b(limited|ltd|industries|corp|corporation|india|private|pvt)\\b", "")
+            .replaceAll("[^a-z0-9]", "");
+        if (alphaTarget.length() >= 4) {
+            List<Holding> nameMatches = all.stream().filter(h -> {
+                if (h.getName() == null) return false;
+                String hn = h.getName().toLowerCase(java.util.Locale.ROOT)
+                    .replaceAll("\\b(limited|ltd|industries|corp|corporation|india|private|pvt)\\b", "")
+                    .replaceAll("[^a-z0-9]", "");
+                return hn.equals(alphaTarget) || (hn.length() >= 4 && (hn.contains(alphaTarget) || alphaTarget.contains(hn)));
+            }).toList();
+            if (nameMatches.size() == 1) return Optional.of(nameMatches.get(0));
+        }
+        return Optional.empty();
+    }
+
     private Holding requireHeld(Long portfolioId, String symbol, String what) {
         if (symbol == null) throw new IllegalArgumentException("The " + what + " does not name a stock.");
         return holdingRepository.findByPortfolioIdAndSymbol(portfolioId, symbol.toUpperCase())
@@ -318,6 +813,7 @@ public class PortfolioService {
         BigDecimal qty = BigDecimal.ZERO;
         for (Transaction t : transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(h.getId())) {
             if (t.getTransactionDate() == null || t.getTransactionDate().isAfter(date)) continue;
+            if (t.getType() == Transaction.TransactionType.DEMERGER) continue;
             if (t.getType() == Transaction.TransactionType.SPLIT) {
                 BigDecimal m = t.splitMultiplier();
                 if (m != null) qty = qty.multiply(m);
@@ -389,6 +885,31 @@ public class PortfolioService {
         return transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId).stream()
             .filter(t -> t.getType() == Transaction.TransactionType.BUY && t.getNotes() != null
                 && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains(OPENING_LOT_MARKER)
+                && !t.getNotes().contains(ASSUMED_OPENING_NOTE)
+                && t.getQuantity() != null && t.getQuantity().signum() > 0)
+            .findFirst();
+    }
+
+    /**
+     * Finds the placeholder or summary opening lot that a newly booked dated purchase replaces:
+     * prefers an {@link #ASSUMED_OPENING_NOTE} placeholder dated on or after {@code purchaseDate}
+     * (so real contract-note buys replace assumed shortfalls even when an earlier broker statement
+     * opening lot exists), else falls back to the earliest statement-summary opening lot on or
+     * after {@code purchaseDate}.
+     */
+    private Optional<Transaction> openingLotForCarve(Long holdingId, LocalDate purchaseDate) {
+        List<Transaction> txns = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId);
+        Optional<Transaction> assumed = txns.stream()
+            .filter(t -> t.getType() == Transaction.TransactionType.BUY && t.getNotes() != null
+                && t.getNotes().contains(ASSUMED_OPENING_NOTE)
+                && t.getTransactionDate() != null && !purchaseDate.isAfter(t.getTransactionDate())
+                && t.getQuantity() != null && t.getQuantity().signum() > 0)
+            .findFirst();
+        if (assumed.isPresent()) return assumed;
+        return txns.stream()
+            .filter(t -> t.getType() == Transaction.TransactionType.BUY && t.getNotes() != null
+                && t.getNotes().toLowerCase(java.util.Locale.ROOT).contains(OPENING_LOT_MARKER)
+                && t.getTransactionDate() != null && !purchaseDate.isAfter(t.getTransactionDate())
                 && t.getQuantity() != null && t.getQuantity().signum() > 0)
             .findFirst();
     }
@@ -403,30 +924,36 @@ public class PortfolioService {
     }
 
     /**
-     * A purchase dated before the summary a holding was loaded from is already counted in that
-     * summary's units. Adding it as well double-counted it: every SIP instalment read from email
-     * grew the fund by units it never had. Instead the purchase is carved out of the opening lot —
-     * that lot shrinks by the same units and cost — so the totals stay what the statement said
-     * while the holding gains a real purchase date and, over several instalments, a SIP pattern.
+     * A purchase dated before the summary or assumed-opening placeholder a holding carries is
+     * already counted in those units. Adding it as well double-counted it: every SIP instalment
+     * or replayed partial fill grew the holding by units it never had. Instead the purchase is
+     * carved out of the opening/assumed lot — that lot shrinks (or is deleted when exhausted) so
+     * total units stay accurate while the holding gains its real purchase date and true cost basis.
      */
     private void carveFromOpeningLot(Holding holding, AddHoldingRequest req) {
         if (req.getTransactionDate() == null || req.getQuantity() == null || req.getPrice() == null) return;
-        Transaction lot = openingLot(holding.getId()).orElse(null);
+        Transaction lot = openingLotForCarve(holding.getId(), req.getTransactionDate()).orElse(null);
         if (lot == null || req.getTransactionDate().isAfter(lot.getTransactionDate())) return;
         BigDecimal units = req.getQuantity();
         // Allow for the summary rounding units to 3 decimals.
         BigDecimal tolerance = new BigDecimal("0.01");
-        if (lot.getQuantity().add(tolerance).compareTo(units) < 0) return; // not covered by the summary
+        if (lot.getQuantity().add(tolerance).compareTo(units) < 0) return; // not covered by the lot
         BigDecimal remaining = lot.getQuantity().subtract(units);
+        boolean isAssumed = lot.getNotes() != null && lot.getNotes().contains(ASSUMED_OPENING_NOTE);
         if (remaining.compareTo(tolerance) <= 0) {
             transactionRepository.delete(lot);
-            log.info("Opening lot of {} fully replaced by dated purchases", holding.getSymbol());
+            log.info("{} of {} fully replaced by dated purchases",
+                isAssumed ? "Assumed opening lot" : "Opening lot", holding.getSymbol());
             return;
         }
-        BigDecimal lotCost = lot.getQuantity().multiply(lot.getPrice());
-        BigDecimal restCost = lotCost.subtract(units.multiply(req.getPrice()));
         lot.setQuantity(remaining);
-        if (restCost.signum() > 0) lot.setPrice(restCost.divide(remaining, 4, RoundingMode.HALF_UP));
+        // For a statement-summary lot, subtract the carved purchase's cost; for an assumed
+        // placeholder lot, keep the assumed sale price on the remaining unreplaced units.
+        if (!isAssumed) {
+            BigDecimal lotCost = remaining.add(units).multiply(lot.getPrice());
+            BigDecimal restCost = lotCost.subtract(units.multiply(req.getPrice()));
+            if (restCost.signum() > 0) lot.setPrice(restCost.divide(remaining, 4, RoundingMode.HALF_UP));
+        }
         transactionRepository.save(lot);
     }
 
@@ -447,8 +974,16 @@ public class PortfolioService {
                 + existing.get().getIsin() + ", but this purchase is for ISIN " + req.getIsin() + ".");
         }
         if (existing.isEmpty() && req.getIsin() != null && !req.getIsin().isBlank()) {
+            String reqTail = folioTailOf(req.getFolio());
             existing = holdingRepository.findByPortfolioIdAndIsinIgnoreCase(portfolioId, req.getIsin().trim())
-                    .stream().findFirst();
+                    .stream()
+                    .filter(h -> {
+                        // Never merge a folio-specified MF purchase/assumed opening into a holding
+                        // belonging to a different folio (lots must remain strictly folio-scoped).
+                        String hTail = folioTailOf(h.getFolio());
+                        return reqTail.isEmpty() || hTail.isEmpty() || reqTail.equalsIgnoreCase(hTail);
+                    })
+                    .findFirst();
         }
 
         Holding holding;
@@ -505,12 +1040,16 @@ public class PortfolioService {
         holding = holdingRepository.save(holding);
         if (existing.isPresent()) carveFromOpeningLot(holding, req);
 
+        BigDecimal charges = req.getCharges() != null ? req.getCharges() : BigDecimal.ZERO;
+        if (charges.signum() == 0 && req.getStampDuty() != null && req.getStampDuty().signum() > 0) {
+            charges = req.getStampDuty();
+        }
         Transaction txn = Transaction.builder()
                 .holding(holding)
                 .type(Transaction.TransactionType.BUY)
                 .quantity(req.getQuantity())
                 .price(req.getPrice())
-                .charges(req.getCharges())
+                .charges(charges)
                 .transactionDate(req.getTransactionDate())
                 .notes(req.getNotes())
                 .provenance(req.getProvenance() != null ? req.getProvenance() : com.marketai.common.ledger.Provenance.manual())
@@ -518,58 +1057,88 @@ public class PortfolioService {
         transactionRepository.save(txn);
 
         // A BUY only ever increases net quantity, so this never returns null (never deletes).
-        return recomputeFromLedger(holding);
+        Holding saved = recomputeFromLedger(holding);
+        if (req.getNotes() != null && req.getNotes().toUpperCase().contains("SWITCH")
+                && redemptionService != null && saved != null) {
+            redemptionService.linkSwitchIn(userId, req.getNotes(), req.getTransactionDate(),
+                req.getPrice().multiply(req.getQuantity()), saved.getName(), saved.getSymbol(), txn.getId());
+        }
+        return saved;
     }
 
     /**
      * Refreshes every priceable holding and reports how many actually got a price.
      *
-     * <p>It used to return nothing, and the endpoint answered {@code {"status":"recalculated"}}
-     * with 200 even when every single quote failed — telling the user their prices were up to
-     * date when none of them had moved. The per-symbol failure is also logged at warn now, not
-     * debug: a quote provider that has started refusing every request should be visible.
+     * <p>External HTTP quote/NAV fetches run outside any database transaction so slow network calls
+     * never pin a HikariCP connection; only the resulting price writes run inside short transactions.
      */
-    @Transactional
     public RefreshOutcome refreshAllPrices(Long userId) {
         List<Portfolio> portfolios = portfolioRepository.findByUserId(userId);
-        int attempted = 0, updated = 0;
+        List<Holding> allHoldings = new ArrayList<>();
         for (Portfolio portfolio : portfolios) {
-            List<Holding> holdings = holdingRepository.findOpenByPortfolioId(portfolio.getId());
-            for (Holding h : holdings) {
-                String sym = h.getSymbol();
-                if (sym == null) continue;
-                if (sym.endsWith(".MF")) {
-                    // No live quote feed for MFs — re-apply the latest stored AMFI NAV instead
-                    // of skipping outright, so "Refresh" isn't a no-op for mutual funds.
-                    String schemeCode = h.getAmfiSchemeCode();
-                    if (schemeCode == null) continue;
-                    attempted++;
+            allHoldings.addAll(holdingRepository.findOpenByPortfolioId(portfolio.getId()));
+        }
+
+        int attempted = 0, updated = 0;
+        java.util.Set<String> syncedSchemes = new java.util.HashSet<>();
+        java.util.Map<Long, QuoteDto> fetchedQuotes = new java.util.LinkedHashMap<>();
+
+        for (Holding h : allHoldings) {
+            String sym = h.getSymbol();
+            if (sym == null) continue;
+            if (sym.endsWith(".MF")) {
+                String schemeCode = h.getAmfiSchemeCode();
+                if (schemeCode == null) continue;
+                attempted++;
+                if (syncedSchemes.add(schemeCode)) {
                     try {
                         if (mfNavHistoryService.syncHoldingValuations(schemeCode) > 0) updated++;
                     } catch (Exception e) {
                         log.warn("NAV refresh failed for {}: {}", sym, e.getMessage());
                     }
-                    continue;
                 }
-                attempted++;
-                try {
-                    QuoteDto quote = marketDataService.getQuote(sym);
-                    if (quote != null && quote.getCurrentPrice() != null
-                            && quote.getCurrentPrice().signum() > 0) {
-                        h.applyPrice(quote.getCurrentPrice(), quoteDate(quote));
-                        h.setUpdatedAt(LocalDateTime.now());
-                        holdingRepository.save(h);
-                        updated++;
-                    }
-                } catch (Exception e) {
-                    log.warn("Price refresh failed for {}: {}", sym, e.getMessage());
-                }
+                continue;
             }
+            attempted++;
+            try {
+                QuoteDto quote = marketDataService.getQuote(sym);
+                if (quote != null && quote.getCurrentPrice() != null
+                        && quote.getCurrentPrice().signum() > 0) {
+                    fetchedQuotes.put(h.getId(), quote);
+                }
+            } catch (Exception e) {
+                log.warn("Price refresh failed for {}: {}", sym, e.getMessage());
+            }
+        }
+
+        if (!fetchedQuotes.isEmpty()) {
+            updated += persistRefreshedQuotes(allHoldings, fetchedQuotes);
         }
         if (attempted > 0 && updated == 0) {
             log.warn("Price refresh for user {}: none of {} symbol(s) returned a usable quote", userId, attempted);
         }
         return new RefreshOutcome(attempted, updated);
+    }
+
+    private int persistRefreshedQuotes(List<Holding> holdings, Map<Long, QuoteDto> fetchedQuotes) {
+        java.util.function.Supplier<Integer> work = () -> {
+            int count = 0;
+            for (Holding h : holdings) {
+                QuoteDto quote = fetchedQuotes.get(h.getId());
+                if (quote == null) continue;
+                Holding target = h.getId() != null
+                    ? holdingRepository.findById(h.getId()).orElse(h)
+                    : h;
+                target.applyPrice(quote.getCurrentPrice(), quoteDate(quote));
+                target.setUpdatedAt(LocalDateTime.now());
+                holdingRepository.save(target);
+                count++;
+            }
+            return count;
+        };
+        if (txTemplate == null) return work.get();
+        Integer res = txTemplate.execute(status -> work.get());
+        return res != null ? res : 0;
     }
 
     /** The day a quote is for; a quote without a timestamp is taken as today's. */
@@ -661,10 +1230,21 @@ public class PortfolioService {
                 if (m != null) netQty = netQty.multiply(m);
                 continue;
             }
+            if (t.getType() == Transaction.TransactionType.DEMERGER) {
+                // Tax-neutral demerger: parent retains costMultiplier() of its historical cost basis.
+                BigDecimal cm = t.costMultiplier();
+                if (cm != null && cm.signum() > 0) totalCost = totalCost.multiply(cm);
+                continue;
+            }
             if (t.getQuantity() == null || t.getPrice() == null) continue;
             if (t.addsUnits()) {
-                // A bonus adds shares at nil cost, diluting the average.
-                totalCost = totalCost.add(t.getPrice().multiply(t.getQuantity()));
+                // A bonus adds shares at nil cost; buys & transfers include non-STT brokerage/charges.
+                BigDecimal tradeCost = t.getPrice().multiply(t.getQuantity());
+                if (t.getType() != Transaction.TransactionType.BONUS
+                        && t.getCharges() != null && t.getCharges().signum() > 0) {
+                    tradeCost = tradeCost.add(t.getCharges());
+                }
+                totalCost = totalCost.add(tradeCost);
                 netQty = netQty.add(t.getQuantity());
             } else {
                 BigDecimal sellQty = t.getQuantity().min(netQty);
@@ -683,6 +1263,9 @@ public class PortfolioService {
 
     /** Same replay against transactions the caller already holds, to avoid re-querying them. */
     private Holding recomputeFromLedger(Holding h, List<Transaction> txns) {
+        if (investmentLotService != null && h.getId() != null) {
+            investmentLotService.syncFromHoldingLedger(h, txns);
+        }
         LedgerPosition pos = replayPosition(txns);
         if (pos.quantity().signum() <= 0) {
             // Fully sold: the position is closed, not erased. Deleting the holding used to
@@ -709,6 +1292,7 @@ public class PortfolioService {
     static String firstOversell(List<Transaction> txns) {
         BigDecimal held = BigDecimal.ZERO;
         for (Transaction t : txns) {
+            if (t.getType() == Transaction.TransactionType.DEMERGER) continue;
             if (t.getType() == Transaction.TransactionType.SPLIT) {
                 BigDecimal m = t.splitMultiplier();
                 if (m != null) held = held.multiply(m);
@@ -717,7 +1301,8 @@ public class PortfolioService {
             if (t.getQuantity() == null) continue;
             if (t.addsUnits()) {
                 held = held.add(t.getQuantity());
-            } else if (t.getType() == Transaction.TransactionType.SELL) {
+            } else if (t.getType() == Transaction.TransactionType.SELL
+                    || t.getType() == Transaction.TransactionType.TRANSFER_OUT) {
                 if (t.getQuantity().subtract(held).compareTo(new BigDecimal("0.0001")) > 0) {
                     return "on " + t.getTransactionDate() + " only " + held.stripTrailingZeros().toPlainString()
                         + " units were held, but " + t.getQuantity().stripTrailingZeros().toPlainString() + " would be sold.";
@@ -740,7 +1325,7 @@ public class PortfolioService {
                 .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", portfolioId));
 
         List<Holding> holdings = holdingRepository.findOpenByPortfolioId(portfolioId);
-        return summarise(portfolioId, portfolio.getName(), holdings);
+        return summarise(userId, portfolioId, portfolio.getName(), holdings);
     }
 
     /**
@@ -755,12 +1340,13 @@ public class PortfolioService {
         List<Holding> holdings = new ArrayList<>();
         for (Portfolio p : portfolios) holdings.addAll(holdingRepository.findOpenByPortfolioId(p.getId()));
         Portfolio first = portfolios.isEmpty() ? null : portfolios.get(0);
-        return summarise(first != null ? first.getId() : null, first != null ? first.getName() : null, holdings);
+        return summarise(userId, first != null ? first.getId() : null, first != null ? first.getName() : null, holdings);
     }
 
-    private PortfolioSummaryDto summarise(Long portfolioId, String portfolioName, List<Holding> holdings) {
+    private PortfolioSummaryDto summarise(Long userId, Long portfolioId, String portfolioName, List<Holding> holdings) {
         // Fetch live prices. Mutual funds have no Yahoo feed (always 404) and carry a
         // manually-set NAV, so skip them. Never overwrite a good price with a failed/zero quote.
+        Map<String, QuoteDto> quotesBySymbol = new java.util.HashMap<>();
         for (Holding h : holdings) {
             String sym = h.getSymbol();
             if (sym == null || sym.endsWith(".MF")) continue;   // MF NAV is stored, not live
@@ -773,6 +1359,7 @@ public class PortfolioService {
                 if (quote != null && quote.getCurrentPrice() != null
                         && quote.getCurrentPrice().signum() > 0) {
                     h.applyPrice(quote.getCurrentPrice(), quoteDate(quote));
+                    quotesBySymbol.put(sym.toUpperCase(), quote);
                 }
             } catch (Exception e) {
                 log.debug("No live price for {} — keeping stored price", sym);
@@ -802,12 +1389,31 @@ public class PortfolioService {
                     .stream()
                     .collect(Collectors.groupingBy(t -> t.getHolding().getId()));
 
+        Map<Long, BigDecimal> divByHolding = new java.util.HashMap<>();
+        Map<String, BigDecimal> divBySymbol = new java.util.HashMap<>();
+        if (incomeRepository != null && userId != null && !holdings.isEmpty()) {
+            for (Object[] row : incomeRepository.sumDividendsByHoldingIdForUser(userId)) {
+                if (row[0] instanceof Number n && row[1] instanceof BigDecimal b) {
+                    divByHolding.merge(n.longValue(), b, BigDecimal::add);
+                }
+            }
+            for (Object[] row : incomeRepository.sumUnlinkedDividendsBySymbolForUser(userId)) {
+                if (row[0] != null && row[1] instanceof BigDecimal b) {
+                    divBySymbol.merge(row[0].toString().toUpperCase(), b, BigDecimal::add);
+                }
+            }
+        }
+
         List<PortfolioSummaryDto.HoldingDto> holdingDtos = holdings.stream()
                 .map(h -> {
                     BigDecimal weight = currentValue.compareTo(BigDecimal.ZERO) != 0
                             ? h.getCurrentValue().divide(currentValue, 4, RoundingMode.HALF_UP)
                                     .multiply(BigDecimal.valueOf(100))
                             : BigDecimal.ZERO;
+                    BigDecimal div = divByHolding.getOrDefault(h.getId(), BigDecimal.ZERO);
+                    if (div.signum() == 0 && h.getSymbol() != null) {
+                        div = divBySymbol.getOrDefault(h.getSymbol().toUpperCase(), BigDecimal.ZERO);
+                    }
                     return PortfolioSummaryDto.HoldingDto.builder()
                             .id(h.getId())
                             .portfolioId(h.getPortfolio() != null ? h.getPortfolio().getId() : portfolioId)
@@ -829,6 +1435,7 @@ public class PortfolioService {
                             .clientId(h.getClientId())
                             .buyDate(h.getBuyDate())
                             .xirr(computeRealXirr(h, txnsByHolding.getOrDefault(h.getId(), List.of())))
+                            .dividendsReceived(div.signum() > 0 ? div : null)
                             .priceAsOf(h.getPriceAsOf())
                             .valuationBasis(h.getValuationBasis().name())
                             .build();
@@ -855,6 +1462,54 @@ public class PortfolioService {
                 .sorted(Comparator.comparing(PortfolioSummaryDto.AllocationDto::getValue).reversed())
                 .collect(Collectors.toList());
 
+        // Single batched PriceHistory query across all equity symbols + ^NSEI for risk metrics & day change.
+        Map<String, List<com.marketai.market.entity.PriceHistory>> dailyBarsBySymbol = new java.util.HashMap<>();
+        List<com.marketai.market.entity.PriceHistory> niftyBars = List.of();
+        if (priceHistoryRepository != null && !holdings.isEmpty()) {
+            java.util.Set<String> querySymbols = new java.util.LinkedHashSet<>();
+            for (Holding h : holdings) {
+                String sym = h.getSymbol();
+                if (sym == null || sym.toUpperCase().endsWith(".MF")) continue;
+                String upper = sym.toUpperCase();
+                querySymbols.add(upper);
+                if (upper.endsWith(".NS")) querySymbols.add(upper.substring(0, upper.length() - 3));
+                else if (!upper.contains(".")) querySymbols.add(upper + ".NS");
+            }
+            if (!querySymbols.isEmpty()) {
+                querySymbols.add("^NSEI");
+                LocalDate today = LocalDate.now();
+                List<com.marketai.market.entity.PriceHistory> allBars = priceHistoryRepository
+                    .findDailyBySymbolsAndDateBetween(querySymbols, today.minusYears(1), today);
+                Map<String, java.util.TreeMap<LocalDate, com.marketai.market.entity.PriceHistory>> grouped = new java.util.HashMap<>();
+                for (var bar : allBars) {
+                    if (bar == null || bar.getSymbol() == null || bar.getDate() == null) continue;
+                    grouped.computeIfAbsent(bar.getSymbol().toUpperCase(), k -> new java.util.TreeMap<>())
+                        .put(bar.getDate(), bar);
+                }
+                for (var entry : grouped.entrySet()) {
+                    if ("^NSEI".equals(entry.getKey())) {
+                        niftyBars = new ArrayList<>(entry.getValue().values());
+                    } else {
+                        dailyBarsBySymbol.put(entry.getKey(), new ArrayList<>(entry.getValue().values()));
+                    }
+                }
+            }
+        }
+
+        com.marketai.portfolio.util.PortfolioRiskCalculator.Metrics risk =
+            com.marketai.portfolio.util.PortfolioRiskCalculator.compute(
+                holdings, txnsByHolding, quotesBySymbol, dailyBarsBySymbol, niftyBars, totalInvested, currentValue);
+
+        BigDecimal pendingRedemptionProceeds = BigDecimal.ZERO;
+        int pendingRedemptionsCount = 0;
+        if (mfRedemptionRepository != null && userId != null) {
+            List<com.marketai.redemption.entity.MfRedemption> pending = readPendingRedemptionsIsolated(userId);
+            pendingRedemptionsCount = pending.size();
+            for (var r : pending) {
+                pendingRedemptionProceeds = pendingRedemptionProceeds.add(r.getPendingReceivableAmount());
+            }
+        }
+
         return PortfolioSummaryDto.builder()
                 .portfolioId(portfolioId)
                 .name(portfolioName)
@@ -862,11 +1517,20 @@ public class PortfolioService {
                 .currentValue(currentValue)
                 .totalPnl(totalPnl)
                 .totalPnlPercent(totalPnlPct)
-                .cagr(portfolioCagr(holdings, txnsByHolding, currentValue))
+                .dayChange(risk.dayChange())
+                .dayChangePercent(risk.dayChangePercent())
+                .beta(risk.beta())
+                .sharpeRatio(risk.sharpeRatio())
+                .volatility(risk.volatility())
+                .maxDrawdown(risk.maxDrawdown())
+                .xirr(risk.xirr())
+                .cagr(risk.cagr())
                 .stocksInvested(sumWhere(holdings, false, Holding::getInvestedValue))
                 .stocksCurrentValue(sumWhere(holdings, false, Holding::getCurrentValue))
                 .mfInvested(sumWhere(holdings, true, Holding::getInvestedValue))
                 .mfCurrentValue(sumWhere(holdings, true, Holding::getCurrentValue))
+                .redemptionProceedsPending(pendingRedemptionProceeds.setScale(2, RoundingMode.HALF_UP))
+                .pendingRedemptionsCount(pendingRedemptionsCount)
                 .holdingsAtCost((int) holdings.stream().filter(h -> h.getValuationBasis() == Holding.ValuationBasis.COST).count())
                 .valueAtCost(valueWithBasis(holdings, Holding.ValuationBasis.COST))
                 .holdingsStale((int) holdings.stream().filter(h -> h.getValuationBasis() == Holding.ValuationBasis.STALE).count())
@@ -875,31 +1539,6 @@ public class PortfolioService {
                 .allocation(allocation)
                 .lastUpdated(LocalDateTime.now())
                 .build();
-    }
-
-    /**
-     * Portfolio-level annualised return from every holding's dated cash flows plus today's
-     * value — the same XIRR solver each holding uses. Null when there aren't enough flows.
-     */
-    private BigDecimal portfolioCagr(List<Holding> holdings,
-                                     Map<Long, List<Transaction>> txnsByHolding,
-                                     BigDecimal currentValue) {
-        List<com.marketai.portfolio.util.XirrCalculator.CashFlow> flows = new ArrayList<>();
-        for (Holding h : holdings) {
-            for (Transaction t : txnsByHolding.getOrDefault(h.getId(), List.of())) {
-                if (t.getTransactionDate() == null || t.getPrice() == null || t.getQuantity() == null) continue;
-                if (t.getType() == Transaction.TransactionType.BONUS
-                        || t.getType() == Transaction.TransactionType.SPLIT) continue;
-                BigDecimal amount = t.getPrice().multiply(t.getQuantity());
-                if (t.getType() == Transaction.TransactionType.BUY) amount = amount.negate();
-                flows.add(new com.marketai.portfolio.util.XirrCalculator.CashFlow(t.getTransactionDate(), amount));
-            }
-        }
-        if (currentValue != null && currentValue.signum() > 0) {
-            flows.add(new com.marketai.portfolio.util.XirrCalculator.CashFlow(LocalDate.now(), currentValue));
-        }
-        Double pct = com.marketai.portfolio.util.XirrCalculator.computeXirrPercent(flows);
-        return pct != null ? BigDecimal.valueOf(pct).setScale(2, RoundingMode.HALF_UP) : null;
     }
 
     private static BigDecimal sumWhere(List<Holding> holdings, boolean mf,
@@ -1466,6 +2105,9 @@ public class PortfolioService {
         // the portfolio is the only thing ownership-checked here, deleting it anyway would let a
         // request delete any holding in the database by naming its id. It is a 404, not a fallback.
         if (!removed) throw new ResourceNotFoundException("Holding", "id", holdingId);
+        if (investmentLotService != null) {
+            investmentLotService.removeForHolding(holdingId);
+        }
         portfolioRepository.save(pf);
     }
 
@@ -1547,6 +2189,7 @@ public class PortfolioService {
             .holding(h).type(Transaction.TransactionType.BUY)
             .quantity(targetQty).price(targetAvgCost).charges(BigDecimal.ZERO)
             .transactionDate(LocalDate.now())
+            .acquisitionDateUnknown(true)
             .notes("Manual correction — corrected position")
             .build());
     }
@@ -1583,6 +2226,404 @@ public class PortfolioService {
     public void sellHolding(Long portfolioId, Long holdingId, Long userId,
                             BigDecimal qtySold, BigDecimal salePrice, LocalDate tradeDate,
                             com.marketai.common.ledger.Provenance provenance, BigDecimal charges) {
+        sellHolding(portfolioId, holdingId, userId, qtySold, salePrice, tradeDate, provenance, charges,
+            "REDEMPTION", null, null);
+    }
+
+    /** Marks the lot that stands in for units a sale needed but no purchase on record supplies. */
+    static final String ASSUMED_OPENING_NOTE = "Assumed opening position (buy date unknown)";
+
+    /**
+     * Extracts the last 4 alphanumeric characters of a folio number after stripping any sub-folio
+     * suffix such as {@code /0} or {@code /12}, e.g. {@code "23655953/0"} → {@code "5953"}.
+     */
+    public static String folioTailOf(String folio) {
+        if (folio == null || folio.isBlank()) return "";
+        String base = folio.trim().replaceFirst("/\\d+$", "");
+        String alnum = base.replaceAll("[^0-9A-Za-z]", "");
+        return alnum.length() > 4 ? alnum.substring(alnum.length() - 4) : alnum;
+    }
+
+    /** Builds a folio-scoped MF symbol (keeping the {@code .MF} suffix) so lots never cross folios. */
+    public static String folioScopedSymbol(String symbol, String folioTail) {
+        if (symbol == null || folioTail == null || folioTail.isBlank()) return symbol;
+        String upper = symbol.toUpperCase();
+        String suffix = "_F" + folioTail.toUpperCase();
+        if (upper.endsWith(".MF")) {
+            String stem = upper.substring(0, upper.length() - 3);
+            if (stem.endsWith(suffix)) return upper;
+            return stem + suffix + ".MF";
+        }
+        return upper.endsWith(suffix) ? upper : upper + suffix;
+    }
+
+    private static com.marketai.common.ledger.Provenance withoutFingerprint(com.marketai.common.ledger.Provenance p) {
+        if (p == null) return com.marketai.common.ledger.Provenance.manual();
+        return com.marketai.common.ledger.Provenance.builder()
+            .sourceEmailId(p.getSourceEmailId())
+            .sourceReference(p.getSourceReference())
+            .extractionMethod(p.getExtractionMethod())
+            .extractionConfidence(p.getExtractionConfidence())
+            .sourceFingerprint(null)
+            .build();
+    }
+
+    /**
+     * A folio the user confirmed is theirs but whose statement was never imported: adds one flagged
+     * opening lot for the units a redemption from it states, dated the day before the redemption and
+     * priced at the redemption's own NAV (acquisition date and cost both unknown, so no gain or loss is
+     * invented). Creates the holding when the fund is not held yet. Lots are strictly folio-scoped:
+     * an assumed opening never attaches to an existing holding that belongs to a different folio.
+     * One lot per holding and folio: asked again for the same folio it adds nothing and returns the holding.
+     *
+     * @return the holding's id
+     */
+    @Transactional
+    public Long addAssumedFolioOpening(Long portfolioId, Long userId, String symbol, String name, String isin, String folio,
+                                       BigDecimal units, BigDecimal price, LocalDate lotDate,
+                                       com.marketai.common.ledger.Provenance provenance) {
+        if (units == null || units.signum() <= 0 || price == null || price.signum() <= 0 || lotDate == null || symbol == null) {
+            throw new IllegalArgumentException("An opening position needs units, a price and a date.");
+        }
+        String tail = folioTailOf(folio);
+        String marker = "folio ending " + tail;
+        String effectiveSymbol = symbol.toUpperCase();
+        Optional<Holding> existing = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, effectiveSymbol);
+        if (existing.isPresent() && !tail.isEmpty()) {
+            String existingTail = folioTailOf(existing.get().getFolio());
+            if (!existingTail.isEmpty() && !existingTail.equalsIgnoreCase(tail)) {
+                // Different folio already holds this scheme: isolate the assumed opening under a
+                // folio-scoped symbol so FIFO lots and cost basis never cross folios.
+                effectiveSymbol = folioScopedSymbol(effectiveSymbol, tail);
+                existing = holdingRepository.findByPortfolioIdAndSymbol(portfolioId, effectiveSymbol);
+            }
+        }
+        if (existing.isPresent()) {
+            boolean done = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(existing.get().getId()).stream()
+                .anyMatch(t -> t.getNotes() != null && t.getNotes().contains(ASSUMED_OPENING_NOTE) && t.getNotes().contains(marker));
+            if (done) return existing.get().getId();
+        }
+        AddHoldingRequest req = new AddHoldingRequest();
+        req.setSymbol(effectiveSymbol);
+        req.setName(name);
+        req.setIsin(isin);
+        req.setFolio(folio);
+        req.setQuantity(units);
+        req.setPrice(price);
+        req.setTransactionDate(lotDate);
+        req.setCharges(BigDecimal.ZERO);
+        req.setNotes(ASSUMED_OPENING_NOTE + ": " + marker + " was not in the imported statements; the "
+            + units.stripTrailingZeros().toPlainString() + " units it held before the redemption on "
+            + lotDate.plusDays(1) + " are assumed, at that day's NAV (acquisition date and cost unknown).");
+        req.setProvenance(withoutFingerprint(provenance));
+        Holding h = addHolding(portfolioId, userId, req);
+        for (Transaction t : transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(h.getId())) {
+            if (t.getNotes() != null && t.getNotes().contains(ASSUMED_OPENING_NOTE) && t.getNotes().contains(marker)
+                    && !t.isAcquisitionDateUnknown()) {
+                t.setAcquisitionDateUnknown(true);
+                transactionRepository.save(t);
+            }
+        }
+        recomputeFromLedger(h);
+        return h.getId();
+    }
+
+    /** The note an estimated purchase booked from a CAS summary carries; the summary's date is its opening lot's date. */
+    static final String CAS_SUMMARY_NOTE = "Imported from CAS summary";
+
+    /**
+     * The date of the CAS summary a holding was loaded from, or empty. Units bought on or before it are already in the
+     * summary's total, so nothing dated on or before it may be added on top.
+     */
+    @Transactional(readOnly = true)
+    public Optional<LocalDate> summaryDate(Long holdingId) {
+        return transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId).stream()
+            .filter(t -> t.getType() == Transaction.TransactionType.BUY && t.getTransactionDate() != null
+                && t.getNotes() != null && t.getNotes().startsWith(CAS_SUMMARY_NOTE))
+            .map(Transaction::getTransactionDate).findFirst();
+    }
+
+    /** Marks the lot a sale was made from, so a FIFO replay takes those units first ({@code [from-lot:TXN-n]}). */
+    public static final String FROM_LOT_FORMAT = "[from-lot:TXN-%d]";
+
+    /** The assumed-opening lot added for a folio, when the holding has one. */
+    @Transactional(readOnly = true)
+    public Optional<Transaction> assumedOpeningLot(Long holdingId, String folio) {
+        String tail = folio == null ? "" : folio.replaceAll("[^0-9A-Za-z]", "");
+        String marker = "folio ending " + (tail.length() > 4 ? tail.substring(tail.length() - 4) : tail);
+        return transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId).stream()
+            .filter(t -> t.getType() == Transaction.TransactionType.BUY && t.getNotes() != null
+                && t.getNotes().contains(ASSUMED_OPENING_NOTE) && t.getNotes().contains(marker))
+            .findFirst();
+    }
+
+    /**
+     * Ties the sale of an assumed opening's units to that lot, so the redemption from the confirmed folio consumes the
+     * lot assumed for it and not the oldest lot of a different folio held under the same scheme. Idempotent; a sale
+     * that is already tied, or that does not match the lot's units, is left alone.
+     *
+     * @return whether a sale was tied
+     */
+    @Transactional
+    public boolean linkSaleToAssumedLot(Long portfolioId, Long holdingId, Long userId, Long lotTxnId) {
+        portfolioRepository.findByIdAndUserId(portfolioId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", portfolioId));
+        List<Transaction> ledger = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId);
+        Transaction lot = ledger.stream().filter(t -> t.getId().equals(lotTxnId)).findFirst().orElse(null);
+        if (lot == null || lot.getQuantity() == null) return false;
+        String marker = String.format(FROM_LOT_FORMAT, lotTxnId);
+        for (Transaction t : ledger) {
+            if (t.getType() != Transaction.TransactionType.SELL || t.getQuantity() == null || t.getTransactionDate() == null) continue;
+            if (t.getNotes() != null && t.getNotes().contains("[from-lot:")) continue;
+            if (t.getQuantity().subtract(lot.getQuantity()).abs().compareTo(new BigDecimal("0.0005")) > 0) continue;
+            if (t.getTransactionDate().isBefore(lot.getTransactionDate())
+                    || t.getTransactionDate().isAfter(lot.getTransactionDate().plusDays(3))) continue;
+            t.setNotes((t.getNotes() == null ? "" : t.getNotes() + " ") + marker);
+            transactionRepository.save(t);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Takes back the purchases an estimate booked, identified by the marker in their notes, when the evidence behind the
+     * estimate is withdrawn. Only purchases carrying the marker are touched; the holding is then re-derived from its ledger.
+     *
+     * @return how many purchases were removed
+     */
+    @Transactional
+    public int removeNotedPurchases(Long portfolioId, Long holdingId, Long userId, String noteMarker) {
+        portfolioRepository.findByIdAndUserId(portfolioId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", portfolioId));
+        Holding h = holdingRepository.findById(holdingId).orElseThrow(() -> new ResourceNotFoundException("Holding", "id", holdingId));
+        if (!h.getPortfolio().getId().equals(portfolioId)) throw new ResourceNotFoundException("Holding", "id", holdingId);
+        List<Transaction> ledger = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId);
+        List<Transaction> doomed = ledger.stream().filter(t -> t.getType() == Transaction.TransactionType.BUY
+            && t.getNotes() != null && t.getNotes().contains(noteMarker)).toList();
+        if (doomed.isEmpty()) return 0;
+        transactionRepository.deleteAll(doomed);
+        List<Transaction> kept = new ArrayList<>(ledger);
+        kept.removeAll(doomed);
+        recomputeFromLedger(h, kept);
+        return doomed.size();
+    }
+
+    /**
+     * Makes a sale bookable when its purchase history is short, once every source has been tried:
+     * adds one flagged opening lot for exactly the units the ledger lacks, dated the day before the
+     * first sale that needed them, at the sale's own price (so it invents neither gain nor loss).
+     * The lot is {@code acquisitionDateUnknown} and carries {@link #ASSUMED_OPENING_NOTE}, which also
+     * makes it the opening lot that {@code carveFromOpeningLot} shrinks when the real purchase is later
+     * recorded. Returns the units assumed, zero when the history already covers the sale.
+     */
+    @Transactional
+    public BigDecimal recordAssumedOpening(Long portfolioId, Long holdingId, Long userId, BigDecimal qtySold,
+                                           BigDecimal salePrice, LocalDate saleDate,
+                                           com.marketai.common.ledger.Provenance provenance) {
+        portfolioRepository.findByIdAndUserId(portfolioId, userId)
+            .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", portfolioId));
+        Holding h = holdingRepository.findByIdAndPortfolioId(holdingId, portfolioId)
+            .orElseThrow(() -> new ResourceNotFoundException("Holding", "id", holdingId));
+        if (qtySold == null || qtySold.signum() <= 0 || salePrice == null || salePrice.signum() <= 0 || saleDate == null
+                || saleDate.isAfter(LocalDate.now())) {
+            return BigDecimal.ZERO;
+        }
+        List<Transaction> withSale = new ArrayList<>(transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(h.getId()));
+        withSale.add(Transaction.builder().type(Transaction.TransactionType.SELL).quantity(qtySold)
+            .price(salePrice).transactionDate(saleDate).build());
+        withSale.sort(Comparator.comparing(Transaction::getTransactionDate, Comparator.nullsFirst(Comparator.naturalOrder())));
+        BigDecimal[] need = assumedOpeningNeed(withSale);
+        BigDecimal units = need[0];
+        if (units.signum() <= 0) return BigDecimal.ZERO;
+        LocalDate lotDate = need[1] == null ? saleDate.minusDays(1) : LocalDate.ofEpochDay(need[1].longValue()).minusDays(1);
+        BigDecimal rounded = units.setScale(4, RoundingMode.CEILING);
+        transactionRepository.save(Transaction.builder()
+            .holding(h)
+            .type(Transaction.TransactionType.BUY)
+            .quantity(rounded)
+            .price(salePrice)
+            .charges(BigDecimal.ZERO)
+            .transactionDate(lotDate)
+            .acquisitionDateUnknown(true)
+            .notes(ASSUMED_OPENING_NOTE + ": " + rounded.stripTrailingZeros().toPlainString()
+                + " units sold on " + saleDate + " have no purchase on record; cost assumed equal to the sale price (₹"
+                + salePrice.stripTrailingZeros().toPlainString() + "). Replaced when the real purchase is recorded.")
+            .provenance(withoutFingerprint(provenance))
+            .build());
+        recomputeFromLedger(h);
+        log.warn("Assumed opening of {} units of {} dated {} so the {} sale can be booked", rounded, h.getSymbol(), lotDate, saleDate);
+        return rounded;
+    }
+
+    /** Recomputes a holding's open quantity, average cost, and FIFO lot/consumption rows from its ledger. */
+    @Transactional
+    public Holding recomputeHoldingLedger(Long holdingId) {
+        if (holdingId == null) return null;
+        Holding h = holdingRepository.findById(holdingId).orElse(null);
+        if (h == null) return null;
+        return recomputeFromLedger(h);
+    }
+
+    /**
+     * When back-dated purchases (such as SIPs booked from mandate debits) land chronologically
+     * before an already-booked whole-holding estimated MF redemption (e.g. a full exit whose
+     * units were initially estimated before those SIPs existed), expands the sale's units to the
+     * full balance held on the redemption date while keeping the credited rupees unchanged,
+     * replays FIFO lots/consumptions, and refreshes the {@code MfRedemption} realised gain.
+     * Idempotent: once the sale covers all units held on its date, subsequent calls are a no-op.
+     *
+     * @return number of whole-holding redemptions recomputed
+     */
+    @Transactional
+    public int reconcileWholeHoldingRedemptions(Long holdingId) {
+        if (holdingId == null) return 0;
+        Holding h = holdingRepository.findById(holdingId).orElse(null);
+        if (h == null || h.getSymbol() == null || !h.getSymbol().toUpperCase().endsWith(".MF")) return 0;
+        List<Transaction> ledger = transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId);
+        if (ledger.isEmpty()) return 0;
+
+        int updated = 0;
+        BigDecimal held = BigDecimal.ZERO;
+        for (Transaction t : ledger) {
+            if (t.getType() == Transaction.TransactionType.DEMERGER || t.getQuantity() == null) continue;
+            if (t.getType() == Transaction.TransactionType.SPLIT) {
+                BigDecimal m = t.splitMultiplier();
+                if (m != null) held = held.multiply(m);
+                continue;
+            }
+            if (t.addsUnits()) {
+                held = held.add(t.getQuantity());
+                continue;
+            }
+            if (t.getType() != Transaction.TransactionType.SELL) continue;
+
+            boolean wholeHoldingEstimate = isWholeHoldingEstimatedRedemption(t);
+            if (wholeHoldingEstimate && held.subtract(t.getQuantity()).compareTo(new BigDecimal("0.001")) > 0
+                    && t.getPrice() != null && t.getPrice().signum() > 0) {
+                BigDecimal proceeds = t.getPrice().multiply(t.getQuantity()).setScale(2, RoundingMode.HALF_UP);
+                if (mfRedemptionRepository != null && t.getId() != null) {
+                    var existingRed = mfRedemptionRepository.findBySaleTransactionId(t.getId());
+                    if (existingRed.isPresent() && existingRed.get().getRedeemedAmount() != null
+                            && existingRed.get().getRedeemedAmount().signum() > 0) {
+                        proceeds = existingRed.get().getRedeemedAmount();
+                    }
+                }
+                BigDecimal newQty = held.setScale(4, RoundingMode.HALF_UP);
+                BigDecimal newPrice = proceeds.divide(newQty, 4, RoundingMode.HALF_UP);
+                t.setQuantity(newQty);
+                t.setPrice(newPrice);
+                transactionRepository.save(t);
+                recomputeFromLedger(h);
+                if (redemptionService != null) {
+                    var r = redemptionService.recomputeFromLedger(h, t);
+                    if (r != null && mfRedemptionRepository != null) {
+                        BigDecimal cost = r.getInvestedValueAtRedemption() != null
+                            ? r.getInvestedValueAtRedemption() : BigDecimal.ZERO;
+                        BigDecimal exactGain = proceeds.subtract(cost).setScale(2, RoundingMode.HALF_UP);
+                        BigDecimal delta = exactGain.subtract(r.getCapitalGain() != null ? r.getCapitalGain() : BigDecimal.ZERO);
+                        r.setRedeemedAmount(proceeds);
+                        r.setCapitalGain(exactGain);
+                        if ("LTCG".equals(r.getGainType()) && r.getLongTermGain() != null) {
+                            r.setLongTermGain(r.getLongTermGain().add(delta));
+                        } else if (r.getShortTermGain() != null) {
+                            r.setShortTermGain(r.getShortTermGain().add(delta));
+                        }
+                        mfRedemptionRepository.save(r);
+                    }
+                }
+                held = BigDecimal.ZERO;
+                updated++;
+                log.info("Reconciled whole-holding redemption txn #{} on {} ({}): units -> {}, proceeds ₹{}",
+                    t.getId(), h.getSymbol(), t.getTransactionDate(), newQty, proceeds);
+            } else {
+                held = held.subtract(t.getQuantity()).max(BigDecimal.ZERO);
+            }
+        }
+        return updated;
+    }
+
+    static boolean isWholeHoldingEstimatedRedemption(Transaction t) {
+        if (t == null || t.getNotes() == null) return false;
+        String lower = t.getNotes().toLowerCase();
+        return lower.contains("read as the whole holding being redeemed")
+            || lower.contains("whole holding, as the request asked for all units");
+    }
+
+    /**
+     * The smallest opening position (units, and the epoch day of the first sale that needs it) that
+     * lets every sale in the ledger be covered. Splits scale a missing opening like any other units.
+     */
+    static BigDecimal[] assumedOpeningNeed(List<Transaction> txns) {
+        BigDecimal held = BigDecimal.ZERO;
+        BigDecimal cumMultiplier = BigDecimal.ONE;
+        BigDecimal need = BigDecimal.ZERO;
+        Long firstNeedDay = null;
+        for (Transaction t : txns) {
+            if (t.getType() == Transaction.TransactionType.DEMERGER) continue;
+            if (t.getType() == Transaction.TransactionType.SPLIT) {
+                BigDecimal m = t.splitMultiplier();
+                if (m != null && m.signum() > 0) {
+                    held = held.multiply(m);
+                    cumMultiplier = cumMultiplier.multiply(m);
+                }
+                continue;
+            }
+            if (t.getQuantity() == null) continue;
+            if (t.addsUnits()) {
+                held = held.add(t.getQuantity());
+            } else if (t.getType() == Transaction.TransactionType.SELL
+                    || t.getType() == Transaction.TransactionType.TRANSFER_OUT) {
+                held = held.subtract(t.getQuantity());
+                if (held.signum() < 0) {
+                    BigDecimal atStart = held.negate().divide(cumMultiplier, 8, RoundingMode.CEILING);
+                    if (atStart.compareTo(need) > 0) need = atStart;
+                    if (firstNeedDay == null && t.getTransactionDate() != null) firstNeedDay = t.getTransactionDate().toEpochDay();
+                }
+            }
+        }
+        return new BigDecimal[]{need, firstNeedDay == null ? null : BigDecimal.valueOf(firstNeedDay)};
+    }
+
+    /** Full sale/redemption entry point supporting switch-out metadata and payout bank account. */
+    @Transactional
+    public void sellHolding(Long portfolioId, Long holdingId, Long userId,
+                            BigDecimal qtySold, BigDecimal salePrice, LocalDate tradeDate,
+                            com.marketai.common.ledger.Provenance provenance, BigDecimal charges,
+                            String redemptionType, String switchGroup, Long payoutBankAccountId) {
+        sellHolding(portfolioId, holdingId, userId, qtySold, salePrice, tradeDate, provenance, charges,
+            redemptionType, switchGroup, payoutBankAccountId, null);
+    }
+
+    /**
+     * Units the ledger shows held at the end of {@code date} (splits applied). A redemption is
+     * sized against what was held on its own day, not against units bought since.
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal unitsHeldOn(Long holdingId, LocalDate date) {
+        BigDecimal held = BigDecimal.ZERO;
+        for (Transaction t : transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(holdingId)) {
+            if (t.getTransactionDate() != null && date != null && t.getTransactionDate().isAfter(date)) continue;
+            if (t.getType() == Transaction.TransactionType.DEMERGER) continue;
+            if (t.getType() == Transaction.TransactionType.SPLIT) {
+                BigDecimal m = t.splitMultiplier();
+                if (m != null && m.signum() > 0) held = held.multiply(m);
+                continue;
+            }
+            if (t.getQuantity() == null) continue;
+            if (t.addsUnits()) held = held.add(t.getQuantity());
+            else if (t.getType() == Transaction.TransactionType.SELL || t.getType() == Transaction.TransactionType.TRANSFER_OUT) {
+                held = held.subtract(t.getQuantity());
+            }
+        }
+        return held.max(BigDecimal.ZERO);
+    }
+
+    /** @param note how the sale was priced, when it was not read straight from a document */
+    @Transactional
+    public void sellHolding(Long portfolioId, Long holdingId, Long userId,
+                            BigDecimal qtySold, BigDecimal salePrice, LocalDate tradeDate,
+                            com.marketai.common.ledger.Provenance provenance, BigDecimal charges,
+                            String redemptionType, String switchGroup, Long payoutBankAccountId, String note) {
         portfolioRepository.findByIdAndUserId(portfolioId, userId)
             .orElseThrow(() -> new ResourceNotFoundException("Portfolio", "id", portfolioId));
         Holding h = holdingRepository.findByIdAndPortfolioId(holdingId, portfolioId)
@@ -1622,6 +2663,9 @@ public class PortfolioService {
         // (and zeroes it when this sale closes the position).
         BigDecimal costBasis = h.getAverageCost().multiply(qtySold).setScale(2, RoundingMode.HALF_UP);
 
+        String saleNotes = ("SWITCH_OUT".equalsIgnoreCase(redemptionType) ? "Switch out" : "Sale")
+            + (note != null && !note.isBlank() ? " — " + note : "");
+        if (saleNotes.length() > 480) saleNotes = saleNotes.substring(0, 480);
         Transaction sale = transactionRepository.save(Transaction.builder()
             .holding(h)
             .type(Transaction.TransactionType.SELL)
@@ -1629,7 +2673,7 @@ public class PortfolioService {
             .price(salePrice)
             .charges(charges != null && charges.signum() > 0 ? charges : BigDecimal.ZERO)
             .transactionDate(date)
-            .notes("Sale")
+            .notes(saleNotes)
             .provenance(provenance)
             .build());
 
@@ -1639,7 +2683,8 @@ public class PortfolioService {
         // it can't be written, the whole sale rolls back rather than half-recording. Tax lots
         // come from a FIFO replay of this sale, not the position average cost.
         if (h.getSymbol() != null && h.getSymbol().endsWith(".MF")) {
-            redemptionService.recordRedemption(userId, h, qtySold, salePrice, costBasis, date, sale.getId());
+            redemptionService.recordRedemption(userId, h, qtySold, salePrice, costBasis, date,
+                sale.getId(), redemptionType, switchGroup, payoutBankAccountId);
         }
     }
 

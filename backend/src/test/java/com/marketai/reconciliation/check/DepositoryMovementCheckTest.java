@@ -104,4 +104,78 @@ class DepositoryMovementCheckTest {
         assertThat(DepositoryMovementCheck.reflectedInStatement(before, List.of(), asOf, reset.getSharesAsOf())).isTrue();
         assertThat(DepositoryMovementCheck.reflectedInStatement(before, List.of(), java.util.Map.of(), null)).isFalse();
     }
+
+    @Test
+    @DisplayName("ISIN-less holding matches by company-key prefix (BPCL) and shared base symbol (GROWW -> GROWW-BL.NS)")
+    void isinlessHoldingsMatchByPrefixAndBaseSymbol() {
+        Portfolio p = Portfolio.builder().id(1L).name("mStock").build();
+        Holding bpcl = Holding.builder().id(4L).portfolio(p).symbol("BPCL").name("Bharat Petroleum").quantity(BigDecimal.ZERO).build();
+        Holding groww = Holding.builder().id(12L).portfolio(p).symbol("GROWW").name("Groww").quantity(BigDecimal.ZERO).build();
+        Holding growwBl = Holding.builder().id(139L).portfolio(p).symbol("GROWW-BL.NS").name("Billionbrains Garage Ventures Ltd")
+            .isin("INE0HOQ01053").quantity(BigDecimal.TEN).build();
+
+        DepositoryMovementRepository mr = mock(DepositoryMovementRepository.class);
+        PortfolioRepository pr = mock(PortfolioRepository.class);
+        HoldingRepository hr = mock(HoldingRepository.class);
+        TransactionRepository tr = mock(TransactionRepository.class);
+        when(pr.findByUserId(USER)).thenReturn(List.of(p));
+        when(hr.findByPortfolioId(1L)).thenReturn(List.of(bpcl, groww, growwBl));
+        when(mr.findByUserIdOrderByMovedAtAsc(USER)).thenReturn(List.of(
+            DepositoryMovement.builder().id(432L).userId(USER).gmailMessageId("m1").rowNo(1).accountSuffix("5678")
+                .isin("INE029A01011").companyName("BHARAT PETROLEUM CORPORATION LIMITED").quantity(new BigDecimal("25"))
+                .credit(false).movedAt(LocalDate.of(2026, 11, 12).atTime(18, 0)).build(),
+            DepositoryMovement.builder().id(416L).userId(USER).gmailMessageId("m2").rowNo(1).accountSuffix("5678")
+                .isin("INE0HOQ01053").companyName("BILLIONBRAINS GARAGE VENTURES LIMITED").quantity(new BigDecimal("60"))
+                .credit(false).movedAt(LocalDate.of(2026, 11, 3).atTime(18, 0)).build()
+        ));
+        when(tr.findByHoldingIdInOrderByTransactionDateAscIdAsc(anyList())).thenReturn(List.of(
+            Transaction.builder().holding(bpcl).type(Transaction.TransactionType.SELL).quantity(new BigDecimal("25"))
+                .transactionDate(LocalDate.of(2026, 11, 11)).build(),
+            Transaction.builder().holding(groww).type(Transaction.TransactionType.SELL).quantity(new BigDecimal("60"))
+                .transactionDate(LocalDate.of(2026, 11, 2)).build()
+        ));
+
+        DepositoryMovementCheck c = new DepositoryMovementCheck(mr, pr, hr, tr);
+        assertThat(c.run(USER)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("T+1/T+2 depository debit of a trade executed on sharesAsOf is closed when the contract-note event exists")
+    void settlementWithinTwoDaysOfStatementResetIsClosed() throws Exception {
+        LocalDate resetDate = LocalDate.of(2026, 10, 27);
+        Portfolio p = Portfolio.builder().id(25L).name("mStock").sharesAsOf(resetDate).build();
+        Holding hal = Holding.builder().id(60L).portfolio(p).symbol("HAL.NS").name("Hindustan Aeronautics Ltd")
+            .isin("INE066F01020").quantity(new BigDecimal("10")).build();
+
+        DepositoryMovementRepository mr = mock(DepositoryMovementRepository.class);
+        PortfolioRepository pr = mock(PortfolioRepository.class);
+        HoldingRepository hr = mock(HoldingRepository.class);
+        TransactionRepository tr = mock(TransactionRepository.class);
+        var evRepo = mock(com.marketai.gmail.ledger.EmailFinancialEventRepository.class);
+
+        when(pr.findByUserId(USER)).thenReturn(List.of(p));
+        when(hr.findByPortfolioId(25L)).thenReturn(List.of(hal));
+        when(tr.findByHoldingIdInOrderByTransactionDateAscIdAsc(anyList())).thenReturn(List.of());
+        when(mr.findByUserIdOrderByMovedAtAsc(USER)).thenReturn(List.of(
+            DepositoryMovement.builder().id(414L).userId(USER).gmailMessageId("m-hal").rowNo(1).accountSuffix("5678")
+                .isin("INE066F01020").companyName("HINDUSTAN AERONAUTICS LIMITED").quantity(new BigDecimal("12"))
+                .credit(false).movedAt(LocalDate.of(2026, 10, 29).atTime(18, 0)).build()
+        ));
+        when(evRepo.findByUserIdAndEventTypeInAndEventDateBetweenOrderByEventDateAscIdAsc(
+            eq(USER), eq(List.of("EQUITY/SELL")), any(LocalDate.class), eq(resetDate)))
+            .thenReturn(List.of(
+                com.marketai.gmail.ledger.EmailFinancialEvent.builder()
+                    .id(1290L).userId(USER).eventType("EQUITY/SELL").eventDate(resetDate)
+                    .instrument("HINDUSTAN AERONAUTICS LIMITED")
+                    .evidence("NSE - M HINDUSTAN AERONAUTICS LIMITED SELL 12 4350.0000")
+                    .build()
+            ));
+
+        DepositoryMovementCheck c = new DepositoryMovementCheck(mr, pr, hr, tr);
+        var field = DepositoryMovementCheck.class.getDeclaredField("eventRepository");
+        field.setAccessible(true);
+        field.set(c, evRepo);
+
+        assertThat(c.run(USER)).isEmpty();
+    }
 }

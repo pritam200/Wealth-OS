@@ -10,11 +10,14 @@ import java.util.List;
 public class RecurringInvestmentResponse {
     private Long id;
     private String type;
+    private String frequency;
     private String label;
     private String linkedSymbol;
     private Long sourceAccountId;
+    private String mandateRef;
     private BigDecimal amount;
     private LocalDate startDate;
+    private LocalDate nextInstallmentDate;
     private Integer tenureMonths;
     private String status;
     private List<InstallmentStatus> installments; // recent history + near-future, upcoming/completed/missed

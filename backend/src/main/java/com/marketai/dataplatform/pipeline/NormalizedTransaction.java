@@ -42,4 +42,6 @@ public class NormalizedTransaction {
     String notes;
     /** The source reports this event as cancelled or reversed. */
     boolean reversal;
+    /** True when the transaction date is an anchor/statement date rather than actual purchase date. */
+    boolean acquisitionDateUnknown;
 }

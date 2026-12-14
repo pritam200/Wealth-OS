@@ -69,13 +69,13 @@ export function HoldingTrendBadge({ symbol, pnlPercent, holdingValue, totalPortf
   }, [symbol, pnlPercent, holdingValue, totalPortfolioValue, attempt]);
 
   if (symbol.endsWith('.MF')) return <span className="text-2xs text-gray-700">—</span>;
-  if (loading && !data) return <Loader2 size={11} className="animate-spin text-gray-600 inline" />;
+  if (loading && !data) return <Loader2 size={16} className="animate-spin text-gray-600 inline" />;
   if (failed) {
     return (
       <button type="button" onClick={() => setAttempt(a => a + 1)}
         className="inline-flex items-center gap-1 text-2xs text-gray-500 hover:text-gray-300"
         title="Couldn't load the trend for this holding — click to try again.">
-        <RotateCw size={11} /> Retry
+        <RotateCw size={16} /> Retry
       </button>
     );
   }
@@ -86,7 +86,7 @@ export function HoldingTrendBadge({ symbol, pnlPercent, holdingValue, totalPortf
     return (
       <span className="inline-flex items-center gap-1 text-2xs text-gray-500"
         title="Price history for this symbol is still downloading; the trend appears once it's in.">
-        <Loader2 size={11} className="animate-spin" /> Loading
+        <Loader2 size={16} className="animate-spin" /> Loading
       </span>
     );
   }
@@ -96,7 +96,7 @@ export function HoldingTrendBadge({ symbol, pnlPercent, holdingValue, totalPortf
       ?? 'Not enough stored price history to analyse this symbol.';
     return (
       <span className="inline-flex items-center gap-1" title={why}>
-        <HelpCircle size={12} className="text-gray-700" />
+        <HelpCircle size={16} className="text-gray-700" />
         <span className={`text-2xs font-medium px-1 py-0.5 rounded border ${NEXT_ACTION_STYLE.INSUFFICIENT_DATA.cls}`}>
           {NEXT_ACTION_STYLE.INSUFFICIENT_DATA.label}
         </span>
@@ -127,7 +127,7 @@ export function HoldingTrendBadge({ symbol, pnlPercent, holdingValue, totalPortf
 
   return (
     <span className="inline-flex items-center gap-1" title={title}>
-      <TrendIcon size={12} className={trendColor} />
+      <TrendIcon size={16} className={trendColor} />
       <span className={`text-2xs font-semibold px-1 py-0.5 rounded border ${sig.cls}`}>{sig.label}</span>
     </span>
   );

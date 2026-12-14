@@ -46,6 +46,16 @@ public final class BankAlertParsers {
             + "(\\d{2}-\\d{2}-\\d{4})[\\d: ]*(?:IST)?\\s*by\\s+([^\\r\\n]+?)\\.?\\s*(?:$|\\r|\\n)",
         Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
 
+    // "INR 100.00 was debited from your A/c no. XX3054. 20-10-26, 12:34:56 IST. Info- UPI/P2A/123/NAME"
+    // "INR 2000.00 was credited to your A/c no. XX3054 on 20-10-26 ..."
+    private static final Pattern AXIS_WAS = Pattern.compile(
+        "(?:INR|Rs\\.?)\\s*([\\d,]+(?:\\.\\d+)?)\\s+was\\s+(debited|credited)\\s+(?:from|to|in)\\s+your\\s+A/c(?:\\s+no\\.?)?\\s*"
+            + "(X*\\d{3,6})([\\s\\S]{0,160})",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern AXIS_WAS_DATE = Pattern.compile("(\\d{2}[-/]\\d{2}[-/]\\d{2,4})");
+    private static final Pattern AXIS_WAS_INFO = Pattern.compile("(?:Info-?|Transaction Info:|Remarks?:)\\s*([^\\r\\n]+?)\\s*(?:\\.\\s|\\.?$)",
+        Pattern.CASE_INSENSITIVE);
+
     // --- HDFC Bank -------------------------------------------------------------------------
     // "Rs.13000.00 is debited from your account ending 2548 towards VPA abc@ybl (NAME) on 26-09-26."
     // "Rs.141.50 has been debited from your RuPay Credit Card (ending 4286) Paid to X@ybl Date: 11-10-26"
@@ -61,6 +71,22 @@ public final class BankAlertParsers {
             + "(.+?)(?:\\s+OTM\\S*)?\\s+with UMRN \\S+ on (\\d{1,2}-[A-Za-z]{3}-\\d{4})",
         Pattern.CASE_INSENSITIVE);
 
+    // "Rs.100.00 has been debited from account 2548 to VPA abc@ybl NAME on 20-10-26. Your UPI transaction
+    //  reference number is 6123456789."
+    private static final Pattern HDFC_UPI_DEBIT_ACCOUNT = Pattern.compile(
+        "Rs\\.?\\s?([\\d,]+(?:\\.\\d+)?)\\s+(?:has been|is)\\s+(?:successfully\\s+)?debited\\s+from\\s+(?:your\\s+)?(?:HDFC Bank\\s+)?"
+            + "(?:account|a/c)\\s*(?:no\\.?\\s*|ending\\s*)?[X*]*(\\d{4})\\s+(?:to|towards)\\s+(?:VPA\\s+)?(\\S+)"
+            + "(?:\\s+([^\\r\\n]*?))?\\s+on\\s+(\\d{2}-\\d{2}-\\d{2,4})",
+        Pattern.CASE_INSENSITIVE);
+    // "Rs.2000.00 is successfully credited to your account **2548 by VPA abc@ybl NAME on 20-10-26."
+    private static final Pattern HDFC_UPI_CREDIT_ACCOUNT = Pattern.compile(
+        "Rs\\.?\\s?([\\d,]+(?:\\.\\d+)?)\\s+(?:has been|is)\\s+(?:successfully\\s+)?credited\\s+to\\s+(?:your\\s+)?(?:HDFC Bank\\s+)?"
+            + "(?:account|a/c)\\s*(?:no\\.?\\s*|ending\\s*)?[X*]*(\\d{4})\\s+(?:by|from)\\s+(?:VPA\\s+)?(\\S+)"
+            + "(?:\\s+([^\\r\\n]*?))?\\s+on\\s+(\\d{2}-\\d{2}-\\d{2,4})",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern UPI_REF = Pattern.compile(
+        "UPI\\s+(?:transaction\\s+)?(?:ref(?:erence)?\\.?\\s*(?:no\\.?|number)?)\\s*(?:is|:)?\\s*(\\d{9,18})", Pattern.CASE_INSENSITIVE);
+
     // --- SBI ("CBSSBI ALERT") ----------------------------------------------------------------
     // "Your A/C XXXXX953801 Debited INR 88.00 on 20/10/26 -Transferred to Mr. PRITAM KUMARSI."
     // "Your A/C XXXXX429546 Credited INR 88.00 on 20/10/26 -Deposit by transfer from Mr. Pritam Kumar."
@@ -74,6 +100,16 @@ public final class BankAlertParsers {
         "Your A/C (X+\\d{3,6}) has (?:a )?(debit|credit) (?:by transfer|for ([^\\s]+)) of Rs\\.?\\s*([\\d,]+(?:\\.\\d+)?) "
             + "on (\\d{2}/\\d{2}/\\d{2,4})",
         Pattern.CASE_INSENSITIVE);
+    // "Dear UPI user A/C X3054 debited by 100.0 on date 20Oct26 trf to NAME Refno 612345678901."
+    private static final Pattern SBI_UPI = Pattern.compile(
+        "A/C\\s+(X+\\d{3,6})\\s+(debited|credited)\\s+by\\s+(?:Rs\\.?|INR)?\\s*([\\d,]+(?:\\.\\d+)?)\\s+on\\s+(?:date\\s+)?"
+            + "(\\d{1,2}[A-Za-z]{3}\\d{2,4})\\s+(?:trf to|trf from|transfer to|transfer from|by)\\s+(.+?)\\s+Ref\\s?no\\.?\\s*(\\d+)",
+        Pattern.CASE_INSENSITIVE);
+    // Looser reading of the CBSSBI wording, for an alert whose tail isn't punctuated as usual.
+    private static final Pattern SBI_LOOSE = Pattern.compile(
+        "A/C\\s+(X+\\d{3,6})\\s+(Debited|Credited)\\s+(?:by\\s+)?(?:INR|Rs\\.?)\\s*([\\d,]+(?:\\.\\d+)?)\\s+on\\s+"
+            + "(\\d{2}/\\d{2}/\\d{2,4})(?:\\s*-\\s*([^\\r\\n]*?))?(?=\\.\\s|\\.?\\s*$|\\r|\\n|If not you)",
+        Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
     // A hold placed or released on the account: no money has moved yet.
     private static final Pattern SBI_HOLD = Pattern.compile("\\bhold for (?:INR|Rs\\.?)\\s*[\\d,.]+ (?:created|has been removed)",
         Pattern.CASE_INSENSITIVE);
@@ -107,6 +143,22 @@ public final class BankAlertParsers {
                     firstSegment(m.group(5)), "Axis Bank " + m.group(1), m.group().trim()));
             }
         }
+        if (txns.isEmpty()) {
+            m = AXIS_WAS.matcher(body);
+            while (m.find()) {
+                String tail = m.group(4) == null ? "" : m.group(4).split("(?i)Available|Avl|If you|Not you|\\r?\\n\\s*\\r?\\n", 2)[0];
+                Matcher d = AXIS_WAS_DATE.matcher(tail);
+                LocalDate date = d.find() ? date(d.group(1)) : null;
+                Matcher info = AXIS_WAS_INFO.matcher(tail);
+                String infoText = info.find() ? info.group(1) : null;
+                String party = infoText == null ? null : lastSegment(infoText);
+                boolean upi = infoText != null && infoText.toUpperCase(Locale.ROOT).startsWith("UPI");
+                String evidence = (m.group().substring(0, m.group().length() - (m.group(4) == null ? 0 : m.group(4).length())) + tail)
+                    .replaceAll("\\s+", " ").trim();
+                txns.add(txn(upi ? "UPI" : "BANK", direction(m.group(2)), amount(m.group(1)), date, party,
+                    "Axis Bank " + m.group(3), evidence));
+            }
+        }
         return txns.isEmpty() ? Optional.empty() : Optional.of(result(txns, "axis-alert"));
     }
 
@@ -122,6 +174,21 @@ public final class BankAlertParsers {
         while (m.find()) {
             txns.add(txn("BANK", "DEBIT", amount(m.group(1)), date(m.group(4)), m.group(3).trim(),
                 "HDFC Bank " + last4(m.group(2)), m.group()));
+        }
+        if (txns.isEmpty()) {
+            for (Pattern p : List.of(HDFC_UPI_DEBIT_ACCOUNT, HDFC_UPI_CREDIT_ACCOUNT)) {
+                m = p.matcher(body);
+                boolean debit = p == HDFC_UPI_DEBIT_ACCOUNT;
+                while (m.find()) {
+                    String name = m.group(4) != null ? m.group(4).replaceAll("^[(\\s]+|[)\\s.]+$", "") : "";
+                    String payee = name.isBlank() ? m.group(3) : name;
+                    ObjectNode t = txn("UPI", debit ? "DEBIT" : "CREDIT", amount(m.group(1)), date(m.group(5)), payee,
+                        "HDFC Bank " + m.group(2), m.group());
+                    Matcher ref = UPI_REF.matcher(body);
+                    if (ref.find()) t.put("trade_number", ref.group(1));
+                    txns.add(t);
+                }
+            }
         }
         return txns.isEmpty() ? Optional.empty() : Optional.of(result(txns, "hdfc-alert"));
     }
@@ -140,6 +207,25 @@ public final class BankAlertParsers {
         while (m.find()) {
             txns.add(txn("BANK", direction(m.group(2)), amount(m.group(4)), date(m.group(5)),
                 m.group(3), "SBI " + last4(m.group(1)), m.group()));
+        }
+        m = SBI_UPI.matcher(body);
+        while (m.find()) {
+            String party = cleanParty(m.group(5));
+            ObjectNode t = txn("UPI", direction(m.group(2)), amount(m.group(3)), date(m.group(4)),
+                party, "SBI " + last4(m.group(1)), m.group());
+            t.put("trade_number", m.group(6));
+            if (isHolder(party, holderName)) t.put("sub_type", "OWN_TRANSFER");
+            txns.add(t);
+        }
+        if (txns.isEmpty()) {
+            m = SBI_LOOSE.matcher(body);
+            while (m.find()) {
+                String party = m.group(5) == null ? null : cleanParty(m.group(5).replaceFirst("(?i)^(transferred to|deposit by transfer from|by|to|from)\\s*", ""));
+                ObjectNode t = txn("BANK", direction(m.group(2)), amount(m.group(3)), date(m.group(4)),
+                    party, "SBI " + last4(m.group(1)), m.group().trim());
+                if (isHolder(party, holderName)) t.put("sub_type", "OWN_TRANSFER");
+                txns.add(t);
+            }
         }
         if (txns.isEmpty() && SBI_HOLD.matcher(body).find()) return Optional.of(result(txns, "sbi-hold"));
         return txns.isEmpty() ? Optional.empty() : Optional.of(result(txns, "sbi-alert"));
@@ -184,6 +270,14 @@ public final class BankAlertParsers {
 
     static LocalDate date(String s) {
         String v = s.trim();
+        if (v.matches("\\d{1,2}[A-Za-z]{3}\\d{2,4}")) {
+            int i = 0;
+            while (Character.isDigit(v.charAt(i))) i++;
+            String mon = v.substring(i, i + 3);
+            String yr = v.substring(i + 3);
+            v = v.substring(0, i) + "-" + mon.substring(0, 1).toUpperCase(Locale.ROOT) + mon.substring(1).toLowerCase(Locale.ROOT)
+                + "-" + (yr.length() == 2 ? "20" + yr : yr);
+        }
         if (v.matches("\\d{1,2}-[A-Za-z]{3}-\\d{4}")) v = v.substring(0, v.indexOf('-') + 2) + v.substring(v.indexOf('-') + 2).toLowerCase(Locale.ROOT);
         for (DateTimeFormatter f : DATES) {
             try {

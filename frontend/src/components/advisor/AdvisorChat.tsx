@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { Send, Loader2, MessageCircle, AlertTriangle } from 'lucide-react';
 import { advisorApi, type AdvisorAskResponse, type AdvisorEvidence } from '../../api/advisor';
 import { AiProvenanceButton } from '../shared/AiProvenanceButton';
-import { MaskedSentence, useMaskedSentence, useMaskedText } from '../shared/Amount';
+import { MaskedSentence } from '../shared/Amount';
+import { useMaskedSentence, useMaskedText } from '../../hooks/useMasked';
 
 interface Message {
   question: string;
@@ -71,7 +72,7 @@ export function AdvisorChat() {
   return (
     <div className="card-elevated">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-brand"><MessageCircle size={15} /></div>
+        <div className="icon-badge-brand"><MessageCircle size={16} /></div>
         <h3 className="font-bold text-ink text-sm">Ask your data</h3>
       </div>
 
@@ -92,7 +93,7 @@ export function AdvisorChat() {
                 <div className="text-xs text-gray-300 bg-surface-hover rounded-lg p-2.5">
                   {!m.response.available ? (
                     <div className="flex items-start gap-1.5 text-neutral">
-                      <AlertTriangle size={12} className="mt-0.5 shrink-0" /> {m.response.answer}
+                      <AlertTriangle size={16} className="mt-0.5 shrink-0" /> {m.response.answer}
                     </div>
                   ) : (
                     <>
@@ -107,7 +108,7 @@ export function AdvisorChat() {
               ) : m.error ? (
                 <p className="text-xs text-bear">{m.error}</p>
               ) : (
-                <div className="text-xs text-gray-500 flex items-center gap-1.5"><Loader2 size={11} className="animate-spin" /> Thinking…</div>
+                <div className="text-xs text-gray-500 flex items-center gap-1.5"><Loader2 size={16} className="animate-spin" /> Thinking…</div>
               )}
             </div>
           ))}
@@ -123,8 +124,8 @@ export function AdvisorChat() {
           className="input-field flex-1 text-xs"
           disabled={loading}
         />
-        <button onClick={() => ask(question)} disabled={loading || !question.trim()} className="btn-primary p-2">
-          {loading ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
+        <button onClick={() => ask(question)} disabled={loading || !question.trim()} aria-label="Send question" className="btn-primary hit-target p-2">
+          {loading ? <Loader2 size={20} className="animate-spin" /> : <Send size={20} />}
         </button>
       </div>
       <p className="text-2xs text-gray-700 mt-2">Answers are grounded in your own recorded data — never free-form financial advice.</p>

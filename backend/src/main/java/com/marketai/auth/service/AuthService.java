@@ -93,17 +93,24 @@ public class AuthService {
     @Transactional
     public AuthResponse refreshToken(RefreshTokenRequest request) {
         RefreshToken storedToken = findRefreshToken(request.getRefreshToken())
-                .orElseThrow(() -> new ResourceNotFoundException("RefreshToken", "token", "provided"));
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid"));
 
-        if (storedToken.isRevoked() || storedToken.getExpiresAt().isBefore(Instant.now())) {
+        Long userId = storedToken.getUser() != null ? storedToken.getUser().getId() : null;
+        if (userId == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is invalid");
+        }
+
+        // Atomic conditional UPDATE prevents concurrent refresh requests from consuming the same
+        // refresh token twice and minting competing token chains.
+        int consumed = refreshTokenRepository.consumeIfActive(storedToken.getId(), Instant.now());
+        if (consumed == 0) {
             // 401, not 500: a token expiring after its normal lifetime is the routine case, and the
             // client can only redirect to login if it can tell "re-authenticate" from "server broken".
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token is expired or revoked");
         }
 
-        User user = storedToken.getUser();
-        storedToken.setRevoked(true);
-        refreshTokenRepository.save(storedToken);
+        User user = userRepository.findByIdWithRoles(userId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found"));
 
         return buildAuthResponse(user);
     }

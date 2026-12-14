@@ -8,7 +8,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "recurring_deposits")
+@Table(name = "recurring_deposits", indexes = {
+    @Index(name = "idx_rd_user_status", columnList = "user_id, status")
+})
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class RecurringDeposit {
 

@@ -27,6 +27,8 @@ public class PortfolioContext {
     private BigDecimal epfValue;
     private BigDecimal otherAssetsValue;
     private BigDecimal cashValue;      // tracked bank/cash balances
+    /** Estimated MF redemption proceeds receivable while bank settlement is in transit. */
+    private BigDecimal redemptionProceedsPending;
     private BigDecimal loansOutstanding;
     /** Still owed on credit cards (latest statement less payments since). */
     private BigDecimal cardDues;

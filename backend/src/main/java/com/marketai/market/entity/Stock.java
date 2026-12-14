@@ -140,8 +140,8 @@ public class Stock {
     @Builder.Default
     private boolean active = true;
 
-    /** 2: D/E stored as a ratio. 3: adds the absolute-figure block below (revenue, cash flow …). */
-    public static final int FUNDAMENTALS_VERSION = 3;
+    /** 2: D/E stored as a ratio. 3: adds absolute-figure block. 4: includes dividendYield. */
+    public static final int FUNDAMENTALS_VERSION = 4;
     private static final int DE_RATIO_VERSION = 2;
 
     /** Debt-to-equity as a ratio, whichever unit the row was stored in. */

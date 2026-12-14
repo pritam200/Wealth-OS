@@ -111,4 +111,17 @@ class SpanVerifierTest {
         assertThat(SpanVerifier.appearsIn("09.\nNet Amount of Dividend paid (Rs.)\n212.50\n10.",
             "Net Amount of Dividend paid (Rs.) | 221.50")).isFalse();
     }
+
+    @Test
+    @DisplayName("Dividend intimation dates with spaced slashes, spaced ordinals, or a doubled-digit RTA year typo verify")
+    void dividendIntimationDateFormats() {
+        assertThat(SpanVerifier.containsDate("12.\nDate of credit\n19/ 11/ 2026\n", java.time.LocalDate.of(2026, 11, 19))).isTrue();
+        assertThat(SpanVerifier.containsDate("Date: 19 - 11 - 2026", java.time.LocalDate.of(2026, 11, 19))).isTrue();
+        assertThat(SpanVerifier.containsDate("Date: 2026 / 11 / 19", java.time.LocalDate.of(2026, 11, 19))).isTrue();
+        assertThat(SpanVerifier.containsDate("09.\nDate of Remittance\n27 th November, 20266\n", java.time.LocalDate.of(2026, 11, 27))).isTrue();
+        assertThat(SpanVerifier.containsDate("3 rd December, 2026", java.time.LocalDate.of(2026, 12, 3))).isTrue();
+        // Unrelated 5-digit numbers (e.g. pincodes) are never treated as a doubled-digit year typo.
+        assertThat(SpanVerifier.containsDate("27 th November, 70001", java.time.LocalDate.of(2026, 11, 27))).isFalse();
+        assertThat(SpanVerifier.containsDate("27 th November, 20255", java.time.LocalDate.of(2026, 11, 27))).isFalse();
+    }
 }

@@ -36,6 +36,27 @@ public class MfPerformanceMetrics {
     /** Largest peak-to-trough decline over the stored history, as a positive %. */
     private BigDecimal maxDrawdownPercent;
 
+    /** (Annualised return - risk-free rate) / annualised volatility. Null if <1Y history or zero volatility. */
+    private BigDecimal sharpeRatio;
+
+    /** (Annualised return - risk-free rate) / annualised downside deviation. Null if <1Y history or zero downside deviation. */
+    private BigDecimal sortinoRatio;
+
+    /** Rolling 1-year return statistics (%) across the stored NAV history. */
+    private BigDecimal rolling1YAvg;
+    private BigDecimal rolling1YMin;
+    private BigDecimal rolling1YMax;
+
+    /** Rolling 3-year CAGR statistics (%) across the stored NAV history. */
+    private BigDecimal rolling3YAvg;
+    private BigDecimal rolling3YMin;
+    private BigDecimal rolling3YMax;
+
+    /** Rolling 5-year CAGR statistics (%) across the stored NAV history. */
+    private BigDecimal rolling5YAvg;
+    private BigDecimal rolling5YMin;
+    private BigDecimal rolling5YMax;
+
     /** Oldest stored NAV date used. Null when no history at all. */
     private LocalDate firstNavDate;
 

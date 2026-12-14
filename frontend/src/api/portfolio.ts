@@ -56,6 +56,12 @@ export const portfolioApi = {
   sellHolding: (portfolioId: number, holdingId: number, quantity: number, salePrice: number, tradeDate?: string) =>
     apiClient.post(`/api/portfolios/${portfolioId}/holdings/${holdingId}/sell`, { quantity, salePrice, tradeDate }),
 
+  transferHolding: (fromPortfolioId: number, holdingId: number, toPortfolioId: number, quantity: number, transferDate?: string) =>
+    apiClient.post(`/api/portfolios/${fromPortfolioId}/holdings/${holdingId}/transfer`, { toPortfolioId, quantity, transferDate }),
+
+  recordDemerger: (portfolioId: number, body: { symbol: string; newSymbol: string; ratioFrom: number; ratioTo: number; costApportionmentShare: number; effectiveDate?: string }) =>
+    apiClient.post(`/api/portfolios/${portfolioId}/corporate-actions/demerger`, body),
+
   updateHolding: (portfolioId: number, holdingId: number,
     patch: { quantity?: number; averageCost?: number; currentPrice?: number; investedAmount?: number; broker?: string; folio?: string; buyDate?: string; xirr?: number }) =>
     apiClient.put(`/api/portfolios/${portfolioId}/holdings/${holdingId}`, patch),

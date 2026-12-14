@@ -126,6 +126,7 @@ public class MarketDataService {
                     // no estimates, no carrying forward a previous value.
                     stock.setPe(f.pe());
                     stock.setMarketCap(f.marketCap());
+                    stock.setDividendYield(f.dividendYield());
                     stock.setSector(f.sector() != null && f.sector().length() > 50 ? f.sector().substring(0, 50) : f.sector());
                     stock.setPb(f.pb());
                     stock.setRoe(f.roe());
@@ -159,6 +160,7 @@ public class MarketDataService {
             quote.setMarketCap(stock.getMarketCap());
             quote.setPe(stock.getPe());
             quote.setPb(stock.getPb());
+            quote.setDividendYield(stock.getDividendYield());
             quote.setRoe(stock.getRoe());
             quote.setDebtToEquity(stock.debtToEquityRatio());
             quote.setRevenueGrowth(stock.getRevenueGrowth());

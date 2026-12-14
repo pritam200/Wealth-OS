@@ -5,6 +5,7 @@ import { reconciliationApi } from '../api/reconciliation';
 import type { CheckStatus, ReconciliationCenter, StoredIssue } from '../api/reconciliation';
 import { portfolioApi } from '../api/portfolio';
 import { LoadFailure } from '../components/shared/LoadFailure';
+import { ScrollRegion, TabWorkspace } from '../components/shared';
 import { DataAuditCard } from '../components/reconciliation/DataAuditCard';
 import { StatementResetCard } from '../components/reconciliation/StatementResetCard';
 import { UnresolvedEmailEventsCard } from '../components/reconciliation/UnresolvedEmailEventsCard';
@@ -41,7 +42,7 @@ const REVIEW_TAB = 19;
 function Stat({ label, value, tone, hint }: { label: string; value: number; tone?: 'bull' | 'bear' | 'neutral'; hint?: string }) {
   const color = tone === 'bull' ? 'text-bull' : tone === 'bear' ? 'text-bear' : tone === 'neutral' ? 'text-neutral' : 'text-ink';
   return (
-    <div className="rounded-xl border border-surface-border bg-surface-hover/40 p-3" title={hint}>
+    <div className={`tint-surface p-3 ${tone ? `tone-${tone}` : 'tone-muted'}`} title={hint}>
       <div className="stat-label mb-1 truncate">{label}</div>
       <div className={`text-lg font-mono tabular-nums font-bold ${color}`}>{value.toLocaleString('en-IN')}</div>
     </div>
@@ -203,7 +204,7 @@ function IssueGroup({ type, issues, actions }: { type: string; issues: StoredIss
   const holdingsTab = issues[0]?.domain === 'PORTFOLIO' ? (FUND_TYPES.has(type) ? FUND_HOLDINGS_TAB : STOCK_HOLDINGS_TAB) : null;
   const goReview = type === 'TRANSACTION_NEEDS_REVIEW' || type === 'INGESTION_REVIEW_BACKLOG';
   return (
-    <div className="rounded-xl border border-surface-border">
+    <div className={`rounded-xl border border-surface-border border-l-4 bg-surface-card ${high ? 'border-l-bear' : 'border-l-neutral'}`}>
       <button onClick={() => setOpen(o => !o)} className="w-full flex items-start justify-between gap-3 p-3 text-left">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -215,7 +216,7 @@ function IssueGroup({ type, issues, actions }: { type: string; issues: StoredIss
         </div>
         <div className="flex items-center gap-2 shrink-0">
           <span className={`text-sm font-mono font-bold ${high ? 'text-bear' : 'text-neutral'}`}>{issues.length}</span>
-          {open ? <ChevronUp size={14} className="text-gray-500" /> : <ChevronDown size={14} className="text-gray-500" />}
+          {open ? <ChevronUp size={16} className="text-gray-500" /> : <ChevronDown size={16} className="text-gray-500" />}
         </div>
       </button>
       {(MERGEABLE.has(type) || (holdingsTab != null && actions.open) || (goReview && actions.open)) && (
@@ -335,18 +336,18 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
   const header = (
     <div className="flex items-center justify-between gap-3 flex-wrap">
       <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <ShieldCheck size={20} />
-        </div>
+        <span className="chip-icon chip-icon-xl tone-section shrink-0" aria-hidden>
+          <ShieldCheck size={24} strokeWidth={1.9} />
+        </span>
         <div>
-          <h1 className="text-lg font-bold text-ink">Reconciliation Center</h1>
+          <h1 className="text-xl md:text-[1.375rem] font-bold text-ink tracking-tight">Reconciliation Center</h1>
           <p className="text-xs text-gray-500">
             {running ? 'Running the checks…' : data ? `Checked ${ago(data.checkedAt)}` : 'Every document read and every transaction found in it, accounted for.'}
           </p>
         </div>
       </div>
-      <button onClick={() => load(true)} disabled={running || (loading && !data)} className="btn-ghost text-xs py-1.5 px-3">
-        <RefreshCw size={12} className={running ? 'animate-spin' : ''} /> {running ? 'Checking…' : 'Run checks now'}
+      <button onClick={() => load(true)} disabled={running || (loading && !data)} className="btn-secondary text-xs py-1.5 px-3">
+        <RefreshCw size={16} className={running ? 'animate-spin' : ''} /> {running ? 'Checking…' : 'Run checks now'}
       </button>
     </div>
   );
@@ -364,11 +365,11 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
   const passwords = g.awaitingPassword + g.passwordFailures;
 
   const needs: { label: string; count: number; Icon: typeof Inbox; go: () => void; tone: string }[] = [
-    { label: open.length === 1 ? 'issue to look at' : 'issues to look at', count: open.length, Icon: AlertTriangle, go: () => setTab('todo'), tone: 'text-bear' },
-    { label: 'transactions waiting for your decision', count: g.needsReview, Icon: Inbox, go: () => onNavigate ? onNavigate(REVIEW_TAB) : setTab('todo'), tone: 'text-neutral' },
-    { label: passwords === 1 ? 'statement needs a password' : 'statements need a password', count: passwords, Icon: KeyRound, go: () => onNavigate ? onNavigate(DATA_SYNC_TAB) : setTab('activity'), tone: 'text-neutral' },
-    { label: data.failedEmails.length === 1 ? 'email could not be read' : 'emails could not be read', count: data.failedEmails.length, Icon: Mail, go: () => setTab('todo'), tone: 'text-bear' },
-    { label: troubledJobs.length === 1 ? 'background job had a problem' : 'background jobs had a problem', count: troubledJobs.length, Icon: Clock, go: () => setTab('activity'), tone: 'text-bear' },
+    { label: open.length === 1 ? 'issue to look at' : 'issues to look at', count: open.length, Icon: AlertTriangle, go: () => setTab('todo'), tone: 'bear' },
+    { label: 'transactions waiting for your decision', count: g.needsReview, Icon: Inbox, go: () => onNavigate ? onNavigate(REVIEW_TAB) : setTab('todo'), tone: 'amber' },
+    { label: passwords === 1 ? 'statement needs a password' : 'statements need a password', count: passwords, Icon: KeyRound, go: () => onNavigate ? onNavigate(DATA_SYNC_TAB) : setTab('activity'), tone: 'orange' },
+    { label: data.failedEmails.length === 1 ? 'email could not be read' : 'emails could not be read', count: data.failedEmails.length, Icon: Mail, go: () => setTab('todo'), tone: 'rose' },
+    { label: troubledJobs.length === 1 ? 'background job had a problem' : 'background jobs had a problem', count: troubledJobs.length, Icon: Clock, go: () => setTab('activity'), tone: 'bear' },
   ].filter(n => n.count > 0);
 
   const TABS: { id: Tab; label: string; badge?: number }[] = [
@@ -379,20 +380,21 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
   ];
 
   return (
-    <div className="space-y-4">
+    <TabWorkspace fill="lg">
       {header}
       {failed && <LoadFailure what="the latest update" onRetry={() => load(false)} />}
 
-      <div className="card">
-        <h2 className="text-sm font-bold text-ink mb-2 flex items-center gap-2"><ListChecks size={14} /> What needs you</h2>
+      <div className="card card-accent">
+        <h2 className="text-sm font-bold text-ink mb-3 flex items-center gap-2"><span className="icon-badge icon-badge-sm" aria-hidden><ListChecks size={16} /></span> What needs you</h2>
         {needs.length === 0
-          ? <p className="text-sm text-bull flex items-center gap-2"><CheckCircle2 size={14} /> Nothing — every check passed and everything read is accounted for.</p>
+          ? <p className="tint-surface tone-bull px-3 py-2.5 text-sm text-bull flex items-center gap-2"><CheckCircle2 size={16} /> Nothing — every check passed and everything read is accounted for.</p>
           : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
               {needs.map(n => (
-                <button key={n.label} onClick={n.go} className="flex items-center gap-3 rounded-xl border border-surface-border p-3 text-left hover:bg-surface-hover/60">
-                  <n.Icon size={16} className={n.tone} />
-                  <span className={`text-lg font-mono font-bold ${n.tone}`}>{n.count.toLocaleString('en-IN')}</span>
+                <button key={n.label} onClick={n.go}
+                  className={`tint-surface tone-${n.tone} flex items-center gap-3 p-3 text-left transition-[transform,box-shadow] duration-200 hover:-translate-y-px hover:shadow-md`}>
+                  <span className="chip-icon chip-icon-sm shrink-0" aria-hidden><n.Icon size={16} /></span>
+                  <span className="text-xl num font-bold text-tone-ink">{n.count.toLocaleString('en-IN')}</span>
                   <span className="text-xs text-gray-300">{n.label}</span>
                 </button>
               ))}
@@ -405,17 +407,20 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
       <div className="flex gap-1 border-b border-surface-border">
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={`px-3 py-2 text-xs -mb-px border-b-2 ${tab === t.id ? 'border-brand text-ink font-semibold' : 'border-transparent text-gray-500 hover:text-ink'}`}>
-            {t.label}{t.badge ? <span className="ml-1.5 text-2xs px-1.5 rounded bg-surface-hover text-gray-400">{t.badge}</span> : null}
+            className={`px-3 py-2 text-xs -mb-px border-b-[3px] rounded-t-md transition-colors ${tab === t.id ? 'border-sec text-ink font-semibold bg-sec/5' : 'border-transparent text-gray-500 hover:text-ink hover:bg-surface-hover/60'}`}>
+            {t.label}{t.badge ? <span className={`ml-1.5 text-2xs px-1.5 rounded-full font-semibold ${tab === t.id ? 'bg-sec/15 text-sec-ink' : 'bg-surface-hover text-gray-400'}`}>{t.badge}</span> : null}
           </button>
         ))}
       </div>
 
+      <ScrollRegion label="Reconciliation details" from="lg" className="space-y-4">
       {tab === 'todo' && (
         <div className="space-y-4">
           <div className="card space-y-2">
             <h2 className="text-sm font-bold text-ink flex items-center gap-2">
-              {open.length ? <AlertTriangle size={14} className="text-neutral" /> : <CheckCircle2 size={14} className="text-bull" />}
+              <span className={`icon-badge icon-badge-sm ${open.length ? 'tone-amber' : 'tone-bull'}`} aria-hidden>
+                {open.length ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+              </span>
               Issues found by the checks
             </h2>
             {groups.length === 0
@@ -450,7 +455,7 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
       {tab === 'activity' && (
         <div className="space-y-4">
           <div className="card space-y-3">
-            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><Mail size={14} /> What has been read</h2>
+            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><span className="icon-badge icon-badge-sm tone-sky" aria-hidden><Mail size={16} /></span> What has been read</h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
               <Stat label="Emails read" value={g.emailsScanned} />
               <Stat label="Transactions found" value={g.eventsExtracted} />
@@ -458,7 +463,7 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
               <Stat label="Duplicates prevented" value={g.duplicatesPrevented} hint="Already on record — recognised and not booked again" />
             </div>
             <button onClick={() => setMoreNumbers(m => !m)} className="text-2xs text-gray-400 underline flex items-center gap-1">
-              {moreNumbers ? <ChevronUp size={11} /> : <ChevronDown size={11} />} {moreNumbers ? 'Fewer numbers' : 'More numbers'}
+              {moreNumbers ? <ChevronUp size={16} /> : <ChevronDown size={16} />} {moreNumbers ? 'Fewer numbers' : 'More numbers'}
             </button>
             {moreNumbers && (
               <>
@@ -499,13 +504,13 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
           </div>
 
           <div className="card space-y-2">
-            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><ListChecks size={14} /> Checks</h2>
+            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><span className="icon-badge icon-badge-sm tone-teal" aria-hidden><ListChecks size={16} /></span> Checks</h2>
             <p className="text-2xs text-gray-500">{data.checkedAt ? `Last run ${new Date(data.checkedAt).toLocaleString('en-IN')}` : 'Not run yet.'}</p>
             <CheckList checks={data.checks} />
           </div>
 
           <div className="card space-y-2">
-            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><Clock size={14} /> Background jobs</h2>
+            <h2 className="text-sm font-bold text-ink flex items-center gap-2"><span className="icon-badge icon-badge-sm tone-violet" aria-hidden><Clock size={16} /></span> Background jobs</h2>
             {data.backgroundJobs.length === 0
               ? <p className="text-xs text-gray-500">No background job has reported a run yet.</p>
               : data.backgroundJobs.map(j => (
@@ -547,6 +552,7 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
           </div>
         </div>
       )}
-    </div>
+      </ScrollRegion>
+    </TabWorkspace>
   );
 }

@@ -41,6 +41,9 @@ public class InboundService {
     private final OnboardingService onboarding;
     private final CasImportService casImport;
     private final PasswordCipher cipher;
+    /** Keeps the original of every forwarded PDF; optional so constructor-built tests keep working. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.service.StatementIntake statementIntake;
 
     @Value("${app.inbound.domain:}")
     private String domain;
@@ -94,7 +97,15 @@ public class InboundService {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Item not found"));
         if (item.getStatus() != InboundItem.Status.NEEDS_PASSWORD || item.getPdfBytes() == null)
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This item isn't waiting for a password.");
-        CasImportService.Summary s = onboarding.importForwardedCas(userId, item.getPdfBytes(), password);
+        CasImportService.Summary s;
+        if (statementIntake != null && item.getSha256() != null) {
+            Long statementId = statementIntake.statementIdForRef(userId,
+                com.marketai.statement.service.StatementIntake.forwardedRef(item.getSha256(), item.getReceivedAt())).orElse(null);
+            s = statementId == null ? onboarding.importForwardedCas(userId, item.getPdfBytes(), password)
+                : onboarding.importForwardedCas(userId, item.getPdfBytes(), password, statementId);
+        } else {
+            s = onboarding.importForwardedCas(userId, item.getPdfBytes(), password);
+        }
         item.setStatus(InboundItem.Status.IMPORTED);
         item.setNote(describe(s));
         item.setPdfBytes(null);
@@ -145,23 +156,30 @@ public class InboundService {
             return;
         }
         String sha = java.util.HexFormat.of().formatHex(digest(a.bytes()));
+        LocalDateTime arrived = LocalDateTime.now();
+        Long statementId = statementIntake == null ? null : statementIntake
+            .beginForwarded(userId, a.bytes(), a.filename(), sender, subject, sha, arrived).orElse(null);
         if (items.existsByUserIdAndSha256AndStatus(userId, sha, InboundItem.Status.IMPORTED)) {
             log.info("Inbound duplicate attachment skipped for user {}", userId);
             return;
         }
         String saved = savedPassword(userId);
         if (casImport.needsPassword(a.bytes()) && saved == null) {
-            record(userId, sender, subject, a, InboundItem.Status.NEEDS_PASSWORD,
+            record(userId, sender, subject, a, arrived, InboundItem.Status.NEEDS_PASSWORD,
                 "Locked PDF. Enter its password to import it (or save your CAS password to skip this next time).", sha, a.bytes());
+            settle(userId, statementId, null, "Password-protected PDF waiting for its password. The original is kept as received.");
             return;
         }
         try {
-            CasImportService.Summary s = onboarding.importForwardedCas(userId, a.bytes(), saved);
-            record(userId, sender, subject, a, InboundItem.Status.IMPORTED, describe(s), sha, null);
+            CasImportService.Summary s = statementIntake == null || statementId == null
+                ? onboarding.importForwardedCas(userId, a.bytes(), saved)
+                : onboarding.importForwardedCas(userId, a.bytes(), saved, statementId);
+            record(userId, sender, subject, a, arrived, InboundItem.Status.IMPORTED, describe(s), sha, null);
         } catch (ResponseStatusException e) {
             String reason = e.getReason() == null ? "Could not read this statement." : e.getReason();
             boolean wrongPassword = reason.contains("didn't open");
-            record(userId, sender, subject, a, wrongPassword ? InboundItem.Status.NEEDS_PASSWORD : InboundItem.Status.FAILED,
+            if (wrongPassword) settle(userId, statementId, null, "Your saved CAS password didn't open this PDF. The original is kept as received.");
+            record(userId, sender, subject, a, arrived, wrongPassword ? InboundItem.Status.NEEDS_PASSWORD : InboundItem.Status.FAILED,
                 wrongPassword ? "Your saved CAS password didn't open this PDF. Enter the right one." : reason,
                 sha, wrongPassword ? a.bytes() : null);
         }
@@ -198,7 +216,18 @@ public class InboundService {
 
     private void record(Long userId, String sender, String subject, Attachment a, InboundItem.Status status,
                         String note, String sha, byte[] bytes) {
-        items.save(InboundItem.builder().userId(userId).receivedAt(LocalDateTime.now())
+        record(userId, sender, subject, a, LocalDateTime.now(), status, note, sha, bytes);
+    }
+
+    /** Marks the kept original as locked or as already imported when the import itself did not run. */
+    private void settle(Long userId, Long statementId, Object unused, String note) {
+        if (statementIntake == null || statementId == null) return;
+        statementIntake.complete(userId, statementId, com.marketai.statement.service.ProcessingOutcome.locked(note));
+    }
+
+    private void record(Long userId, String sender, String subject, Attachment a, LocalDateTime arrived,
+                        InboundItem.Status status, String note, String sha, byte[] bytes) {
+        items.save(InboundItem.builder().userId(userId).receivedAt(arrived)
             .fromAddress(cut(sender, 200)).subject(cut(subject, 200)).filename(cut(a.filename(), 200))
             .sha256(sha).status(status).note(cut(note, 500)).pdfBytes(bytes).build());
     }

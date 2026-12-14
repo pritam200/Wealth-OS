@@ -117,4 +117,14 @@ class LlmAdminServiceTest {
         assertThat(r.isOk()).isTrue();
         assertThat(r.getCapabilities()).contains("JSON", "TOOLS").doesNotContain("VISION");
     }
+
+    @Test
+    @DisplayName("rejects cloud metadata and link-local Ollama URLs (SSRF protection)")
+    void rejectsMetadataAndLinkLocalUrls() {
+        assertThat(LlmAdminService.validHttpUrl("http://localhost:11434")).isTrue();
+        assertThat(LlmAdminService.validHttpUrl("http://169.254.169.254/latest/meta-data/")).isFalse();
+        assertThat(LlmAdminService.validHttpUrl("http://metadata.google.internal/computeMetadata/v1/")).isFalse();
+        assertThat(LlmAdminService.validHttpUrl("http://0.0.0.0:11434")).isFalse();
+        assertThat(LlmAdminService.validHttpUrl("http://[fe80::1]:11434")).isFalse();
+    }
 }

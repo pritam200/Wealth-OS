@@ -71,6 +71,18 @@ public class DataRebuildService {
         TABLES.put("card_statements", "SELECT * FROM card_statements WHERE user_id = ? ORDER BY id");
         TABLES.put("card_payments", "SELECT * FROM card_payments WHERE user_id = ? ORDER BY id");
         TABLES.put("imported_transaction_fingerprints", "SELECT * FROM imported_transaction_fingerprints WHERE user_id = ? ORDER BY id");
+        TABLES.put("canonical_transactions", "SELECT * FROM canonical_transactions WHERE user_id = ? ORDER BY id");
+        TABLES.put("reinvestments", "SELECT r.* FROM reinvestments r JOIN mf_redemptions m ON r.redemption_id = m.id WHERE m.user_id = ? ORDER BY r.id");
+        TABLES.put("epf_accounts", "SELECT * FROM epf_accounts WHERE user_id = ? ORDER BY id");
+        TABLES.put("loans", "SELECT * FROM loans WHERE user_id = ? ORDER BY id");
+        TABLES.put("cash_accounts", "SELECT * FROM cash_accounts WHERE user_id = ? ORDER BY id");
+        TABLES.put("ledger_transfers", "SELECT * FROM ledger_transfers WHERE user_id = ? ORDER BY id");
+        TABLES.put("recurring_investments", "SELECT * FROM recurring_investments WHERE user_id = ? ORDER BY id");
+        TABLES.put("investment_lots", "SELECT * FROM investment_lots WHERE user_id = ? ORDER BY id");
+        TABLES.put("lot_consumptions", "SELECT * FROM lot_consumptions WHERE user_id = ? ORDER BY id");
+        TABLES.put("sip_mandates", "SELECT * FROM sip_mandates WHERE user_id = ? ORDER BY id");
+        TABLES.put("sip_schedules", "SELECT * FROM sip_schedules WHERE user_id = ? ORDER BY id");
+        TABLES.put("sip_installments", "SELECT * FROM sip_installments WHERE user_id = ? ORDER BY id");
     }
 
     @Data @Builder

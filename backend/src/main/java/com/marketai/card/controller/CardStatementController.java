@@ -129,7 +129,7 @@ public class CardStatementController {
         java.util.Map<Long, com.marketai.expense.entity.Expense> expenses = new java.util.HashMap<>();
         var ids = lines.stream().map(com.marketai.card.entity.CardStatementLine::getMatchedExpenseId)
             .filter(java.util.Objects::nonNull).toList();
-        if (!ids.isEmpty()) expenseRepository.findAllById(ids).forEach(e -> expenses.put(e.getId(), e));
+        if (!ids.isEmpty()) expenseRepository.findByIdInAndUserId(ids, st.getUserId()).forEach(e -> expenses.put(e.getId(), e));
         List<LineResponse> out = lines.stream().map(l -> {
             var e = l.getMatchedExpenseId() != null ? expenses.get(l.getMatchedExpenseId()) : null;
             return LineResponse.builder()

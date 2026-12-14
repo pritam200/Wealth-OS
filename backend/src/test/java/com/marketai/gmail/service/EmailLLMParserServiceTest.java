@@ -119,7 +119,7 @@ class EmailLLMParserServiceTest {
     @Test
     @DisplayName("a transaction whose evidence span cannot be found in the source text is dropped, not trusted")
     void spanVerificationFailureRoutesToReview() throws Exception {
-        String sourceText = "Dear investor, your SIP has been processed successfully.";
+        String sourceText = "Dear investor, your SIP of Rs 4,000 has been processed successfully.";
         String json = "{\"transactions\":[{\"instrument_type\":\"MF\",\"transaction_type\":\"SIP\"," +
             "\"scheme_name\":\"HDFC Small Cap Fund - Direct Plan - Growth\"," +
             "\"transaction_date\":\"2026-01-15\",\"amount_inr\":5000," +
@@ -490,5 +490,43 @@ class EmailLLMParserServiceTest {
             "NSEFO - BT_O OPTIDX NIFTY 27OCT26 22300.00 PE (BT) BUY 65 25.0000 0.0000 25.0000 0.0000 -1625.0000"))
             .contains("futures or options");
         assertThat(service.refuseAsShareTrade(t, "BUY", "Your SIP of Rs 500 is due")).isNull();
+    }
+
+    @Test
+    @DisplayName("HDFC glued '211 Credit CountDebit Count' header is ignored when monetary totals match")
+    void gluedCreditDebitCountDoesNotFlagMismatchWhenMonetaryTotalsMatch() throws Exception {
+        when(importer.importParsedEmail(any(), any(), any(), any(), any())).thenReturn(ParsedEmailImporter.ImportOutcome.IMPORTED);
+        String gluedStmt = STATEMENT_TEXT + "\n211\nCredit CountDebit Count\n";
+        when(llm.complete(any(), any(), anyString())).thenReturn(completion(statement(
+            "{\"total_debits\":1200,\"total_credits\":50000,\"opening_balance\":10000,\"closing_balance\":58800," +
+            "\"transaction_count\":211," +
+            "\"evidence\":\"Opening balance 10,000.00 Total debits 1,200.00 Total credits 50,000.00 Closing balance 58,800.00 211 Credit CountDebit Count\"}")));
+
+        EmailLLMParserService.Result result = service.process(USER_ID, user,
+            "alerts@hdfcbank.net", "HDFC Combined Statement", gluedStmt, MSG_ID, null);
+
+        assertThat(result.getTotalsCheck()).isEqualTo("MATCHED");
+        assertThat(result.getTotalsDetail()).isNull();
+    }
+
+    @Test
+    @DisplayName("chunking a 211-row bank statement splits strictly at dated row boundaries with zero dropped or sliced rows")
+    void longStatementChunksOnDateRowBoundariesWithoutLosingAnyRow() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 211; i++) {
+            String day = String.format("%02d", ((i - 1) % 28) + 1);
+            sb.append(day).append("/10/2026 UPI-MERCHANT-").append(String.format("%03d", i))
+              .append(" REF000000000").append(String.format("%03d", i))
+              .append(" DEBIT 500.00 BALANCE 150000.00\n");
+        }
+        String full = sb.toString();
+        List<String> chunks = EmailLLMParserService.chunk(full, 8000);
+
+        assertThat(chunks.size()).isGreaterThan(1);
+        assertThat(String.join("", chunks)).isEqualTo(full);
+        for (String chunk : chunks) {
+            assertThat(chunk.length()).isLessThanOrEqualTo(8000);
+            assertThat(chunk).matches("(?s)^\\d{2}/10/2026 .*\\n$");
+        }
     }
 }

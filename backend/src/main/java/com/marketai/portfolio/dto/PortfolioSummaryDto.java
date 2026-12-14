@@ -25,6 +25,8 @@ public class PortfolioSummaryDto {
     private BigDecimal volatility;
     private BigDecimal maxDrawdown;
     private BigDecimal cagr;
+    /** Money-weighted XIRR across all portfolio cash flows (percent). */
+    private BigDecimal xirr;
 
     /** The same totals split into direct stocks and mutual funds, so the Stocks and MF screens
      *  show the backend's figure instead of re-adding holdings in the browser. */
@@ -32,6 +34,9 @@ public class PortfolioSummaryDto {
     private BigDecimal stocksCurrentValue;
     private BigDecimal mfInvested;
     private BigDecimal mfCurrentValue;
+    /** Estimated redemption proceeds receivable while units have left a fund and bank credit is in transit. */
+    private BigDecimal redemptionProceedsPending;
+    private int pendingRedemptionsCount;
 
     /** Holdings with no usable price, carried at cost, and the value so carried. */
     private int holdingsAtCost;
@@ -68,6 +73,8 @@ public class PortfolioSummaryDto {
         private String clientId;
         private java.time.LocalDate buyDate;
         private BigDecimal xirr;
+        /** Total dividends received linked to this holding (gross, INR). */
+        private BigDecimal dividendsReceived;
         /** Day the price is from; null when unknown. */
         private java.time.LocalDate priceAsOf;
         /** MARKET | STALE | COST — see {@code Holding.ValuationBasis}. */

@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Plus, Trash2, Landmark, Edit2 } from 'lucide-react';
 import { trackingApi } from '../../api/tracking';
 import type { EpfResponse } from '../../api/tracking';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -51,13 +51,13 @@ export function EpfSection({ onRefresh }: { onRefresh?: () => void }) {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2">
-          <Landmark size={14} className="text-brand" />
+          <Landmark size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">EPF / Provident Fund</h3>
           {totalBal > 0 && <span className="text-xs text-gray-500 font-mono">{maskText(fmtINR(totalBal))}</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-ghost text-xs flex items-center gap-1"><Plus size={11} /> Add</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-ghost text-xs flex items-center gap-1"><Plus size={16} /> Add</button>
       </div>
 
       {open && (
@@ -91,8 +91,8 @@ export function EpfSection({ onRefresh }: { onRefresh?: () => void }) {
                 <div className="num text-xs text-ink">{maskText(fmtINR(e.currentBalance))}</div>
                 <div className="text-2xs text-gray-600">5Y → <span className="text-bull">{maskText(fmtINR(e.projected5Y))}</span></div>
               </div>
-              <button onClick={() => startEdit(e)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit EPF"><Edit2 size={11} /></button>
-              <button aria-label="Delete" onClick={() => del(e.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+              <button onClick={() => startEdit(e)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit EPF"><Edit2 size={20} /></button>
+              <button aria-label="Delete" onClick={() => del(e.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
             </div>
           </div>
         ))}

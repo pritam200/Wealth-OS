@@ -2,16 +2,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CreditCard as CardIcon, Plus, Trash2, Sparkles, Gift,
-  TrendingUp, Wand2, ChevronDown, ChevronUp, Search, AlertTriangle, Ban, Pencil, X,
+  TrendingUp, Wand2, ChevronDown, ChevronUp, Search, AlertTriangle, Ban, Pencil, X, Star, Dot,
 } from 'lucide-react';
 import { CardFace } from './CardFace';
 import { cardApi } from '../../api/card';
 import type { CardResponse, CatalogEntry, RecommendResult, PointsTip, CardStatement } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { BestCardToGet } from './BestCardToGet';
 import { CardChargesPanel } from './CardChargesPanel';
 import { DetectedCardsPrompt } from './DetectedCardsPrompt';
 import { CardStatementsSection } from './CardStatementsSection';
+import { ModalShell } from '../shared/Dialog';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -48,7 +50,7 @@ const ISSUERS = [
   'Slice', 'CRED', 'PNB', 'Bank of Baroda', 'Citi', 'Other',
 ];
 
-export function CreditCardSection() {
+export function CreditCardSection({ showAdvisor = true }: { showAdvisor?: boolean } = {}) {
   const [cards, setCards]     = useState<CardResponse[]>([]);
   const [detectedKey, setDetectedKey] = useState(0);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
@@ -70,22 +72,21 @@ export function CreditCardSection() {
 
   return (
     <div className="space-y-4">
-      {/* ── Smart Spend Advisor (always on) ── */}
-      <SpendAdvisor categories={categories} hasCards={cards.length > 0} />
+      {showAdvisor && <SpendAdvisor categories={categories} hasCards={cards.length > 0} />}
 
       {/* ── Cards seen in email but not saved yet ── */}
       <DetectedCardsPrompt key={detectedKey} cards={cards} onChanged={load} />
 
       {/* ── My Cards ── */}
       <div className="card">
-        <div className="flex items-center justify-between mb-4">
+        <div className="row-split mb-4">
           <div className="flex items-center gap-2">
-            <CardIcon size={14} className="text-brand" />
+            <CardIcon size={16} className="text-brand" />
             <h3 className="font-semibold text-ink text-sm">My Cards</h3>
             {cards.length > 0 && <span className="text-2xs bg-brand/20 text-brand px-1.5 py-0.5 rounded-full">{cards.length}</span>}
           </div>
           <button onClick={() => setShowAdd(s => !s)} className="btn-ghost text-xs flex items-center gap-1">
-            <Plus size={11} /> Add Card
+            <Plus size={16} /> Add Card
           </button>
         </div>
 
@@ -117,7 +118,7 @@ export function CreditCardSection() {
 
       {/* ── Card Benefits Explorer (always visible) ── */}
       {catalogFailed && (
-        <div className="card flex items-center justify-between">
+        <div className="card row-split">
           <p className="text-xs text-gray-500">The card list could not be loaded.</p>
           <button onClick={load} className="btn-ghost text-xs">Retry</button>
         </div>
@@ -179,9 +180,9 @@ function redemptionOptions(card: CardResponse): RedemptionOption[] {
 function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[] }) {
   const maskText = useMaskedText();
   return (
-    <div className="card border border-neutral/20">
+    <div className="card card-accent tone-amber">
       <div className="flex items-center gap-2 mb-3">
-        <Gift size={14} className="text-neutral" />
+        <span className="icon-badge icon-badge-sm" aria-hidden><Gift size={16} /></span>
         <h3 className="font-semibold text-ink text-sm">Rewards &amp; Points</h3>
       </div>
 
@@ -191,7 +192,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
           {cards.map(c => {
             const opts = redemptionOptions(c);
             return (
-              <div key={c.id} className="bg-surface-hover rounded-lg p-3">
+              <div key={c.id} className="tint-surface p-3">
                 <div className="flex items-center justify-between mb-1.5">
                   <span className="text-ink text-xs font-medium">{c.name}</span>
                   <span className="text-2xs text-gray-500">
@@ -201,7 +202,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
                 <ul className="space-y-1">
                   {opts.map((o, i) => (
                     <li key={o.label} className="text-2xs flex items-start gap-1.5">
-                      <span className={i === 0 ? 'text-bull' : o.avoid ? 'text-bear' : 'text-gray-600'}>{i === 0 ? '★' : o.avoid ? '✕' : '•'}</span>
+                      <span className={i === 0 ? 'text-bull' : o.avoid ? 'text-bear' : 'text-gray-600'}>{i === 0 ? <Star size={16} aria-hidden /> : o.avoid ? <X size={16} aria-hidden /> : <Dot size={16} aria-hidden />}</span>
                       <span className="text-gray-400">
                         <span className={`font-medium ${i === 0 ? 'text-bull' : 'text-gray-300'}`}>{o.label}</span>
                         {c.pointsBalance > 0 && <span className="font-mono"> · ≈ {maskText(fmtINR(c.pointsCashValue * o.multiple))}</span>}
@@ -225,7 +226,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
       {tips.length > 0 ? (
         <div className="space-y-2">
           {tips.map(t => (
-            <div key={t.cardId} className="bg-surface-hover rounded-lg p-3">
+            <div key={t.cardId} className="tint-surface tone-bull p-3">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-ink text-xs font-medium">{t.cardName}</span>
                 <span className="text-2xs text-gray-500">{t.pointsBalance.toLocaleString('en-IN')} pts</span>
@@ -234,7 +235,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
                 <div><span className="text-2xs text-gray-600">Cashback: </span><span className="text-xs font-mono text-gray-300">{maskText(fmtINR(t.cashValue))}</span></div>
                 <div><span className="text-2xs text-gray-600">Best (transfer): </span><span className="text-xs font-mono text-bull">{maskText(fmtINR(t.bestValue))}</span></div>
               </div>
-              <p className="text-2xs text-gray-400 flex gap-1.5"><Sparkles size={10} className="text-neutral shrink-0 mt-0.5" />{t.recommendation}</p>
+              <p className="text-2xs text-gray-400 flex gap-1.5"><Sparkles size={16} className="text-neutral shrink-0 mt-0.5" />{t.recommendation}</p>
             </div>
           ))}
         </div>
@@ -248,7 +249,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
             ['Hit milestone bonuses', 'Many cards give bonus points at quarterly spend targets — plan big spends around them.'],
           ].map(([h, d]) => (
             <div key={h} className="flex gap-2 text-2xs">
-              <Sparkles size={11} className="text-neutral shrink-0 mt-0.5" />
+              <Sparkles size={16} className="text-neutral shrink-0 mt-0.5" />
               <span><span className="text-ink font-medium">{h}.</span> <span className="text-gray-400">{d}</span></span>
             </div>
           ))}
@@ -283,14 +284,14 @@ function CardBenefitsExplorer({ catalog, ownedNames, onAdd }:
   return (
     <div className="card">
       <div className="flex items-center gap-2 mb-3">
-        <CardIcon size={14} className="text-brand" />
+        <CardIcon size={16} className="text-brand" />
         <h3 className="font-semibold text-ink text-sm">Card Benefits Guide</h3>
         <span className="text-2xs text-gray-600">{catalog.length} popular cards</span>
       </div>
 
       {/* Search */}
       <div className="relative mb-3">
-        <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-600" />
+        <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-600" />
         <input value={search} onChange={e => setSearch(e.target.value)}
           placeholder="Search cards by name, issuer, or category..."
           className="input-field text-xs w-full pl-8" />
@@ -325,7 +326,7 @@ function CardBenefitsExplorer({ catalog, ownedNames, onAdd }:
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <span className="text-2xs text-gray-600">₹{c.annualFee}/yr</span>
-                          {open ? <ChevronUp size={13} className="text-gray-500" /> : <ChevronDown size={13} className="text-gray-500" />}
+                          {open ? <ChevronUp size={16} className="text-gray-500" /> : <ChevronDown size={16} className="text-gray-500" />}
                         </div>
                       </button>
                       {open && (
@@ -344,7 +345,7 @@ function CardBenefitsExplorer({ catalog, ownedNames, onAdd }:
                           </ul>
                           {!owned && (
                             <button onClick={() => onAdd(c.name)} className="btn-ghost text-2xs flex items-center gap-1 text-brand">
-                              <Plus size={10} /> Add to my cards
+                              <Plus size={16} /> Add to my cards
                             </button>
                           )}
                         </div>
@@ -370,7 +371,9 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
   const [results, setResults]   = useState<RecommendResult[]>([]);
   const [loading, setLoading]   = useState(false);
 
-  useEffect(() => { if (categories.length && !categories.includes(category)) setCategory(categories[0]); }, [categories]);
+  useEffect(() => {
+    setCategory(prev => (categories.length && !categories.includes(prev) ? categories[0] : prev));
+  }, [categories]);
 
   const run = async () => {
     if (!amount) return;
@@ -387,7 +390,7 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
   return (
     <div className="card bg-gradient-to-br from-brand/5 to-transparent border border-brand/20">
       <div className="flex items-center gap-2 mb-3">
-        <Wand2 size={14} className="text-brand" />
+        <Wand2 size={16} className="text-brand" />
         <h3 className="font-semibold text-ink text-sm">Which card should I use?</h3>
       </div>
       {!hasCards ? (
@@ -427,7 +430,7 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
                 {/* No eligible cards warning */}
                 {noneEligible && (
                   <div className="flex items-start gap-3 p-4 rounded-lg bg-bear/10 border border-bear/30">
-                    <AlertTriangle size={18} className="text-bear shrink-0 mt-0.5" />
+                    <AlertTriangle size={20} className="text-bear shrink-0 mt-0.5" />
                     <div>
                       <p className="text-sm font-semibold text-bear mb-1">None of your saved cards are eligible for this transaction.</p>
                       <p className="text-2xs text-gray-400">
@@ -455,11 +458,11 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
                       }`}>
                       <div className="flex items-start gap-3 p-3">
                         {isTop3 ? (
-                          <div className={`shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold text-sm ${RANK_COLORS[Math.min(i, 2)]} bg-surface/60`}>
+                          <div className={`shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm ${RANK_COLORS[Math.min(i, 2)]} bg-surface/60`}>
                             #{rank}
                           </div>
                         ) : (
-                          <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-xs text-gray-600 bg-surface/40">
+                          <div className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-xs text-gray-600 bg-surface/40">
                             #{rank}
                           </div>
                         )}
@@ -470,7 +473,7 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
                             {r.network && <span className="text-2xs text-gray-700">{r.network}</span>}
                             {isFirst && (
                               <span className="text-2xs bg-neutral/20 text-neutral px-1.5 py-0.5 rounded font-medium flex items-center gap-1">
-                                <Sparkles size={10} /> TOP PICK
+                                <Sparkles size={16} /> TOP PICK
                               </span>
                             )}
                           </div>
@@ -493,7 +496,7 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
                     {eligibleResults.length > 0 && (
                       <div className="flex items-center gap-2 pt-2">
                         <div className="flex-1 border-t border-surface-border/50" />
-                        <span className="text-2xs text-gray-600 flex items-center gap-1"><Ban size={10} /> Not eligible</span>
+                        <span className="text-2xs text-gray-600 flex items-center gap-1"><Ban size={16} /> Not eligible</span>
                         <div className="flex-1 border-t border-surface-border/50" />
                       </div>
                     )}
@@ -501,8 +504,8 @@ function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards
                       <div key={r.cardId ?? r.cardName}
                         className="rounded-lg bg-surface-hover/50 border border-surface-border/30 opacity-60">
                         <div className="flex items-start gap-3 p-3">
-                          <div className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center bg-bear/10">
-                            <Ban size={13} className="text-bear/60" />
+                          <div className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center bg-bear/10">
+                            <Ban size={16} className="text-bear/60" />
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-0.5">
@@ -595,7 +598,7 @@ function StatementPanel({ card, onApplied }: { card: CardResponse; onApplied: ()
         <ul className="space-y-1">
           {st.flags.map((f, i) => (
             <li key={i} className={`text-2xs border rounded px-1.5 py-1 flex gap-1.5 ${FLAG_STYLE[f.severity] ?? FLAG_STYLE.INFO}`}>
-              <AlertTriangle size={11} className="shrink-0 mt-0.5" />
+              <AlertTriangle size={16} className="shrink-0 mt-0.5" />
               <span><span className="font-medium">{f.title}</span>{f.detail ? <span className="opacity-80"> — {f.detail}</span> : null}</span>
             </li>
           ))}
@@ -615,6 +618,7 @@ function StatementPanel({ card, onApplied }: { card: CardResponse; onApplied: ()
 }
 
 function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse; categories: string[]; onDelete: () => void; onPoints: () => void }) {
+  const confirm = useConfirm();
   const maskText = useMaskedText();
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing]   = useState(false);
@@ -624,9 +628,9 @@ function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse
     <div className="rounded-xl overflow-hidden border border-surface-border bg-surface-card">
       <div className="p-3 pb-0">
         <CardFace name={card.name} issuer={card.issuer} network={card.network} lastFour={card.lastFour}>
-          <div className="flex items-center gap-1 shrink-0">
-            <button onClick={() => setEditing(true)} title="Edit card" className="p-1 rounded bg-black/20 hover:bg-black/40"><Pencil size={12} /></button>
-            <button onClick={() => { if (window.confirm(`Remove ${card.name}?`)) onDelete(); }} title="Remove card" className="p-1 rounded bg-black/20 hover:bg-black/40"><Trash2 size={12} /></button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button onClick={() => setEditing(true)} title="Edit card" aria-label="Edit card" className="hit-target p-1 rounded bg-black/20 hover:bg-black/40"><Pencil size={16} /></button>
+            <button onClick={async () => { if (await confirm({ title: `Remove ${card.name}?`, confirmLabel: 'Remove' })) onDelete(); }} title="Remove card" aria-label="Remove card" className="hit-target p-1 rounded bg-black/20 hover:bg-black/40"><Trash2 size={16} /></button>
           </div>
         </CardFace>
       </div>
@@ -634,13 +638,13 @@ function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse
         <button onClick={() => setEditing(true)}
           className="w-full flex items-center justify-between rounded-lg border border-neutral/25 bg-neutral/5 px-3 py-2 mb-2 hover:bg-neutral/10 text-left">
           <span className="flex items-center gap-2">
-            <Gift size={14} className="text-neutral" />
+            <Gift size={16} className="text-neutral" />
             <span>
               <span className="block text-sm font-mono text-ink">{maskText(card.pointsBalance.toLocaleString('en-IN'))} points</span>
               <span className="block text-2xs text-gray-500">worth about {maskText(fmtINR(card.pointsCashValue))}</span>
             </span>
           </span>
-          <span className="text-2xs text-brand-light flex items-center gap-1"><Pencil size={10} /> Update points</span>
+          <span className="text-2xs text-brand-light flex items-center gap-1"><Pencil size={16} /> Update points</span>
         </button>
         {card.currentDue != null && card.currentDue > 0 && (
           <div className="flex items-center justify-between mb-2 bg-bear/10 border border-bear/20 rounded px-2 py-1">
@@ -651,7 +655,7 @@ function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse
         <StatementPanel card={card} onApplied={onPoints} />
         {card.bestFor && (
           <div className="flex gap-1.5 mb-2">
-            <TrendingUp size={11} className="text-brand shrink-0 mt-0.5" />
+            <TrendingUp size={16} className="text-brand shrink-0 mt-0.5" />
             <p className="text-2xs text-gray-400"><span className="text-gray-500">Best for:</span> {card.bestFor}</p>
           </div>
         )}
@@ -666,7 +670,7 @@ function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse
         )}
         {card.benefits && (
           <button onClick={() => setExpanded(e => !e)} className="text-2xs text-gray-500 flex items-center gap-0.5">
-            Benefits {expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+            Benefits {expanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         )}
         {expanded && card.benefits && (
@@ -737,11 +741,11 @@ function EditCardModal({ card, categories, onClose, onSaved }: {
   const cats = Array.from(new Set([...categories, ...Object.keys(card.rewardRates || {})]));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-surface rounded-xl border border-surface-border shadow-2xl w-full max-w-lg mx-4 max-h-[90vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between p-4 border-b border-surface-border">
+    <ModalShell onClose={onClose} ariaLabel="Edit card" size="lg">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="row-split p-4 border-b border-surface-border">
           <h3 className="text-ink font-bold text-sm">Edit card</h3>
-          <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={20} /></button>
         </div>
         <div className="p-4 space-y-4 overflow-y-auto">
           <div className="max-w-xs mx-auto">
@@ -749,7 +753,7 @@ function EditCardModal({ card, categories, onClose, onSaved }: {
           </div>
 
           <div className="rounded-lg border border-neutral/25 bg-neutral/5 p-3 space-y-2">
-            <div className="text-xs text-ink font-semibold flex items-center gap-1.5"><Gift size={13} className="text-neutral" /> Reward points</div>
+            <div className="text-xs text-ink font-semibold flex items-center gap-1.5"><Gift size={16} className="text-neutral" /> Reward points</div>
             <div className="grid grid-cols-2 gap-2">
               {field('Points balance now', <input type="number" min={0} value={f.points} onChange={set('points')} className="input-field text-xs mt-1 w-full" />, 'As shown in your bank app or statement')}
               {field('Value of 1 point (₹)', <input type="number" step="0.01" min={0} value={f.pointValue} onChange={set('pointValue')} className="input-field text-xs mt-1 w-full" />)}
@@ -792,7 +796,7 @@ function EditCardModal({ card, categories, onClose, onSaved }: {
           <button onClick={onClose} className="btn-ghost text-xs py-2 flex-1">Cancel</button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -838,8 +842,8 @@ function AddCardForm({ catalog, categories, onDone, onCancel }:
         <CardFace name={preview?.name ?? 'Your new card'} issuer={preview?.issuer ?? 'Choose a card'} network={preview?.network ?? 'Visa'} lastFour={lastFour || null} />
       </div>
       <div className="flex gap-2 mb-3">
-        <button onClick={() => setMode('catalog')} className={`text-xs px-3 py-1 rounded ${mode === 'catalog' ? 'bg-brand text-white' : 'text-gray-400'}`}>From Catalog</button>
-        <button onClick={() => setMode('custom')} className={`text-xs px-3 py-1 rounded ${mode === 'custom' ? 'bg-brand text-white' : 'text-gray-400'}`}>Custom</button>
+        <button onClick={() => setMode('catalog')} className={`text-xs px-3 py-1 rounded ${mode === 'catalog' ? 'bg-brand-dark text-white' : 'text-gray-400'}`}>From Catalog</button>
+        <button onClick={() => setMode('custom')} className={`text-xs px-3 py-1 rounded ${mode === 'custom' ? 'bg-brand-dark text-white' : 'text-gray-400'}`}>Custom</button>
       </div>
 
       {mode === 'catalog' ? (

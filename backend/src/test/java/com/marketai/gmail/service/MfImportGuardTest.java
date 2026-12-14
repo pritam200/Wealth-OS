@@ -144,6 +144,42 @@ class MfImportGuardTest {
         assertThat(req.getValue().getPrice()).isEqualByComparingTo("50.0000");
     }
 
+    private void withPublishedNav(String nav) {
+        var history = mock(com.marketai.mf.service.MfNavHistoryService.class);
+        var schemes = mock(com.marketai.mf.service.MfSchemeLinkService.class);
+        when(schemes.resolveSchemeCodeByFundName(anyString())).thenReturn(Optional.of("118955"));
+        when(history.navApplicableOn(eq("118955"), any(), anyInt())).thenReturn(nav == null ? Optional.empty()
+            : Optional.of(com.marketai.mf.entity.MfNavHistory.builder().schemeCode("118955")
+                .date(LocalDate.of(2026, 9, 1)).nav(new BigDecimal(nav)).build()));
+        org.springframework.test.util.ReflectionTestUtils.setField(importer, "navHistory", history);
+        org.springframework.test.util.ReflectionTestUtils.setField(importer, "schemeLinks", schemes);
+    }
+
+    @Test
+    @DisplayName("a purchase request is priced at the published NAV of its day and labelled as an estimate")
+    void purchaseRequestIsPricedFromThePublishedNav() throws Exception {
+        withPublishedNav("100.000000");
+
+        importer.importParsedEmail(USER, new User(), mf(null, null, new BigDecimal("40000")), "msg-req", null);
+
+        ArgumentCaptor<AddHoldingRequest> req = ArgumentCaptor.forClass(AddHoldingRequest.class);
+        verify(portfolioService).addHolding(any(), any(), req.capture());
+        assertThat(req.getValue().getQuantity()).isEqualByComparingTo("400.0000");
+        assertThat(req.getValue().getPrice()).isEqualByComparingTo("100");
+        assertThat(req.getValue().getNotes()).contains("estimated from the AMFI NAV");
+    }
+
+    @Test
+    @DisplayName("with no published NAV yet a purchase request waits and is retried, never priced by a guess")
+    void purchaseRequestWithoutAPublishedNavWaits() throws Exception {
+        withPublishedNav(null);
+
+        assertThatThrownBy(() -> importer.importParsedEmail(USER, new User(), mf(null, null, new BigDecimal("40000")), "msg-req2", null))
+            .isInstanceOf(ImportRejectedException.class)
+            .hasMessageContaining("retried automatically");
+        verify(portfolioService, never()).addHolding(any(), any(), any());
+    }
+
     // --- Trade import: the same class of defect on the equity path ---
 
     private ParsedEmail trade(String symbol, Integer qty, BigDecimal price) {

@@ -478,8 +478,32 @@ public class LlmAdminService {
     static boolean validHttpUrl(String url) {
         try {
             URI u = URI.create(url);
-            return ("http".equals(u.getScheme()) || "https".equals(u.getScheme())) && u.getHost() != null
-                && u.getUserInfo() == null && u.getQuery() == null;
+            if (!("http".equals(u.getScheme()) || "https".equals(u.getScheme()))
+                    || u.getHost() == null || u.getUserInfo() != null || u.getQuery() != null) {
+                return false;
+            }
+            String host = u.getHost().toLowerCase(java.util.Locale.ROOT);
+            if (host.equals("metadata.google.internal") || host.endsWith(".internal")
+                    || host.equals("169.254.169.254") || host.equals("100.100.100.200")
+                    || host.equals("0.0.0.0") || host.equals("[::]") || host.equals("::")) {
+                return false;
+            }
+            if (host.startsWith("169.254.") || host.startsWith("fe80:") || host.startsWith("[fe80:")) {
+                return false;
+            }
+            try {
+                for (java.net.InetAddress addr : java.net.InetAddress.getAllByName(host)) {
+                    if (addr.isLinkLocalAddress() || addr.isAnyLocalAddress() || addr.isMulticastAddress()) {
+                        return false;
+                    }
+                    byte[] raw = addr.getAddress();
+                    if (raw.length == 4 && (raw[0] & 0xFF) == 169 && (raw[1] & 0xFF) == 254) return false;
+                    if (raw.length == 4 && (raw[0] & 0xFF) == 100 && (raw[1] & 0xFF) == 64) return false; // CGNAT/Alibaba metadata range
+                }
+            } catch (java.net.UnknownHostException ignored) {
+                // Allow configured hostnames even when offline during validation/tests, unless literal metadata IP/name.
+            }
+            return true;
         } catch (Exception e) {
             return false;
         }

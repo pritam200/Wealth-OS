@@ -42,6 +42,26 @@ public class ParsedEmailImporter {
     private final com.marketai.document.identity.ReferenceHarvester referenceHarvester;
     private final TransactionMatchScorer matchScorer;
     private final com.marketai.rent.service.RentService rentService;
+
+    /** Published NAVs and scheme links price a fund request that states no units or NAV; absent in slim test setups. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.mf.service.MfNavHistoryService navHistory;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.mf.service.MfSchemeLinkService schemeLinks;
+    /** Finds the fund already held that a document's differently spelled scheme name means. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.mf.service.HeldFundResolver heldFunds;
+    /** Redemption requests that stated no units or amount, completed here when their proceeds arrive. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MfRedemptionRequests redemptionRequests;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private RedemptionInProgressService redemptionInProgressService;
+    /** Folios the user confirmed are theirs though no statement for them was imported. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.mf.service.ConfirmedFolios confirmedFolios;
+    @org.springframework.beans.factory.annotation.Value("${app.mf.redemption-overshoot-tolerance:0.10}")
+    private java.math.BigDecimal redemptionOvershoot = com.marketai.mf.service.MfRedemptionPricing.DEFAULT_OVERSHOOT;
     // Field-injected and optional, like the other late additions, so tests built on the
     // constructor keep working; null means no remembered categories.
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -54,6 +74,147 @@ public class ParsedEmailImporter {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.dataplatform.service.EmailSignalRecorder emailSignals;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager txManager;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.repo.StatementRepository statementRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.SipMandateRuleRepository sipMandateRuleRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ExcludedAccounts excludedAccounts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.holder.LockedStatementHolderService statementHolders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.repository.ProcessedEmailRepository processedEmailRepo;
+
+    static final int STATEMENT_DUPLICATE_WINDOW_DAYS = 2;
+
+    /**
+     * Refuses booking transactions that belong to a family member, keyed strictly on holder
+     * identity, folio suffix, bank account, or excluded sender — never on scheme name.
+     */
+    java.util.Optional<String> familyMemberReason(Long userId, ParsedEmail pe, String documentText) {
+        return familyMemberReason(userId, pe, documentText, null);
+    }
+
+    /**
+     * As {@link #familyMemberReason(Long, ParsedEmail, String)}, also checking the email's own sender and,
+     * when no text is passed (a review approval or re-check), its stored body: mail read before the user
+     * excluded its sender must not be booked when it is re-imported later.
+     */
+    java.util.Optional<String> familyMemberReason(Long userId, ParsedEmail pe, String documentText, String gmailMessageId) {
+        if (userId == null || pe == null) return java.util.Optional.empty();
+        String account = pe.getPaymentMethod() != null && !pe.getPaymentMethod().isBlank()
+            ? pe.getPaymentMethod() : pe.getCardLast4();
+        if (statementHolders != null) {
+            String sender = null;
+            String text = documentText;
+            if (gmailMessageId != null && !gmailMessageId.isBlank()) {
+                if (processedEmailRepo != null) {
+                    sender = processedEmailRepo.findByUserIdAndGmailMessageId(userId, gmailMessageId)
+                        .map(com.marketai.gmail.entity.ProcessedEmail::getSender).orElse(null);
+                }
+                if (text == null || text.isBlank()) {
+                    text = statementHolders.storedBody(userId, gmailMessageId).orElse(null);
+                }
+            }
+            return statementHolders.familyHolderReason(userId, sender, null, null, text, pe.getFolio(), account);
+        }
+        if (excludedAccounts != null) {
+            ExcludedAccounts.Scope scope = excludedAccounts.scope(userId);
+            if (scope.coversTail(pe.getFolio())) {
+                return java.util.Optional.of("Folio ending " + ExcludedAccounts.last4Of(pe.getFolio())
+                    + " belongs to a family member — not imported into your portfolio.");
+            }
+            if (scope.coversTail(account)) {
+                return java.util.Optional.of("Account ending " + ExcludedAccounts.last4Of(account)
+                    + " belongs to a family member — not imported into your portfolio.");
+            }
+            if (scope.coversText(documentText)) {
+                return java.util.Optional.of("References family account or folio ending "
+                    + ExcludedAccounts.tailInText(documentText) + " — not imported into your portfolio.");
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    /** Whether this item came from a monthly bank/card/broker statement attachment rather than a single alert email. */
+    static boolean isStatementSource(ParsedEmail pe) {
+        if (pe == null) return false;
+        if (pe.getSourceAttachmentId() != null && !pe.getSourceAttachmentId().isBlank()) return true;
+        String method = pe.getExtractionMethod();
+        return com.marketai.common.ledger.Provenance.PDF_LLM.equals(method)
+            || "PDF_RULES".equals(method)
+            || com.marketai.common.ledger.Provenance.ATTACHMENT_LLM.equals(method);
+    }
+
+    /**
+     * Checks whether the ledger already holds an expense/income matching {@code pe}'s amount and date
+     * within ±2 days (compatible direction). Used when another model/prompt re-reads the same email
+     * with slightly different merchant wording so an already-recorded transaction is not queued.
+     */
+    private boolean matchesExistingRecordByAmountAndDate(Long userId, ParsedEmail pe) {
+        if (userId == null || pe == null || pe.getAmount() == null || pe.getTradeDate() == null || pe.getType() == null) {
+            return false;
+        }
+        LocalDate from = pe.getTradeDate().minusDays(STATEMENT_DUPLICATE_WINDOW_DAYS);
+        LocalDate to = pe.getTradeDate().plusDays(STATEMENT_DUPLICATE_WINDOW_DAYS);
+        BigDecimal target = pe.getAmount().abs();
+        switch (pe.getType()) {
+            case INCOME, DIVIDEND, DEPOSIT_INTEREST -> {
+                for (var i : incomeRepo.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDesc(userId, from, to)) {
+                    if (i.getAmount() != null && i.getAmount().abs().compareTo(target) == 0) return true;
+                }
+                return false;
+            }
+            case EXPENSE, REFUND -> {
+                for (var e : expenseRepo.findByUserIdAndExpenseDateBetweenOrderByExpenseDateDesc(userId, from, to)) {
+                    if (e.getAmount() != null && e.getAmount().abs().compareTo(target) == 0) return true;
+                }
+                return false;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    /**
+     * When an MF order/SIP record carries no scheme name (only a fund house such as "HDFC Mutual Fund"),
+     * fall back to the user's unambiguous active {@link com.marketai.learning.SipMandateRule} for that
+     * fund house so the scheme is populated instead of showing 'null'.
+     */
+    private ParsedEmail resolveFundFromMandateRule(Long userId, ParsedEmail pe) {
+        if (sipMandateRuleRepo == null || userId == null || pe == null) return pe;
+        var active = sipMandateRuleRepo.findByUserIdAndStatus(userId, com.marketai.learning.LearningStatus.ACTIVE);
+        if (active == null || active.isEmpty()) return pe;
+        String hint = (pe.getMerchant() != null ? pe.getMerchant() : "")
+            .toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+        var matching = active.stream()
+            .filter(r -> r.getSchemeName() != null && !r.getSchemeName().isBlank())
+            .filter(r -> {
+                if (hint.isEmpty()) return true;
+                String payee = r.getPayeeKey() == null ? "" : r.getPayeeKey().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+                String scheme = r.getSchemeName().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+                return (!payee.isEmpty() && (hint.contains(payee) || payee.contains(hint)))
+                    || scheme.startsWith(hint.substring(0, Math.min(4, hint.length())));
+            })
+            .toList();
+        java.util.Set<String> schemes = matching.stream().map(com.marketai.learning.SipMandateRule::getSchemeName)
+            .collect(java.util.stream.Collectors.toSet());
+        if (schemes.size() != 1) return pe;
+        var rule = matching.get(0);
+        return pe.toBuilder()
+            .fundName(rule.getSchemeName())
+            .isin(pe.getIsin() != null ? pe.getIsin() : rule.getIsin())
+            .build();
+    }
 
     /** What happened to one extracted item. Anything that can't be booked safely throws
      *  {@link ImportRejectedException} instead, so it reaches the review queue. */
@@ -103,6 +264,13 @@ public class ParsedEmailImporter {
     public ImportOutcome importParsedEmail(Long userId, User user, ParsedEmail pe, String gmailMessageId,
                                            String documentText) throws Exception {
 
+        if (!pe.isUserConfirmed()) {
+            java.util.Optional<String> familyReason = familyMemberReason(userId, pe, documentText, gmailMessageId);
+            if (familyReason.isPresent()) {
+                throw new ImportRejectedException(familyReason.get());
+            }
+        }
+
         // --- Tier 1: a rail-issued reference is decisive.
         //
         // Checked before the content hash because it catches duplicates the hash structurally
@@ -116,15 +284,6 @@ public class ParsedEmailImporter {
         com.marketai.document.identity.ExternalReference ref = attributableReference(documentText);
 
         String contentFingerprint = fingerprinter.fingerprint(pe);
-        // Rows stored before symbols were normalised carry the old hash. If this transaction is
-        // already recorded under it, keep using that value so a re-read is still a duplicate.
-        if (!fingerprintRepo.existsByUserIdAndFingerprint(userId, contentFingerprint)) {
-            String legacyFingerprint = fingerprinter.legacyFingerprint(pe);
-            if (!legacyFingerprint.equals(contentFingerprint)
-                    && fingerprintRepo.existsByUserIdAndFingerprint(userId, legacyFingerprint)) {
-                contentFingerprint = legacyFingerprint;
-            }
-        }
 
         if (ref != null) {
             var priorByRef = fingerprintRepo.findFirstByUserIdAndExternalRefAndExternalRefType(
@@ -132,6 +291,7 @@ public class ParsedEmailImporter {
 
             if (priorByRef.isPresent()) {
                 var prior = priorByRef.get();
+                String legacyFingerprint = fingerprinter.legacyFingerprint(pe);
 
                 // Same rail reference, different financial content. The rail issued that
                 // identifier for exactly one payment, so two readings of it cannot both be
@@ -141,7 +301,9 @@ public class ParsedEmailImporter {
                 // existing record would destroy already-verified financial history. But simply
                 // returning, which is what happened before, leaves a genuine discrepancy
                 // invisible. Record it against the original instead, for a human to resolve.
-                if (!contentFingerprint.equals(prior.getFingerprint()) && !prior.isConflictDetected()) {
+                if (!contentFingerprint.equals(prior.getFingerprint())
+                        && !legacyFingerprint.equals(prior.getFingerprint())
+                        && !prior.isConflictDetected()) {
                     prior.setConflictDetected(true);
                     prior.setConflictDetail(truncateDetail(String.format(
                         "A later document quoted the same %s (%s) with different details: %s. "
@@ -164,7 +326,16 @@ public class ParsedEmailImporter {
         // The same real-world transaction arriving again (resent alert, overlapping statement
         // PDF, a second parser matching the same email) hashes identically and is refused here,
         // so no individual import path can double-book by forgetting its own dedup check.
+        // Rows stored before symbols were normalised carry the old hash; if already recorded under
+        // it, keep using that value so a re-read is still a duplicate.
         String fp = contentFingerprint;
+        if (!fingerprintRepo.existsByUserIdAndFingerprint(userId, fp)) {
+            String legacyFingerprint = fingerprinter.legacyFingerprint(pe);
+            if (!legacyFingerprint.equals(fp)
+                    && fingerprintRepo.existsByUserIdAndFingerprint(userId, legacyFingerprint)) {
+                fp = legacyFingerprint;
+            }
+        }
         var priorByContent = fingerprintRepo.findFirstByUserIdAndFingerprint(userId, fp);
         if (priorByContent.isPresent()) {
             var prior = priorByContent.get();
@@ -189,6 +360,13 @@ public class ParsedEmailImporter {
                 return ImportOutcome.DUPLICATE;
             }
             if (!provablyDistinct && !pe.isUserConfirmed()) {
+                if (isStatementSource(pe)) {
+                    // A monthly bank or card statement naturally repeats transactions already
+                    // captured from daily alerts or earlier statements — reconcile silently.
+                    log.debug("Auto-reconciling statement row against existing identical transaction (fingerprint {}): {}",
+                        fp, pe.getSourceDescription());
+                    return ImportOutcome.DUPLICATE;
+                }
                 // Identical spending/credit from a different email: a resent alert, or a second
                 // identical purchase (two ₹250 coffees at one café). Nothing in the data tells
                 // them apart, so a person decides instead of the importer guessing.
@@ -212,12 +390,15 @@ public class ParsedEmailImporter {
         final boolean establishedSeparate = pe.isUserConfirmed() && !contentFingerprint.equals(fp);
 
         // --- A different model or prompt re-reading an email that already booked lines. An
-        // identical line stopped at tier 2 above; one that differs may be a line the earlier read
-        // missed, or the same line read differently (₹1,200 read as ₹1,250) — nothing tells them
-        // apart, and booking it could double-count. A person compares it instead; what the
-        // earlier read booked is never changed.
+        // identical line stopped at tier 2 above; if an existing ledger record already matches
+        // the amount and date (±2 days) with compatible direction, treat it as already recorded
+        // instead of creating a review item for a minor merchant/description formatting change.
         if (gmailMessageId != null && !pe.isUserConfirmed() && pe.getExtractionVersion() != null && pe.getReadStartedAt() != null
                 && fingerprintRepo.existsReadByOtherVersion(userId, gmailMessageId, pe.getExtractionVersion(), pe.getReadStartedAt())) {
+            if (matchesExistingRecordByAmountAndDate(userId, pe)) {
+                log.debug("Re-read by another model matches existing record by amount/date — skipping: {}", pe.getSourceDescription());
+                return ImportOutcome.DUPLICATE;
+            }
             throw new ImportRejectedException("This email was read before by a different model or prompt, and this "
                 + "line differs from what that read recorded. Check it against the existing records before accepting.");
         }
@@ -278,8 +459,22 @@ public class ParsedEmailImporter {
             .build();
         boolean booked = routeImport(userId, user, pe, gmailMessageId, provenance);
         if (booked && emailSignals != null) {
-            boolean signalOk = emailSignals.record(userId, pe, gmailMessageId, fp);
-            if (!signalOk) {
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                // After this transaction commits, not inside it. The signal is written by its own
+                // REQUIRES_NEW transaction, which ran on a second connection while this one still
+                // held the booked rows' locks and a connection open; a pool under load, or a
+                // database that drops an idle connection, then failed the booking itself with
+                // "Unable to rollback against JDBC Connection" and a contract note that had
+                // already been read correctly went to review.
+                final ParsedEmail booking = pe;
+                final String fingerprint = fp;
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() {
+                            recordSignalAfterCommit(userId, booking, gmailMessageId, fingerprint);
+                        }
+                    });
+            } else if (!emailSignals.record(userId, pe, gmailMessageId, fp)) {
                 // Legacy tables have the row; the canonical ledger does not. Surface it for review
                 // instead of leaving the two stores silently divergent.
                 duplicateState = com.marketai.gmail.entity.DuplicateState.NEEDS_REVIEW;
@@ -294,6 +489,23 @@ public class ParsedEmailImporter {
             booked ? duplicateState : com.marketai.gmail.entity.DuplicateState.MATCHED_TO_EXISTING,
             matchedFingerprintId, matchConfidence));
         return booked ? ImportOutcome.IMPORTED : ImportOutcome.DUPLICATE;
+    }
+
+    /** Runs once the booking has committed; a failed signal flags the stored fingerprint for review. */
+    private void recordSignalAfterCommit(Long userId, ParsedEmail pe, String gmailMessageId, String fp) {
+        try {
+            if (emailSignals.record(userId, pe, gmailMessageId, fp)) return;
+            log.warn("Canonical email signal failed after booking {} — fingerprint flagged NEEDS_REVIEW", pe.getSourceDescription());
+            if (txManager == null) return;
+            var template = new org.springframework.transaction.support.TransactionTemplate(txManager);
+            template.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+            template.executeWithoutResult(status -> fingerprintRepo.findFirstByUserIdAndFingerprint(userId, fp).ifPresent(row -> {
+                row.setDuplicateState(com.marketai.gmail.entity.DuplicateState.NEEDS_REVIEW.name());
+                fingerprintRepo.save(row);
+            }));
+        } catch (Exception e) {
+            log.warn("Could not flag the fingerprint of {} after a failed email signal: {}", pe.getSourceDescription(), e.toString());
+        }
     }
 
     private com.marketai.gmail.entity.ImportedTransactionFingerprint buildFingerprintRow(
@@ -518,6 +730,7 @@ public class ParsedEmailImporter {
             log.debug("Skipping duplicate dividend: {} on {} for ₹{}", desc, date, pe.getAmount());
             return false;
         }
+        var matched = portfolioService.findDividendTarget(userId, company, pe.getIsin());
         incomeRepo.save(com.marketai.income.entity.Income.builder()
             .userId(userId)
             .description(desc)
@@ -526,6 +739,9 @@ public class ParsedEmailImporter {
             .source(com.marketai.income.entity.IncomeSource.DIVIDEND)
             .incomeDate(date)
             .payer(company)
+            .holdingId(matched.map(com.marketai.portfolio.entity.Holding::getId).orElse(null))
+            .symbol(matched.map(com.marketai.portfolio.entity.Holding::getSymbol).orElse(null))
+            .isin(matched.map(com.marketai.portfolio.entity.Holding::getIsin).filter(s -> s != null && !s.isBlank()).orElse(pe.getIsin()))
             .paymentMethod(pe.getPaymentMethod())
             .sourceEmailId(gmailMessageId)
             .sourceFingerprint(lineKey)
@@ -546,6 +762,14 @@ public class ParsedEmailImporter {
         if (isDuplicateIncome(userId, pe, date, desc, gmailMessageId, lineKey)) {
             log.debug("Skipping duplicate income: {} on {} for ₹{}", desc, date, pe.getAmount());
             return false;
+        }
+        // If this bank credit is settlement proceeds for an in-progress MF redemption, settle the
+        // receivable and true up the realised gain rather than booking the payout as income.
+        if (redemptionInProgressService != null && pe.getAmount() != null) {
+            String narration = (payer != null ? payer : "") + " " + desc;
+            if (redemptionInProgressService.trySettleIncomingCredit(userId, pe.getAmount(), date, narration, null).isPresent()) {
+                return true;
+            }
         }
         incomeRepo.save(com.marketai.income.entity.Income.builder()
             .userId(userId)
@@ -590,7 +814,9 @@ public class ParsedEmailImporter {
             .paymentMethod(pe.getPaymentMethod())
             .sourceEmailId(gmailMessageId)
             .sourceFingerprint(lineKey)
-            .note("Auto-imported from email")
+            .note(pe.isNeedsCategory()
+                ? "Auto-imported from email [needs_category] — the bank gave no payee; categorise it when known"
+                : "Auto-imported from email")
             .build());
         return true;
     }
@@ -645,25 +871,37 @@ public class ParsedEmailImporter {
         // EmailLLMParserService numbers on exactly the same key (debit, amount, date).
         long sameEmailSameLine = gmailMessageId == null ? 0
             : rentService.countFromEmail(userId, gmailMessageId, amount, date);
+        boolean fromStatement = isStatementSource(pe);
+        LocalDate fromDate = fromStatement ? date.minusDays(STATEMENT_DUPLICATE_WINDOW_DAYS) : date;
+        LocalDate toDate = fromStatement ? date.plusDays(STATEMENT_DUPLICATE_WINDOW_DAYS) : date;
         com.marketai.expense.entity.Expense otherSource = null;
+        int otherSourceCount = 0;
         com.marketai.expense.entity.Expense enteredByHand = null;
         String[] mine = {merchant, desc};
         for (com.marketai.expense.entity.Expense e :
-                expenseRepo.findByUserIdAndExpenseDateBetweenOrderByExpenseDateDesc(userId, date, date)) {
+                expenseRepo.findByUserIdAndExpenseDateBetweenOrderByExpenseDateDesc(userId, fromDate, toDate)) {
             if (e.getAmount() == null || e.getAmount().compareTo(amount) != 0) continue;
             if (gmailMessageId != null && gmailMessageId.equals(e.getSourceEmailId())) {
+                if (!date.equals(e.getExpenseDate())) continue;
                 // Amount and date alone do not make two lines one payment: a clearly different
                 // payee in the same email (its body and its statement) is a different one.
                 if (!differentParty(merchant, e.getMerchant())) sameEmailSameLine++;
-            } else if (com.marketai.common.ledger.PartyNames.anySame(mine, new String[]{e.getMerchant(), e.getDescription()})) {
+            } else if (com.marketai.common.ledger.PartyNames.anySame(mine, new String[]{e.getMerchant(), e.getDescription()})
+                    || (fromStatement && date.equals(e.getExpenseDate()) && !differentParty(merchant, e.getMerchant()))) {
                 if (e.getSourceEmailId() == null) {
                     if (enteredByHand == null) enteredByHand = e;
-                } else if (otherSource == null) {
-                    otherSource = e;
+                } else {
+                    if (otherSource == null) otherSource = e;
+                    otherSourceCount++;
                 }
             }
         }
         if (sameEmailSameLine > pe.getOccurrenceInSource()) return true;
+        if (fromStatement && !pe.isUserConfirmed() && otherSourceCount > pe.getOccurrenceInSource()) {
+            log.debug("Auto-reconciling statement expense ₹{} on {} against existing expense #{}", amount, date,
+                otherSource != null ? otherSource.getId() : null);
+            return true;
+        }
         if (enteredByHand != null && gmailMessageId != null && !pe.isUserConfirmed()) {
             // The user recorded this payment by hand before the email arrived: the email is the
             // evidence for that row, not a second payment. Linked, so the next hand-entered
@@ -677,7 +915,8 @@ public class ParsedEmailImporter {
         if (enteredByHand != null && otherSource == null) otherSource = enteredByHand;
         if (otherSource != null && !pe.isUserConfirmed()) {
             throw new ImportRejectedException("A ₹" + amount + " expense (" + (merchant != null ? merchant : desc) + ") on " + date
-                + " is already recorded from another source — accept only if this is a separate payment.");
+                + " is already recorded from another source (expense #" + otherSource.getId()
+                + ") — accept only if this is a separate payment.");
         }
         return false;
     }
@@ -694,13 +933,18 @@ public class ParsedEmailImporter {
         BigDecimal amount = pe.getAmount();
         if (amount == null) throw new ImportRejectedException("No amount could be determined for this credit.");
         int sameEmailSameLine = 0;
+        boolean fromStatement = isStatementSource(pe);
+        LocalDate fromDate = fromStatement ? date.minusDays(STATEMENT_DUPLICATE_WINDOW_DAYS) : date;
+        LocalDate toDate = fromStatement ? date.plusDays(STATEMENT_DUPLICATE_WINDOW_DAYS) : date;
         com.marketai.income.entity.Income otherSource = null;
+        int otherSourceCount = 0;
         com.marketai.income.entity.Income enteredByHand = null;
         String[] mine = {desc, pe.getMerchant(), pe.getSymbol()};
         for (com.marketai.income.entity.Income i :
-                incomeRepo.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDesc(userId, date, date)) {
+                incomeRepo.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDesc(userId, fromDate, toDate)) {
             if (i.getAmount() == null || i.getAmount().compareTo(amount) != 0) continue;
             if (gmailMessageId != null && gmailMessageId.equals(i.getSourceEmailId())) {
+                if (!date.equals(i.getIncomeDate())) continue;
                 // The payer is stored as the company for a dividend, the counterparty otherwise.
                 String myPayer = pe.getType() == ParsedEmail.Type.DIVIDEND ? pe.getSymbol() : pe.getMerchant();
                 if (!differentParty(myPayer, i.getPayer())) sameEmailSameLine++;
@@ -710,14 +954,22 @@ public class ParsedEmailImporter {
                 new String[]{i.getDescription(), i.getPayer()});
             boolean bothDividends = com.marketai.income.entity.IncomeSource.DIVIDEND == i.getSource()
                 && desc != null && desc.toLowerCase().contains("dividend");
-            if (!(sameParty || bothDividends)) continue;
+            boolean statementSameDay = fromStatement && date.equals(i.getIncomeDate())
+                && !differentParty(pe.getMerchant(), i.getPayer());
+            if (!(sameParty || bothDividends || statementSameDay)) continue;
             if (i.getSourceEmailId() == null) {
                 if (enteredByHand == null) enteredByHand = i;
-            } else if (otherSource == null) {
-                otherSource = i;
+            } else {
+                if (otherSource == null) otherSource = i;
+                otherSourceCount++;
             }
         }
         if (sameEmailSameLine > pe.getOccurrenceInSource()) return true;
+        if (fromStatement && !pe.isUserConfirmed() && otherSourceCount > pe.getOccurrenceInSource()) {
+            log.debug("Auto-reconciling statement credit ₹{} on {} against existing income #{}", amount, date,
+                otherSource != null ? otherSource.getId() : null);
+            return true;
+        }
         if (enteredByHand != null && gmailMessageId != null && !pe.isUserConfirmed()) {
             // See isDuplicateExpense: the email is the evidence for the hand-entered row.
             enteredByHand.setSourceEmailId(gmailMessageId);
@@ -729,7 +981,8 @@ public class ParsedEmailImporter {
         if (enteredByHand != null && otherSource == null) otherSource = enteredByHand;
         if (otherSource != null && !pe.isUserConfirmed()) {
             throw new ImportRejectedException("A ₹" + amount + " credit (" + otherSource.getDescription() + ") on " + date
-                + " is already recorded from another source — accept only if this is a separate credit.");
+                + " is already recorded from another source (income #" + otherSource.getId()
+                + ") — accept only if this is a separate credit.");
         }
         return false;
     }
@@ -1019,8 +1272,35 @@ public class ParsedEmailImporter {
             if (onDate.size() == 1) open = onDate;
         }
         if (open.isEmpty() && closedOnTheseFigures) return false;
+        if (open.isEmpty() && pe.isAssumeOpening()) {
+            return bookUntrackedDepositPayout(userId, pe, date, paid, what, gmailMessageId);
+        }
         var target = single(open, what, "fixed deposit");
         closeOrDuplicate(() -> trackingService.closeFd(target.getId(), userId, paid, pe.getTds(), date, gmailMessageId));
+        return true;
+    }
+
+    /**
+     * A payout from a deposit the app never tracked, once no deposit advice has turned up to match
+     * it: the money did reach the bank, so it is recorded as a credit — but under UNMATCHED_SALE,
+     * which every income total leaves out, because its principal is the user's own money coming back
+     * and its interest is unknown. Adding the deposit later splits the two properly.
+     */
+    private boolean bookUntrackedDepositPayout(Long userId, ParsedEmail pe, LocalDate date, BigDecimal paid, String what,
+                                               String gmailMessageId) throws ImportRejectedException {
+        String desc = "FD payout" + (pe.getBank() != null ? " from " + pe.getBank() : "") + " (deposit not tracked)";
+        if (isDuplicateIncome(userId, pe.toBuilder().amount(paid).build(), date, desc, gmailMessageId, null)) return false;
+        incomeRepo.save(com.marketai.income.entity.Income.builder()
+            .userId(userId)
+            .description(desc)
+            .payer(pe.getBank())
+            .amount(paid)
+            .source(com.marketai.income.entity.IncomeSource.UNMATCHED_SALE)
+            .incomeDate(date)
+            .sourceEmailId(gmailMessageId)
+            .note("[fd_maturity] " + what + " credited to the bank. No deposit of this bank matched it, so principal and "
+                + "interest are not split and it is kept out of income totals; add the FD to split them.")
+            .build());
         return true;
     }
 
@@ -1117,11 +1397,33 @@ public class ParsedEmailImporter {
 
     static final int REFUND_LOOKBACK_DAYS = 120;
 
+    private static final java.util.regex.Pattern FEE_TAX_REVERSAL = java.util.regex.Pattern.compile(
+        "(?i)\\b(igst|sgst|cgst|gst)\\b.*revers|\\btax\\s*[-–]?\\s*revers|\\bfee\\s*[-–]?\\s*revers|"
+            + "\\bwaiver\\b|\\bsurcharge\\s*(?:revers|waiv)|\\binterest\\s*(?:revers|waiv)|"
+            + "\\bfinance\\s*charge.*revers|\\blate\\s*fee.*revers|\\boverlimit.*revers|"
+            + "revers(?:al|ed)\\s+of\\s+(?:fee|tax|gst|charges?|interest|surcharge)");
+
+    private static final java.util.regex.Pattern CREDIT_CARD_PAYMENT_METHOD = java.util.regex.Pattern.compile(
+        "(?i)credit\\s*card|\\bcc\\b|regalia|infinia|millennia|diners|amex|wealth\\s+credit|sapphiro|rubyx|coral|magnus");
+
+    /** Bank fee/tax/GST/interest/surcharge reversals and waivers — never matched to a merchant purchase. */
+    static boolean isFeeOrTaxReversal(String merchant, String description) {
+        String text = ((merchant == null ? "" : merchant + " ") + (description == null ? "" : description)).trim();
+        return !text.isEmpty() && FEE_TAX_REVERSAL.matcher(text).find();
+    }
+
+    /** A credit-card statement credit (e.g. UPICC/CR gpayref, cashback, merchant credit) whose prior purchase may not carry the same narration. */
+    static boolean isCreditCardStatementCredit(ParsedEmail pe) {
+        return pe != null && isStatementSource(pe)
+            && pe.getPaymentMethod() != null && CREDIT_CARD_PAYMENT_METHOD.matcher(pe.getPaymentMethod()).find();
+    }
+
     /**
      * A refund reduces the spend it reverses. It is booked as a negative expense in that
      * purchase's category, linked to it, so the purchase itself is never edited and both rows
-     * stay traceable to their emails. With no purchase to link to it is held for review:
-     * booking it as income inflated income and left the spend in place.
+     * stay traceable to their emails. Fee/tax/GST/interest/surcharge reversals and credit-card
+     * statement credits are booked directly as negative expenses without requiring a prior
+     * merchant purchase; plain bank refunds with no matching purchase still go to review.
      */
     private boolean importRefund(Long userId, ParsedEmail pe, String gmailMessageId, String lineKey)
             throws ImportRejectedException {
@@ -1134,9 +1436,26 @@ public class ParsedEmailImporter {
                 + " doesn't say who it is from, so it can't be matched to the purchase it reverses.");
         }
         BigDecimal negative = amount.negate();
-        if (isDuplicateExpense(userId, pe.toBuilder().amount(negative).build(), date, merchant, "Refund — " + merchant,
+        boolean feeOrTax = isFeeOrTaxReversal(merchant, pe.getSourceDescription());
+        String descPrefix = feeOrTax ? "Fee/Tax Reversal — " : "Refund — ";
+        if (isDuplicateExpense(userId, pe.toBuilder().amount(negative).build(), date, merchant, descPrefix + merchant,
                 gmailMessageId, lineKey)) {
             return false;
+        }
+        if (feeOrTax) {
+            expenseRepo.save(com.marketai.expense.entity.Expense.builder()
+                .userId(userId)
+                .description(truncate("Fee/Tax Reversal — " + merchant, 255))
+                .amount(negative)
+                .category(com.marketai.expense.entity.ExpenseCategory.BANK_CHARGES)
+                .expenseDate(date)
+                .merchant(merchant)
+                .paymentMethod(pe.getPaymentMethod())
+                .sourceEmailId(gmailMessageId)
+                .sourceFingerprint(lineKey)
+                .note("Fee/tax reversal credit — auto-imported from email")
+                .build());
+            return true;
         }
         com.marketai.expense.entity.Expense original = null;
         for (com.marketai.expense.entity.Expense e : expenseRepo.findByUserIdAndExpenseDateBetweenOrderByExpenseDateDesc(
@@ -1156,9 +1475,24 @@ public class ParsedEmailImporter {
             }
         }
         if (original == null) {
+            if (isCreditCardStatementCredit(pe)) {
+                expenseRepo.save(com.marketai.expense.entity.Expense.builder()
+                    .userId(userId)
+                    .description(truncate("Card Credit — " + merchant, 255))
+                    .amount(negative)
+                    .category(com.marketai.expense.entity.ExpenseCategory.UNCATEGORIZED)
+                    .expenseDate(date)
+                    .merchant(merchant)
+                    .paymentMethod(pe.getPaymentMethod())
+                    .sourceEmailId(gmailMessageId)
+                    .sourceFingerprint(lineKey)
+                    .note("Credit card statement credit — auto-imported from email")
+                    .build());
+                return true;
+            }
             throw new ImportRejectedException("A refund of ₹" + amount.toPlainString() + " from " + merchant + " on " + date
                 + " matches no purchase from " + merchant + " of at least that amount in the previous "
-                + REFUND_LOOKBACK_DAYS + " days, so it was not booked.");
+                + REFUND_LOOKBACK_DAYS + " days, so it was not booked. It will be retried automatically when the statement containing that purchase arrives.");
         }
         expenseRepo.save(com.marketai.expense.entity.Expense.builder()
             .userId(userId)
@@ -1221,6 +1555,31 @@ public class ParsedEmailImporter {
         throw new ImportRejectedException("₹" + amount.toPlainString() + " arrived on " + date
             + " from one of your own accounts, but the matching outgoing transfer isn't recorded. Nothing was booked — "
             + "it is not income. Dismiss this if the sending account isn't tracked here.");
+    }
+
+
+    private record PricedNav(BigDecimal nav, LocalDate navDate) { }
+
+    /** The NAV AMFI published for the request's day (or the next business day), when it is known. */
+    private java.util.Optional<PricedNav> publishedNav(ParsedEmail pe) {
+        return publishedNav(pe, null, pe.getTradeDate());
+    }
+
+    /** As above, for a fund whose scheme code is already known (a held fund) and a chosen day. */
+    private java.util.Optional<PricedNav> publishedNav(ParsedEmail pe, String knownCode, LocalDate day) {
+        if (navHistory == null || day == null || (knownCode == null && (schemeLinks == null || pe.getFundName() == null))) {
+            return java.util.Optional.empty();
+        }
+        try {
+            java.util.Optional<String> code = knownCode != null ? java.util.Optional.of(knownCode)
+                : confirmedFolios != null && confirmedFolios.matches(pe.getFolio(), pe.getFundName()) ? schemeLinks.resolveSameScheme(pe.getFundName())
+                : schemeLinks.resolveSchemeCodeByFundName(pe.getFundName());
+            return code.flatMap(c -> navHistory.navApplicableOn(c, day, 5))
+                .map(h -> new PricedNav(h.getNav(), h.getDate()));
+        } catch (RuntimeException e) {
+            log.debug("No published NAV for '{}' on {}: {}", pe.getFundName(), pe.getTradeDate(), e.getMessage());
+            return java.util.Optional.empty();
+        }
     }
 
     private Portfolio getOrCreatePortfolio(Long userId, User user) throws Exception {
@@ -1293,7 +1652,11 @@ public class ParsedEmailImporter {
         }
 
         if (portfolioService.isDuplicateTrade(portfolio.getId(), symbol, date, quantity, pe.getPrice(), pe.getTradeReference(),
-                pe.getOccurrenceInSource())) {
+                pe.getOccurrenceInSource())
+                || (pe.getOccurrenceInSource() == 0 && portfolioService.isCrossSourceDuplicateTrade(
+                    portfolio.getId(), symbol, pe.getType() == ParsedEmail.Type.TRADE_SELL,
+                    date, quantity, pe.getPrice(), pe.getCharges(), pe.getTradeReference(),
+                    provenance != null ? provenance.getSourceEmailId() : null))) {
             log.debug("Skipping duplicate trade: {} {} @ {} on {}", symbol, pe.getQuantity(), pe.getPrice(), date);
             return false;
         }
@@ -1302,7 +1665,23 @@ public class ParsedEmailImporter {
             var target = portfolioService.findSellTarget(userId, portfolio.getId(), symbol, pe.getIsin(), pe.getBroker(),
                 ParsedEmailImporter::namesABroker);
             if (target.isPresent()) {
-                sell(target.get().portfolioId(), target.get().holdingId(), userId, quantity, pe.getPrice(), date, provenance, pe.getCharges());
+                if (pe.isAssumeOpening()) {
+                    portfolioService.recordAssumedOpening(target.get().portfolioId(), target.get().holdingId(), userId,
+                        quantity, pe.getPrice(), date, provenance);
+                    sell(target.get().portfolioId(), target.get().holdingId(), userId, quantity, pe.getPrice(), date, provenance, pe.getCharges());
+                } else {
+                    try {
+                        sell(target.get().portfolioId(), target.get().holdingId(), userId, quantity, pe.getPrice(), date, provenance, pe.getCharges());
+                    } catch (ImportRejectedException e) {
+                        if (isOfficialContractNoteSmallShortfall(userId, pe, e.getMessage())) {
+                            portfolioService.recordAssumedOpening(target.get().portfolioId(), target.get().holdingId(), userId,
+                                quantity, pe.getPrice(), date, provenance);
+                            sell(target.get().portfolioId(), target.get().holdingId(), userId, quantity, pe.getPrice(), date, provenance, pe.getCharges());
+                        } else {
+                            throw e;
+                        }
+                    }
+                }
                 log.info("Imported SELL: {} x {} @ ₹{}", symbol, quantity, pe.getPrice());
             } else {
                 log.warn("SELL trade for {} but no holding found — recording as transaction only", symbol);
@@ -1328,6 +1707,60 @@ public class ParsedEmailImporter {
 
         portfolioService.addHolding(portfolio.getId(), userId, req);
         return true;
+    }
+
+    private static final java.util.regex.Pattern SHORT_SELL_MSG = java.util.regex.Pattern.compile(
+        "(?i)cannot sell ([\\d.,]+) units of [^:]+: only ([\\d.,]+) (?:are|is) held");
+
+    /**
+     * An official broker contract note selling slightly more units than the ledger shows held
+     * (and with no locked/pending contract note from that broker waiting to be unlocked): auto-book
+     * an assumed opening lot for the exact shortfall so the sale does not sit in human review.
+     */
+    private boolean isOfficialContractNoteSmallShortfall(Long userId, ParsedEmail pe, String errorMessage) {
+        if (pe == null || errorMessage == null || statementRepo == null) return false;
+        boolean deterministic = pe.getExtractionVersion() != null && pe.getExtractionVersion().startsWith("rules:");
+        boolean highConfContract = pe.getExtractionConfidence() != null && pe.getExtractionConfidence() >= 0.99
+            && pe.getBroker() != null && !pe.getBroker().isBlank() && isStatementSource(pe);
+        if (!deterministic && !highConfContract) return false;
+        if (!isSmallShortfall(errorMessage)) return false;
+        return !hasPendingBrokerStatement(statementRepo, userId, pe.getBroker());
+    }
+
+    /** True when the message reports a small shortfall against an existing non-zero holding (shortfall <= max(5, 50% of sold)). */
+    public static boolean isSmallShortfall(String reason) {
+        if (reason == null) return false;
+        java.util.regex.Matcher m = SHORT_SELL_MSG.matcher(reason);
+        if (!m.find()) return false;
+        try {
+            BigDecimal sold = new BigDecimal(m.group(1).replace(",", ""));
+            BigDecimal held = new BigDecimal(m.group(2).replace(",", ""));
+            if (held.signum() <= 0 || sold.compareTo(held) <= 0) return false;
+            BigDecimal shortfall = sold.subtract(held);
+            BigDecimal limit = sold.multiply(new BigDecimal("0.5")).max(new BigDecimal("5"));
+            return shortfall.compareTo(limit) <= 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** True when the user has any locked or unprocessed BROKER statement for {@code broker}. */
+    public static boolean hasPendingBrokerStatement(com.marketai.statement.repo.StatementRepository repo, Long userId, String broker) {
+        if (repo == null || userId == null) return false;
+        for (com.marketai.statement.domain.Statement s : repo.findByUserIdOrderByImportedAtDesc(userId)) {
+            if (s.getStatementType() != com.marketai.statement.domain.StatementType.BROKER) continue;
+            var status = s.getProcessingStatus();
+            if (status != com.marketai.statement.domain.ProcessingStatus.LOCKED
+                    && status != com.marketai.statement.domain.ProcessingStatus.RECEIVED
+                    && status != com.marketai.statement.domain.ProcessingStatus.PROCESSING) {
+                continue;
+            }
+            if (broker == null || broker.isBlank() || s.getInstitution() == null || s.getInstitution().isBlank()
+                    || PortfolioService.sameBroker(s.getInstitution(), broker)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** A sale the ledger refuses (more units than held) goes to review instead of being clamped. */
@@ -1379,6 +1812,9 @@ public class ParsedEmailImporter {
     }
 
     private boolean importMf(Long userId, User user, ParsedEmail pe, com.marketai.common.ledger.Provenance provenance) throws Exception {
+        if ((pe.getFundName() == null || pe.getFundName().isBlank()) && sipMandateRuleRepo != null) {
+            pe = resolveFundFromMandateRule(userId, pe);
+        }
         if (com.marketai.common.util.FinancialDataValidator.looksLikeUnverifiableFundName(pe.getFundName())) {
             throw new ImportRejectedException("Fund name '" + pe.getFundName()
                 + "' does not look like a real scheme name — please confirm the fund.");
@@ -1391,8 +1827,21 @@ public class ParsedEmailImporter {
         } else {
             symbol = "MFSIP.MF";
         }
-        Portfolio portfolio = portfolioService.portfolioHoldingFund(userId, symbol, pe.getIsin()).orElse(null);
-        if (portfolio == null) portfolio = getOrCreatePortfolio(userId, user);
+        com.marketai.mf.service.HeldFundResolver.Held held = heldFunds == null ? null
+            : heldFunds.find(userId, pe.getFundName(), pe.getFolio(), pe.getIsin(), pe.getNav()).orElse(null);
+        Portfolio portfolio;
+        if (held != null) {
+            // The statement's spelling ("HDFC Flexi Cap Fund DP Growth") differs from the name the CAS
+            // loaded; the units belong to the fund held, not to a second holding named after the text.
+            symbol = held.holding().getSymbol();
+            portfolio = held.portfolio();
+            if (pe.getIsin() == null && held.holding().getIsin() != null) {
+                pe = pe.toBuilder().isin(held.holding().getIsin()).build();
+            }
+        } else {
+            portfolio = portfolioService.portfolioHoldingFund(userId, symbol, pe.getIsin()).orElse(null);
+            if (portfolio == null) portfolio = getOrCreatePortfolio(userId, user);
+        }
 
         // Units come from the document, or are derived as amount ÷ NAV. Both inputs must be
         // present *and* the NAV non-zero: a malformed email carrying "NAV: 0.00" would otherwise
@@ -1411,6 +1860,94 @@ public class ParsedEmailImporter {
         //
         // Refusing is consistent with the fund-name check above: this system does not create
         // unverified holdings.
+        String estimate = null;
+        boolean fullRedemption = false;
+        if (pe.getType() == ParsedEmail.Type.MF_REDEEM && pe.getUnits() == null && pe.getNav() == null
+                && pe.getAmount() != null && pe.getAmount().signum() > 0) {
+            // If an AMC/RTA request already removed the units and opened a proceeds receivable,
+            // settle and true up that receivable rather than booking a second SELL.
+            if (redemptionInProgressService != null && pe.getTradeDate() != null) {
+                String narration = (pe.getFundName() != null ? pe.getFundName() : "") + " "
+                    + (pe.getMerchant() != null ? pe.getMerchant() : "") + " "
+                    + (pe.getFolio() != null ? pe.getFolio() : "");
+                if (redemptionInProgressService.trySettleIncomingCredit(userId, pe.getAmount(), pe.getTradeDate(), narration, null).isPresent()) {
+                    return true;
+                }
+            }
+            // Proceeds credited to the bank, with no units: a redemption stated only by what it paid.
+            com.marketai.portfolio.entity.Holding target = held != null ? held.holding() : null;
+            if (target == null) {
+                Long id = portfolioService.findHoldingId(portfolio.getId(), symbol);
+                if (id == null) {
+                    throw new ImportRejectedException("Redemption proceeds of ₹" + pe.getAmount().stripTrailingZeros().toPlainString()
+                        + " from '" + pe.getFundName() + "' has no matching holding — import the purchase history first.");
+                }
+                target = new com.marketai.portfolio.entity.Holding();
+                target.setId(id);
+                target.setSymbol(symbol);
+            }
+            LocalDate requestDate = null;
+            boolean allUnits = false;
+            if (redemptionRequests != null && target.getId() != null && pe.getTradeDate() != null) {
+                var request = redemptionRequests.findOpenRequest(userId, target.getId(), pe.getTradeDate());
+                requestDate = request.map(com.marketai.gmail.ledger.EmailFinancialEvent::getEventDate).orElse(null);
+                allUnits = request.map(MfRedemptionRequests::impliesAllUnits).orElse(false);
+            }
+            LocalDate navDay = requestDate != null ? requestDate : pe.getTradeDate();
+            var priced = publishedNav(pe, held != null ? held.holding().getAmfiSchemeCode() : null, navDay);
+            if (priced.isEmpty() || priced.get().nav().signum() <= 0) {
+                throw new ImportRejectedException("Redemption proceeds of ₹" + pe.getAmount().stripTrailingZeros().toPlainString()
+                    + " from '" + pe.getFundName() + "' state no units, and the NAV for " + navDay
+                    + " is not published yet, so this is retried automatically on each sync.");
+            }
+            BigDecimal heldOnDay = portfolioService.unitsHeldOn(target.getId(), navDay);
+            var sized = com.marketai.mf.service.MfRedemptionPricing.price(pe.getAmount(), priced.get().nav(), heldOnDay, redemptionOvershoot, allUnits);
+            if (sized.kind() == com.marketai.mf.service.MfRedemptionPricing.Kind.EXCEEDS_HOLDING && !pe.isAssumeOpening()) {
+                throw new ImportRejectedException("Cannot sell " + sized.impliedUnits().stripTrailingZeros().toPlainString()
+                    + " units of " + symbol + " (₹" + pe.getAmount().stripTrailingZeros().toPlainString() + " at the NAV of "
+                    + priced.get().navDate() + "): only " + heldOnDay.stripTrailingZeros().toPlainString()
+                    + " are held. A purchase is probably missing from the history.");
+            }
+            units = sized.units();
+            fullRedemption = sized.kind() == com.marketai.mf.service.MfRedemptionPricing.Kind.FULL;
+            estimate = "Units estimated as the ₹" + pe.getAmount().stripTrailingZeros().toPlainString() + " credited ÷ the AMFI NAV of "
+                + priced.get().navDate() + " (₹" + priced.get().nav().stripTrailingZeros().toPlainString() + ")"
+                + (fullRedemption ? ", read as the whole holding being redeemed" : "")
+                + (requestDate != null ? "; redemption requested on " + requestDate : "") + ".";
+            pe = pe.toBuilder().nav(sized.price()).units(units)
+                .tradeDate(requestDate != null ? requestDate : pe.getTradeDate()).build();
+        } else if ((units == null || units.signum() <= 0) && pe.getUnits() == null && pe.getNav() == null && pe.getAmount() != null) {
+            // An order confirmation ("request received"): the money is committed but the units are
+            // allotted at the NAV of a later day. The allotment email or CAS statement is the
+            // record. Until it arrives the units are worked out from the NAV AMFI published for the
+            // request's day — a published figure, labelled as an estimate on the transaction, and
+            // recognised as the same purchase when the allotment email does arrive. With no
+            // published NAV yet, nothing is invented: the order waits and is retried each sync.
+            var priced = publishedNav(pe, held != null ? held.holding().getAmfiSchemeCode() : null, pe.getTradeDate());
+            if (priced.isEmpty() || priced.get().nav().signum() <= 0) {
+                String fundLabel = pe.getFundName() != null && !pe.getFundName().isBlank() ? pe.getFundName()
+                    : (pe.getMerchant() != null && !pe.getMerchant().isBlank() ? pe.getMerchant() : "unidentified fund");
+                throw new ImportRejectedException("Order confirmation for '" + fundLabel + "' (₹"
+                    + pe.getAmount().stripTrailingZeros().toPlainString() + "): the units and NAV are not known until the units are "
+                    + "allotted. The NAV for " + pe.getTradeDate() + " is not published yet, so this is retried automatically on each "
+                    + "sync; the allotment email or your CAS statement books it directly if it arrives first.");
+            }
+            units = pe.getAmount().divide(priced.get().nav(), 4, java.math.RoundingMode.HALF_UP);
+            estimate = "Units estimated from the AMFI NAV of " + priced.get().navDate() + " (₹"
+                + priced.get().nav().stripTrailingZeros().toPlainString() + ") for a purchase request; the allotment statement confirms them.";
+            pe = pe.toBuilder().nav(priced.get().nav()).units(units).build();
+        } else if (units != null && units.signum() > 0 && pe.getNav() == null && pe.getAmount() == null) {
+            // A redemption stated in units only: valued at the NAV published for its day.
+            var priced = publishedNav(pe, held != null ? held.holding().getAmfiSchemeCode() : null, pe.getTradeDate());
+            if (priced.isEmpty() || priced.get().nav().signum() <= 0) {
+                throw new ImportRejectedException("Redemption of " + units.stripTrailingZeros().toPlainString() + " units of '"
+                    + pe.getFundName() + "' states no amount, and the NAV for " + pe.getTradeDate()
+                    + " is not published yet, so this is retried automatically on each sync.");
+            }
+            estimate = "Valued at the AMFI NAV of " + priced.get().navDate() + " (₹"
+                + priced.get().nav().stripTrailingZeros().toPlainString() + "), because the notice states units only.";
+            pe = pe.toBuilder().nav(priced.get().nav()).build();
+        }
         if (units == null || units.signum() <= 0) {
             throw new ImportRejectedException("Units for '" + pe.getFundName()
                 + "' could not be determined (units=" + pe.getUnits() + ", nav=" + pe.getNav()
@@ -1434,8 +1971,9 @@ public class ParsedEmailImporter {
         LocalDate date = requireDate(pe);
 
         if (portfolioService.isDuplicateTrade(portfolio.getId(), symbol, date, units, nav)
-                || (pe.getType() != ParsedEmail.Type.MF_REDEEM
-                    && portfolioService.isDuplicateFundPurchase(portfolio.getId(), symbol, date, units, nav))) {
+                || (pe.getType() == ParsedEmail.Type.MF_REDEEM
+                    ? portfolioService.isDuplicateFundRedemption(portfolio.getId(), symbol, date, units, nav)
+                    : portfolioService.isDuplicateFundPurchase(portfolio.getId(), symbol, date, units, nav))) {
             log.debug("Skipping duplicate MF import: {} {} units @ {} on {}", symbol, units, nav, date);
             return false;
         }
@@ -1445,8 +1983,20 @@ public class ParsedEmailImporter {
         // 500 units of a 1,000-unit position left the holding reading 1,500 units with a cost
         // basis blended against the redemption NAV, added the withdrawn money to net worth
         // instead of removing it, and recorded no MfRedemption (so no STCG/LTCG at all).
+        boolean isSwitch = pe.getLinkGroup() != null && pe.getLinkGroup().toUpperCase(java.util.Locale.ROOT).contains("SWITCH");
         if (pe.getType() == ParsedEmail.Type.MF_REDEEM) {
             Long holdingId = portfolioService.findHoldingId(portfolio.getId(), symbol);
+            if (!isSwitch && confirmedFolios != null && confirmedFolios.matches(pe.getFolio(), pe.getFundName())) {
+                // The user confirmed this folio is theirs, but it was never in an imported statement: the units
+                // it held before this redemption are an assumed opening position (date and cost unknown).
+                String isin = pe.getIsin();
+                if (isin == null && schemeLinks != null) {
+                    isin = schemeLinks.resolveSameScheme(pe.getFundName()).flatMap(schemeLinks::isinOf).orElse(null);
+                }
+                holdingId = portfolioService.addAssumedFolioOpening(portfolio.getId(), userId, symbol,
+                    held != null ? held.holding().getName() : pe.getFundName(), isin, pe.getFolio(), units, nav,
+                    date.minusDays(1), provenance);
+            }
             if (holdingId == null) {
                 // Refusing, not falling through: without the position there is no cost basis, and
                 // the one thing that must never happen is a redemption being recorded as a purchase.
@@ -1459,8 +2009,28 @@ public class ParsedEmailImporter {
                 log.info("MF redemption of {} on {} predates the summary it was loaded from — already reflected", symbol, date);
                 return false;
             }
-            sell(portfolio.getId(), holdingId, userId, units, nav, date, provenance);
-            log.info("Imported MF REDEMPTION: {} x {} units @ ₹{}", symbol, units, nav);
+            try {
+                if (pe.isAssumeOpening()) {
+                    portfolioService.recordAssumedOpening(portfolio.getId(), holdingId, userId, units, nav, date, provenance);
+                }
+                if (isSwitch) {
+                    portfolioService.sellHolding(portfolio.getId(), holdingId, userId, units, nav, date, provenance,
+                        BigDecimal.ZERO, "SWITCH_OUT", pe.getLinkGroup(), null);
+                } else if (estimate != null) {
+                    portfolioService.sellHolding(portfolio.getId(), holdingId, userId, units, nav, date, provenance,
+                        BigDecimal.ZERO, "REDEMPTION", null, null, estimate);
+                } else {
+                    portfolioService.sellHolding(portfolio.getId(), holdingId, userId, units, nav, date, provenance,
+                        BigDecimal.ZERO);
+                }
+                if (redemptionRequests != null) {
+                    redemptionRequests.completeFor(userId, holdingId, date, units, pe.getAmount(),
+                        pe.getAmount() != null ? "the bank credit narrated as a redemption" : "a confirmation");
+                }
+            } catch (IllegalArgumentException e) {
+                throw new ImportRejectedException(e.getMessage());
+            }
+            log.info("Imported MF {}: {} x {} units @ ₹{}", isSwitch ? "SWITCH_OUT" : "REDEMPTION", symbol, units, nav);
             return true;
         }
 
@@ -1474,9 +2044,11 @@ public class ParsedEmailImporter {
         req.setBroker(pe.getProvider());
         req.setFolio(pe.getFolio());
         req.setIsin(pe.getIsin());
+        if (isSwitch) req.setNotes("Switch in (" + pe.getLinkGroup() + ")");
+        if (estimate != null) req.setNotes(req.getNotes() == null ? estimate : req.getNotes() + " " + estimate);
         req.setProvenance(provenance);
 
-        portfolioService.addHolding(portfolio.getId(), userId, req);
+        com.marketai.portfolio.entity.Holding saved = portfolioService.addHolding(portfolio.getId(), userId, req);
         if (pe.isIdcwReinvest() && pe.getAmount() != null && pe.getAmount().signum() > 0) {
             // A reinvested IDCW is still a dividend for tax: it is income received and then spent
             // on new units. Booking only the units left it out of the year's dividend income.
@@ -1488,6 +2060,9 @@ public class ParsedEmailImporter {
                 .source(com.marketai.income.entity.IncomeSource.DIVIDEND)
                 .incomeDate(date)
                 .payer(req.getName())
+                .holdingId(saved != null ? saved.getId() : null)
+                .symbol(saved != null ? saved.getSymbol() : symbol)
+                .isin(saved != null && saved.getIsin() != null ? saved.getIsin() : pe.getIsin())
                 .sourceEmailId(provenance.getSourceEmailId())
                 .sourceFingerprint(provenance.getSourceFingerprint())
                 .note("Reinvested into " + units.stripTrailingZeros().toPlainString() + " units — no cash was received")

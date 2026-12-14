@@ -20,7 +20,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PromptLibraryTest {
 
     private static final Map<String, String> PINNED = Map.of(
-        "email-classification-v1", "61fb7926c6246b79",
+        "email-classification-v2", "2e30e8b21d07f9cd",
         "transaction-extraction-v4", "b14f315d63f06aab",
         "scan-transcription-v1", "fbbe1913031b0286",
         "advisor-routing-v1", "8601dcb7de5c58af",

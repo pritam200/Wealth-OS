@@ -52,6 +52,9 @@ public class UncreditedProceedsCheck implements ReconciliationCheck {
     private final RecurringDepositRepository rdRepository;
     private final LedgerTransferRepository transferRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.redemption.repository.MfRedemptionRepository mfRedemptionRepository;
+
     @Override public String id() { return "LEDGER_UNCREDITED_PROCEEDS"; }
     @Override public String domain() { return "LEDGER"; }
     @Override public String description() {
@@ -67,11 +70,21 @@ public class UncreditedProceedsCheck implements ReconciliationCheck {
         BigDecimal proceeds = BigDecimal.ZERO;
         int disposals = 0;
 
+        java.util.Set<Long> inProgressSaleIds = new java.util.HashSet<>();
+        if (mfRedemptionRepository != null) {
+            for (var r : mfRedemptionRepository.findByUserIdAndProceedsStatus(userId, "IN_PROGRESS")) {
+                if (r.getSaleTransactionId() != null) inProgressSaleIds.add(r.getSaleTransactionId());
+            }
+        }
+
         for (Transaction t : transactionRepository.findRecentSales(userId, since)) {
             if (t.getPrice() == null || t.getQuantity() == null) continue;
             // The redemption leg of a fund switch went straight into the other scheme; no cash
             // was released, so there is nothing that should have been credited.
             if (isSwitchLeg(t)) continue;
+            // Redemptions in progress are already carried as a receivable in net worth and
+            // monitored for settlement by OverdueRedemptionProceedsCheck (10 business days).
+            if (t.getId() != null && inProgressSaleIds.contains(t.getId())) continue;
             proceeds = proceeds.add(t.getPrice().multiply(t.getQuantity()));
             disposals++;
         }

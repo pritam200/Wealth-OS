@@ -93,6 +93,7 @@ public class TransactionMatcher {
         List<LedgerEntryView> sameSourceRivals = new ArrayList<>();
         for (LedgerEntryView e : counting) {
             if (e.type().family() != in.getType().family()) continue;
+            if ((e.type() == TransactionType.OPENING_BALANCE) != (in.getType() == TransactionType.OPENING_BALANCE)) continue;
             boolean assetOk = assetId != null && assetId.equals(e.assetId());
             boolean cash = assetId == null && e.assetId() == null && isCashFamily(in.getType());
             if (!assetOk && !cash) continue;

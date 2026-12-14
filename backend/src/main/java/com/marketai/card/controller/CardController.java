@@ -3,6 +3,7 @@ package com.marketai.card.controller;
 import com.marketai.auth.entity.User;
 import com.marketai.card.dto.CardDtos.*;
 import com.marketai.card.service.CardService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -34,7 +35,7 @@ public class CardController {
     }
 
     @PostMapping
-    public ResponseEntity<CardResponse> add(@AuthenticationPrincipal User user, @RequestBody CardRequest req) {
+    public ResponseEntity<CardResponse> add(@AuthenticationPrincipal User user, @Valid @RequestBody CardRequest req) {
         return ResponseEntity.ok(service.add(user.getId(), req));
     }
 
@@ -55,13 +56,13 @@ public class CardController {
     @PutMapping("/{id}")
     public ResponseEntity<CardResponse> update(@AuthenticationPrincipal User user,
                                                @PathVariable Long id,
-                                               @RequestBody CardRequest req) {
+                                               @Valid @RequestBody CardRequest req) {
         return ResponseEntity.ok(service.updateCard(user.getId(), id, req));
     }
 
     @PostMapping("/recommend")
     public ResponseEntity<List<RecommendResult>> recommend(@AuthenticationPrincipal User user,
-                                                          @RequestBody RecommendRequest req) {
+                                                          @Valid @RequestBody RecommendRequest req) {
         return ResponseEntity.ok(service.recommend(user.getId(), req));
     }
 
@@ -73,14 +74,14 @@ public class CardController {
     @PostMapping("/{id}/rewards/earn")
     public ResponseEntity<CardResponse> earnRewards(@AuthenticationPrincipal User user,
                                                      @PathVariable Long id,
-                                                     @RequestBody RewardEntryRequest req) {
+                                                     @Valid @RequestBody RewardEntryRequest req) {
         return ResponseEntity.ok(service.earnPoints(user.getId(), id, req));
     }
 
     @PostMapping("/{id}/rewards/redeem")
     public ResponseEntity<CardResponse> redeemRewards(@AuthenticationPrincipal User user,
                                                        @PathVariable Long id,
-                                                       @RequestBody RewardEntryRequest req) {
+                                                       @Valid @RequestBody RewardEntryRequest req) {
         return ResponseEntity.ok(service.redeemPoints(user.getId(), id, req));
     }
 

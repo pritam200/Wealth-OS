@@ -7,6 +7,8 @@ import { forecastApi, FORECAST_HORIZONS } from '../../api/forecast';
 import type { ForecastResponse, ForecastScenario, CurvePoint, DataIssue, ForecastHorizon } from '../../api/forecast';
 import { marketApi } from '../../api/market';
 import { ResearchSection } from '../../components/research/ResearchPanel';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { SectionHeader } from '../../components/shared/SectionHeader';
 
 interface StockHit { symbol: string; name: string }
 
@@ -90,15 +92,7 @@ export function Tab3MarketForecast() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Radar size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Market Forecast</h2>
-          <p className="text-gray-500 text-xs">Model-estimated price ranges from measured volatility, with their historical track record</p>
-        </div>
-      </div>
+      <PageHeader art="markets" Icon={Radar} title="Market Forecast" subtitle="Model-estimated price ranges from measured volatility, with their historical track record" />
 
       {/* Controls */}
       <div className="card space-y-3">
@@ -121,7 +115,7 @@ export function Tab3MarketForecast() {
             <div className="stat-label text-2xs mb-1.5">Or forecast a single stock</div>
             <div className="flex gap-2">
               <div className="relative flex-1">
-                <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-600" />
+                <Search size={16} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-600" />
                 <input value={stockInput} onChange={e => setStockInput(e.target.value)}
                   onFocus={() => suggestions.length && setShowSug(true)}
                   onBlur={() => setTimeout(() => setShowSug(false), 150)}
@@ -132,7 +126,7 @@ export function Tab3MarketForecast() {
                   <div className="absolute z-20 left-0 right-0 mt-1 bg-surface-card border border-surface-border rounded-lg shadow-xl max-h-56 overflow-y-auto">
                     {suggestions.map(s => (
                       <button key={s.symbol} onMouseDown={() => pick(s)}
-                        className="w-full text-left px-3 py-1.5 hover:bg-surface-hover flex items-center justify-between">
+                        className="w-full text-left px-3 py-1.5 hover:bg-surface-hover row-split">
                         <span className="text-ink text-xs font-mono font-medium">{s.symbol}</span>
                         <span className="text-2xs text-gray-500 truncate max-w-[160px] ml-2">{s.name}</span>
                       </button>
@@ -168,10 +162,10 @@ export function Tab3MarketForecast() {
             <div>
               <div className="text-ink font-semibold text-lg">{data.displayName}</div>
               <span className="inline-flex items-center gap-1 mt-1 text-2xs px-2 py-0.5 rounded-full border border-dashed border-gray-700 text-gray-500">
-                <HelpCircle size={11} /> {STATUS_LABEL[data.status] ?? data.status}
+                <HelpCircle size={16} /> {STATUS_LABEL[data.status] ?? data.status}
               </span>
             </div>
-            <button aria-label="Refresh" onClick={() => run(symbol)} className="btn-icon"><RefreshCw size={13} /></button>
+            <button aria-label="Refresh" onClick={() => run(symbol)} className="btn-icon"><RefreshCw size={20} /></button>
           </div>
           <p className="text-xs text-gray-400 leading-relaxed">{data.statusReason ?? data.basis}</p>
           <p className="text-2xs text-gray-600 mt-2">
@@ -197,10 +191,10 @@ export function Tab3MarketForecast() {
                   Close of {data.priceDate ?? '—'} · {data.source ?? 'unknown source'} · {data.dataPoints} daily bars since {data.firstBarDate ?? '—'}
                 </div>
                 {data.status === 'DATA_QUALITY_WARNING' && (
-                  <div className="text-2xs text-amber-400 mt-1 flex items-center gap-1"><AlertTriangle size={11} /> {data.statusReason ?? 'Data-quality warning — see details below.'}</div>
+                  <div className="text-2xs text-amber-400 mt-1 flex items-center gap-1"><AlertTriangle size={16} /> {data.statusReason ?? 'Data-quality warning — see details below.'}</div>
                 )}
               </div>
-              <button aria-label="Refresh" onClick={() => run(symbol)} className="btn-icon"><RefreshCw size={13} /></button>
+              <button aria-label="Refresh" onClick={() => run(symbol)} className="btn-icon"><RefreshCw size={20} /></button>
             </div>
 
             <div className="text-2xs text-gray-500 mb-1.5">
@@ -237,14 +231,14 @@ export function Tab3MarketForecast() {
             {[...scenarios].reverse().map(s => <ScenarioCard key={s.label} s={s} empirical={data.probabilityStatus === 'EMPIRICAL'} />)}
           </div>
           <p className="text-2xs text-gray-500 -mt-1 flex gap-1.5">
-            <Info size={11} className="text-brand shrink-0 mt-0.5" />
+            <Info size={16} className="text-brand shrink-0 mt-0.5" />
             {data.probabilityStatus === 'EMPIRICAL'
               ? data.probabilityNote
               : 'Probability unavailable — too few independent past windows to measure how often each band occurred.'}
           </p>
 
           <div className="card">
-            <h3 className="text-ink font-semibold text-sm mb-3">How reliable this range has been</h3>
+            <SectionHeader title="How reliable this range has been" />
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-3">
               {[
                 ['Daily volatility', data.volatility ? `${data.volatility.dailyPct.toFixed(2)}%` : '—'],
@@ -327,26 +321,28 @@ function HorizonTable({ symbol }: { symbol: string }) {
     <div className="card">
       <h3 className="text-ink font-semibold text-sm mb-2">Quantitative forecast — all horizons</h3>
       {rows.length === 0 ? <p className="text-2xs text-gray-500">Loading…</p> : (
-        <table className="w-full text-2xs">
-          <thead><tr className="text-gray-500 text-left">
-            <th className="py-1">Horizon</th><th>50% model range</th><th>held</th><th>90% model range</th><th>held</th><th>Calibration</th>
-          </tr></thead>
-          <tbody>
-            <tr className="border-t border-surface-border/40"><td className="py-1 text-gray-400">Current</td><td colSpan={5} className="font-mono text-ink">{fmt(cur)}</td></tr>
-            {rows.map((r, i) => (
-              <tr key={HORIZONS[i]} className="border-t border-surface-border/40">
-                <td className="py-1 text-gray-400">{HORIZONS[i]}</td>
-                {r?.range90 ? <>
-                  <td className="font-mono text-gray-300">{fmt(r.range50?.low)} – {fmt(r.range50?.high)}</td>
-                  <td className="text-gray-500">{cov(r.range50?.historicalCoverage)}</td>
-                  <td className="font-mono text-gray-300">{fmt(r.range90.low)} – {fmt(r.range90.high)}</td>
-                  <td className="text-gray-500">{cov(r.range90.historicalCoverage)}</td>
-                  <td className="text-gray-500 capitalize">{r.calibration?.label?.replace(/_/g, ' ').toLowerCase() ?? 'unmeasured'}</td>
-                </> : <td colSpan={5} className="text-gray-500">{r?.statusReason ?? 'Unavailable'}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div className="overflow-x-auto -mx-1 px-1">
+          <table className="w-full text-2xs">
+            <thead><tr className="text-gray-500 text-left">
+              <th className="py-1 pr-3 whitespace-nowrap">Horizon</th><th className="py-1 pr-3 whitespace-nowrap">50% model range</th><th className="py-1 pr-3 whitespace-nowrap">held</th><th className="py-1 pr-3 whitespace-nowrap">90% model range</th><th className="py-1 pr-3 whitespace-nowrap">held</th><th className="py-1 whitespace-nowrap">Calibration</th>
+            </tr></thead>
+            <tbody>
+              <tr className="border-t border-surface-border/40"><td className="py-1 pr-3 text-gray-400 whitespace-nowrap">Current</td><td colSpan={5} className="font-mono text-ink whitespace-nowrap">{fmt(cur)}</td></tr>
+              {rows.map((r, i) => (
+                <tr key={HORIZONS[i]} className="border-t border-surface-border/40">
+                  <td className="py-1 pr-3 text-gray-400 whitespace-nowrap">{HORIZONS[i]}</td>
+                  {r?.range90 ? <>
+                    <td className="pr-3 font-mono text-gray-300 whitespace-nowrap">{fmt(r.range50?.low)} – {fmt(r.range50?.high)}</td>
+                    <td className="pr-3 text-gray-500 whitespace-nowrap">{cov(r.range50?.historicalCoverage)}</td>
+                    <td className="pr-3 font-mono text-gray-300 whitespace-nowrap">{fmt(r.range90.low)} – {fmt(r.range90.high)}</td>
+                    <td className="pr-3 text-gray-500 whitespace-nowrap">{cov(r.range90.historicalCoverage)}</td>
+                    <td className="text-gray-500 capitalize whitespace-nowrap">{r.calibration?.label?.replace(/_/g, ' ').toLowerCase() ?? 'unmeasured'}</td>
+                  </> : <td colSpan={5} className="text-gray-500">{r?.statusReason ?? 'Unavailable'}</td>}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <p className="text-2xs text-gray-600 mt-2">"Held" is the share of past windows on this instrument whose outcome landed inside the range (target: 50% and 90%).</p>
     </div>
@@ -412,7 +408,7 @@ function Issues({ issues }: { issues: DataIssue[] | null }) {
   return (
     <div className="mt-2 space-y-0.5">
       {shown.map((i, k) => (
-        <div key={k} className="text-2xs text-amber-400/80 flex gap-1"><AlertTriangle size={10} className="mt-0.5 shrink-0" />{i.date ? `${i.date}: ` : ''}{i.detail}</div>
+        <div key={k} className="text-2xs text-amber-400/80 flex gap-1"><AlertTriangle size={16} className="mt-0.5 shrink-0" />{i.date ? `${i.date}: ` : ''}{i.detail}</div>
       ))}
     </div>
   );

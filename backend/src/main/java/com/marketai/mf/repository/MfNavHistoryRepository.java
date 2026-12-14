@@ -22,6 +22,9 @@ public interface MfNavHistoryRepository extends JpaRepository<MfNavHistory, Long
     List<MfNavHistory> findBySchemeCodeAndDateBetweenOrderByDateAsc(
             String schemeCode, LocalDate from, LocalDate to);
 
+    /** The first NAV published on or after a date — a request made on a holiday is priced at the next published NAV. */
+    Optional<MfNavHistory> findFirstBySchemeCodeAndDateGreaterThanEqualOrderByDateAsc(String schemeCode, LocalDate date);
+
     boolean existsBySchemeCodeAndDate(String schemeCode, LocalDate date);
 
     /**

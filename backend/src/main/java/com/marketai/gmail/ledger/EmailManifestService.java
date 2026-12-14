@@ -30,8 +30,8 @@ public class EmailManifestService {
     public static final String NO_FINANCIAL_EVENTS = "NO_FINANCIAL_EVENTS";
     public static final String FAILED = "FAILED";
 
-    /** Attachment states that are finished: read, recognised as a copy, or dismissed by the user. */
-    private static final Set<String> PDF_DONE = Set.of("IMPORTED", "DUPLICATE_DOCUMENT", "DISMISSED");
+    /** Attachment states that are finished: read, recognised as a copy, dismissed by the user, or a family member's. */
+    private static final Set<String> PDF_DONE = Set.of("IMPORTED", "DUPLICATE_DOCUMENT", "DISMISSED", "FAMILY_HELD");
 
     private final FinancialEventLedger ledger;
     private final ProcessedEmailRepository processedRepo;
@@ -160,6 +160,7 @@ public class EmailManifestService {
             case "PASSWORD_FAILED" -> "the saved password did not open it";
             case "NEEDS_OCR" -> "a scanned document that could not be read";
             case "FAILED" -> "could not be read — it will be retried";
+            case "FAMILY_HELD" -> "a family member's statement — not imported";
             default -> pdfStatus;
         };
     }

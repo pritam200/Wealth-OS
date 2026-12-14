@@ -1,3 +1,12 @@
+/**
+ * PROPOSED frontend/tailwind.config.js  (drop-in replacement — Tailwind 3.4, ESM like the current file)
+ *
+ * Compatibility rule: EVERY existing colour / radius / shadow / animation key is kept, so the ~1,000
+ * `text-gray-*`, `bg-surface-*`, `text-bull|bear`, `bg-brand/10`, `rounded-card`, `shadow-card` call sites keep
+ * compiling. Only their VALUES (the CSS variables in tokens.css) change. New keys are additive.
+ */
+const v = name => `rgb(var(--${name}) / <alpha-value>)`;
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
@@ -5,119 +14,148 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Light theme, but no longer a flat grey sheet: the page sits on a faintly tinted
-        // cool base with a soft colour mesh painted in index.css, so white cards read as
-        // genuinely raised panels and the surface itself has some life to it.
-        // Theme-dependent tokens (surface/ink/gray) are CSS variables, not literal hex —
-        // `:root` / `.dark` in index.css hold the two palettes, and the `dark` class on
-        // <html> (see themeStore.ts) swaps between them without touching a component.
-        // The `<alpha-value>` placeholder is what keeps opacity modifiers (`bg-surface/50`)
-        // working with a CSS-variable colour.
         surface: {
-          DEFAULT: 'rgb(var(--surface) / <alpha-value>)',
-          card:    'rgb(var(--surface-card) / <alpha-value>)',
-          panel:   'rgb(var(--surface-panel) / <alpha-value>)',
-          border:  'rgb(var(--surface-border) / <alpha-value>)',
-          hover:   'rgb(var(--surface-hover) / <alpha-value>)',
-          muted:   'rgb(var(--surface-muted) / <alpha-value>)',
+          DEFAULT: v('surface'),            // L0 canvas
+          muted:   v('surface-muted'),      // sunken wells, table heads, zebra
+          card:    v('surface-card'),       // L1
+          hover:   v('surface-hover'),      // hover / pressed / segmented track
+          panel:   v('surface-panel'),      // L3 popovers, menus, modals
+          border:  v('surface-border'),     // decorative hairline
+          strong:  v('border-strong'),      // NEW: dividers that must read
         },
-        // Primary text. Named `ink` rather than reusing `white` so the class actually says
-        // what it means — `text-ink` is the highest-emphasis text colour in either theme.
-        ink: 'rgb(var(--ink) / <alpha-value>)',
+        field: v('field-border'),           // NEW: `border-field` for inputs / checkboxes (>=3:1)
+        ink: v('ink'),
 
-        // Indigo→violet is the identity colour. `light` is deliberately DARKER than DEFAULT:
-        // "light" here means the variant used for text/icons, which needs MORE contrast on a
-        // white background, not less.
         brand: {
-          DEFAULT: '#15803D',
-          light:   '#166534',
-          dark:    '#14532D',
-          pink:    '#059669',   // violet partner, used in gradients and secondary accents
-          glow:    'rgba(21,128,61,0.22)',
+          DEFAULT: v('brand'),
+          light:   v('brand-light'),        // TEXT / ICON tone (AA on card in both themes)
+          dark:    v('brand-dark'),         // primary button fill (white text >= 5.4:1)
+          hover:   v('brand-hover'),        // NEW
+          pink:    v('ai'),                 // legacy alias (was --brand-alt)
+          glow:    'rgb(79 70 229 / 0.22)',
         },
+        ai: v('ai'), 'ai-fill': v('ai-fill'),
 
-        // Semantic accents. The base value of each is the TEXT-SAFE tone (>=4.5:1 on white);
-        // the `-vivid` sibling is the saturated tone used for fills, bars and gradients,
-        // where contrast is carried by white-on-colour instead of by the colour itself.
-        bull:            '#047857',   // emerald — positive / buy
-        'bull-vivid':    '#10B981',
-        bear:            '#E11D48',   // rose — negative / sell
-        'bear-vivid':    '#EF4444',
-        neutral:         '#B45309',   // amber — warning / watch
-        'neutral-vivid': '#F59E0B',
-        accent:          '#0E7490',   // cyan — informational
-        'accent-vivid':  '#06B6D4',
-        gold:            '#B45309',
-        'gold-vivid':    '#FBBF24',
+        // Gain / loss. Indian convention: green = up, red = down. ALWAYS paired with an arrow glyph and a sign.
+        bull: v('bull'), 'bull-vivid': v('bull-fill'),
+        bear: v('bear'), 'bear-vivid': v('bear-fill'),
+        neutral: v('warn'), 'neutral-vivid': v('warn-fill'),
+        gold: v('warn'), 'gold-vivid': v('warn-fill'),
+        accent: v('info'), 'accent-vivid': v('info-fill'),
+        // NEW aliases with intent-revealing names (codemod target; old names stay valid)
+        gain: v('bull'), loss: v('bear'), warning: v('warn'), info: v('info'),
+        // Section accent (the page's hue, from [data-accent]) and component tone (from .tone-*).
+        sec: { DEFAULT: v('sec'), ink: v('sec-ink'), from: v('sec-from'), to: v('sec-to') },
+        tone: { DEFAULT: v('tone'), ink: v('tone-ink'), from: v('tone-from'), to: v('tone-to') },
 
-        // NOTE: this is a TEXT-EMPHASIS scale, not a lightness scale — a lower number means
-        // more prominent, which is how all ~660 existing usages read (gray-500/600 for muted
-        // captions, gray-200/300 for near-primary text). Inverting the values here flips the
-        // whole app to light mode without touching a single component.
-        // NOTE: this is a TEXT-EMPHASIS scale, not a lightness scale — a lower number means
-        // more prominent, which is how all ~660 existing usages read (gray-500/600 for muted
-        // captions, gray-200/300 for near-primary text). Values are CSS variables so dark
-        // mode gets its own emphasis scale (see index.css) without renumbering call sites.
+        // Text-emphasis scale — LOW number = MORE prominent. Unchanged contract.
         gray: {
-          100: 'rgb(var(--gray-100) / <alpha-value>)',
-          200: 'rgb(var(--gray-200) / <alpha-value>)',
-          300: 'rgb(var(--gray-300) / <alpha-value>)',
-          400: 'rgb(var(--gray-400) / <alpha-value>)',
-          500: 'rgb(var(--gray-500) / <alpha-value>)',
-          600: 'rgb(var(--gray-600) / <alpha-value>)',
-          700: 'rgb(var(--gray-700) / <alpha-value>)',
-          800: 'rgb(var(--gray-800) / <alpha-value>)',
-          900: 'rgb(var(--gray-900) / <alpha-value>)',
+          100: v('gray-100'), 200: v('gray-200'), 300: v('gray-300'), 400: v('gray-400'), 500: v('gray-500'),
+          600: v('gray-600'), 700: v('gray-700'), 800: v('gray-800'), 900: v('gray-900'),
         },
+        // Chart / category series (also exposed to recharts through CSS vars — see chartTheme.proposed.ts)
+        series: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i + 1, v(`series-${i + 1}`)])),
       },
+
       fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Consolas', 'monospace'],
+        sans: ['Inter Variable', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        // 375 existing call sites use `font-mono` for NUMBERS (tables, KPIs). Keep the class working but render Inter
+        // (tabular figures are switched on by the base rule `.font-mono` in components.css). Real monospace is the new
+        // `font-code`, for IDs / ISIN / folio numbers / code only.
+        mono: ['Inter Variable', 'Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        code: ['JetBrains Mono Variable', 'JetBrains Mono', 'ui-monospace', 'SF Mono', 'Consolas', 'monospace'],
       },
+
+      // Type scale. Floor is 12px. Money sizes carry tabular figures via the `num` utility in components.css.
+      fontSize: {
+        '2xs':        ['0.75rem',   { lineHeight: '1rem' }],                                  // 12 (was 11.5)
+        caption:      ['0.75rem',   { lineHeight: '1rem',    letterSpacing: '0.005em' }],     // 12
+        'body-sm':    ['0.8125rem', { lineHeight: '1.125rem' }],                              // 13
+        body:         ['0.875rem',  { lineHeight: '1.25rem' }],                               // 14
+        'title-sm':   ['0.875rem',  { lineHeight: '1.25rem', fontWeight: '600' }],            // 14/600
+        title:        ['1rem',      { lineHeight: '1.5rem',  fontWeight: '600', letterSpacing: '-0.011em' }],
+        'title-lg':   ['1.25rem',   { lineHeight: '1.75rem', fontWeight: '600', letterSpacing: '-0.017em' }],
+        'money-sm':   ['0.875rem',  { lineHeight: '1.25rem', fontWeight: '500' }],
+        'money-md':   ['1.25rem',   { lineHeight: '1.5rem',  fontWeight: '600', letterSpacing: '-0.014em' }],
+        'money-lg':   ['1.75rem',   { lineHeight: '2rem',    fontWeight: '600', letterSpacing: '-0.02em' }],
+        display:      ['2.5rem',    { lineHeight: '2.75rem', fontWeight: '600', letterSpacing: '-0.03em' }],
+      },
+
       backgroundImage: {
-        'brand-gradient':      'linear-gradient(135deg, #22C55E 0%, #059669 55%, #34D399 100%)',
-        'brand-gradient-soft': 'linear-gradient(135deg, rgba(34,197,94,0.14) 0%, rgba(52,211,153,0.08) 100%)',
-        // The page mesh: three low-alpha colour blooms, applied to body in index.css.
-        'mesh-glow': 'radial-gradient(900px 500px at 8% -8%, rgba(34,197,94,0.16), transparent 60%), radial-gradient(760px 460px at 98% 4%, rgba(52,211,153,0.13), transparent 62%), radial-gradient(820px 520px at 46% 108%, rgba(16,185,129,0.11), transparent 60%)',
+        'brand-gradient':      'linear-gradient(135deg, #4F46E5 0%, #6D28D9 100%)',
+        'brand-gradient-soft': 'linear-gradient(135deg, rgb(79 70 229 / 0.10) 0%, rgb(79 70 229 / 0.03) 100%)',
+        hero:      'var(--hero-gradient)',
+        'ai-gradient': 'var(--ai-gradient)',
+        'mesh-glow': 'var(--page-wash)',
         'bull-gradient':   'linear-gradient(135deg, #10B981 0%, #047857 100%)',
-        'bear-gradient':   'linear-gradient(135deg, #FB7185 0%, #E11D48 100%)',
+        'bear-gradient':   'linear-gradient(135deg, #F87171 0%, #B91C1C 100%)',
         'gold-gradient':   'linear-gradient(135deg, #FBBF24 0%, #D97706 100%)',
-        'accent-gradient': 'linear-gradient(135deg, #22D3EE 0%, #0E7490 100%)',
+        'accent-gradient': 'linear-gradient(135deg, #38BDF8 0%, #0369A1 100%)',
         'teal-gradient':   'linear-gradient(135deg, #2DD4BF 0%, #0D9488 100%)',
-        'violet-gradient': 'linear-gradient(135deg, #6EE7B7 0%, #059669 100%)',
-        // Faint top-edge sheen on cards, so a white panel isn't a dead rectangle.
-        'card-sheen': 'linear-gradient(180deg, rgba(34,197,94,0.05) 0%, rgba(255,255,255,0) 46%)',
+        'violet-gradient': 'linear-gradient(135deg, #A78BFA 0%, #7C3AED 100%)',
+        'card-sheen': 'none',
+        'sec-gradient':  'linear-gradient(135deg, rgb(var(--sec-from)) 0%, rgb(var(--sec-to)) 100%)',
+        'tone-gradient': 'linear-gradient(135deg, rgb(var(--tone-from)) 0%, rgb(var(--tone-to)) 100%)',
+        'sec-soft':      'linear-gradient(135deg, rgb(var(--sec) / 0.12) 0%, rgb(var(--sec) / 0.03) 100%)',
+        'tone-soft':     'linear-gradient(135deg, rgb(var(--tone) / 0.14) 0%, rgb(var(--tone) / 0.04) 100%)',
       },
+
+      zIndex: { sticky: '20', nav: '30', header: '40', drawer: '45', modal: '50', popover: '60', tooltip: '70', toast: '80' },
+      scrollMargin: { anchor: 'var(--anchor-offset)' },
+
       borderRadius: {
-        xl2: '18px',
+        xs: 'var(--radius-xs)', sm: 'var(--radius-sm)', md: 'var(--radius-md)', lg: 'var(--radius-lg)', xl: 'var(--radius-xl)',
+        '2xl': 'var(--radius-2xl)',
+        xl2: 'var(--radius-xl)',     // legacy
+        card: 'var(--radius-lg)',    // legacy (was 14px; now 12px)
       },
+
       boxShadow: {
-        card:  '0 1px 2px rgba(12,38,24,0.05), 0 10px 26px -18px rgba(21,128,61,0.30)',
-        panel: '0 10px 34px rgba(12,38,24,0.11), 0 2px 8px rgba(21,128,61,0.07)',
-        glow:  '0 6px 20px -6px rgba(21,128,61,0.55)',
-        'glow-bull': '0 6px 18px -6px rgba(4,120,87,0.50)',
-        'glow-bear': '0 6px 18px -6px rgba(225,29,72,0.50)',
-        'glow-gold': '0 6px 18px -6px rgba(217,119,6,0.50)',
-        lift:  '0 10px 28px -10px rgba(21,128,61,0.35), 0 0 0 1px rgba(226,231,243,0.9)',
+        xs: 'var(--shadow-xs)', sm: 'var(--shadow-sm)', md: 'var(--shadow-md)', lg: 'var(--shadow-lg)',
+        card: 'var(--shadow-sm)', panel: 'var(--shadow-lg)',        // legacy names
+        brand: 'var(--shadow-brand)', focus: 'var(--ring-focus)',
+        glow: 'var(--shadow-brand)',
+        'glow-bull': '0 4px 14px -4px rgb(16 185 129 / 0.45)',
+        'glow-bear': '0 4px 14px -4px rgb(239 68 68 / 0.45)',
+        'glow-gold': '0 4px 14px -4px rgb(245 158 11 / 0.45)',
+        lift: '0 8px 24px -8px rgb(11 16 32 / 0.18), 0 0 0 1px rgb(79 70 229 / 0.25)',
       },
+
+      height:    { header: 'var(--header-h)', toolbar: 'var(--toolbar-h)', statusbar: 'var(--statusbar-h)', row: 'var(--row-h)' },
+      minHeight: { control: 'var(--control-h)', hit: 'var(--hit-target)', kpi: '5rem' },
+      maxHeight: { kpi: '6rem' },                           // KPI cards: 96px cap
+      width:     { rail: 'var(--rail-w)', 'side-panel': 'var(--sidebar-panel-w)' },
+      maxWidth:  { content: 'var(--content-max)' },
+
+      transitionDuration: { instant: 'var(--dur-instant)', fast: 'var(--dur-fast)', base: 'var(--dur-base)', slow: 'var(--dur-slow)', chart: 'var(--dur-chart)' },
       transitionTimingFunction: {
-        snap: 'cubic-bezier(0.16, 1, 0.3, 1)',
+        standard: 'var(--ease-standard)', emphasized: 'var(--ease-emphasized)', exit: 'var(--ease-exit)',
+        snap: 'cubic-bezier(0.16, 1, 0.3, 1)',  // legacy
       },
+
       keyframes: {
-        'fade-rise': {
-          '0%':   { opacity: '0', transform: 'translateY(6px)' },
-          '100%': { opacity: '1', transform: 'translateY(0)' },
-        },
-        shimmer: {
-          '0%':   { backgroundPosition: '-200% 0' },
-          '100%': { backgroundPosition: '200% 0' },
-        },
+        'fade-rise':   { '0%': { opacity: '0', transform: 'translateY(6px)' },  '100%': { opacity: '1', transform: 'translateY(0)' } },
+        'fade-in':     { '0%': { opacity: '0' }, '100%': { opacity: '1' } },
+        'pop':         { '0%': { opacity: '0', transform: 'scale(0.96)' }, '100%': { opacity: '1', transform: 'scale(1)' } },
+        'slide-in-right': { '0%': { transform: 'translateX(24px)', opacity: '0' }, '100%': { transform: 'translateX(0)', opacity: '1' } },
+        'sheet-up':    { '0%': { transform: 'translateY(24px)', opacity: '0' }, '100%': { transform: 'translateY(0)', opacity: '1' } },
+        shimmer:       { '0%': { backgroundPosition: '-200% 0' }, '100%': { backgroundPosition: '200% 0' } },
+        'pulse-ring':  { '0%': { boxShadow: '0 0 0 0 rgb(16 185 129 / 0.45)' }, '100%': { boxShadow: '0 0 0 8px rgb(16 185 129 / 0)' } },
+        'tick-up':     { '0%': { backgroundColor: 'rgb(16 185 129 / 0.25)' }, '100%': { backgroundColor: 'transparent' } },
+        'tick-down':   { '0%': { backgroundColor: 'rgb(239 68 68 / 0.25)' },  '100%': { backgroundColor: 'transparent' } },
       },
       animation: {
-        'fade-rise': 'fade-rise 0.28s cubic-bezier(0.16, 1, 0.3, 1) both',
+        'fade-rise': 'fade-rise 0.24s var(--ease-emphasized) both',
+        'fade-in': 'fade-in 0.16s var(--ease-standard) both',
+        pop: 'pop 0.16s var(--ease-emphasized) both',
+        'slide-in-right': 'slide-in-right 0.24s var(--ease-emphasized) both',
+        'sheet-up': 'sheet-up 0.28s var(--ease-emphasized) both',
         shimmer: 'shimmer 1.6s linear infinite',
+        'pulse-ring': 'pulse-ring 1.6s ease-out infinite',
+        'tick-up': 'tick-up 0.9s ease-out both',
+        'tick-down': 'tick-down 0.9s ease-out both',
       },
     },
   },
   plugins: [],
-}
+};

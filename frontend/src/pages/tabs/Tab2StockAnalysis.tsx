@@ -6,8 +6,11 @@ import type { TechnicalAnalysis, Portfolio, PortfolioSummary } from '../../types
 import { RefreshCw, Plus, X, Trash2, Upload, Download, LineChart } from 'lucide-react';
 import { format } from 'date-fns';
 import { HoldingTrendBadge } from '../../components/wealth/HoldingTrendBadge';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { LoadFailure } from '../../components/shared/LoadFailure';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { Avatar } from '../../components/shared/Image';
+import { ModalShell } from '../../components/shared/Dialog';
 
 const DEFAULT_WATCHLIST = [
   'RELIANCE.NS','TCS.NS','HDFCBANK.NS','INFY.NS',
@@ -125,14 +128,14 @@ function AddStockModal({ portfolioId, onClose, onAdded }: {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-md shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border">
+    <ModalShell onClose={onClose} ariaLabel="Add stock holding" size="md">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="row-split px-6 py-4 border-b border-surface-border">
           <div>
             <h3 className="font-semibold text-ink">Add Stock Holding</h3>
             <p className="text-2xs text-gray-600 mt-0.5">Log a historical or new purchase</p>
           </div>
-          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={20} /></button>
         </div>
         <div className="p-6 space-y-4">
           {error && <p className="text-bear text-sm bg-bear/10 px-3 py-2 rounded">{error}</p>}
@@ -142,7 +145,7 @@ function AddStockModal({ portfolioId, onClose, onAdded }: {
             <input value={form.symbol} onChange={e => onSymbolChange(e.target.value)}
               placeholder="e.g. RELIANCE, TCS, HDFC" className="input-field" />
             {suggestions.length > 0 && (
-              <div className="absolute top-full mt-1 left-0 right-0 bg-surface-panel border border-surface-border rounded-lg shadow-panel z-10 max-h-48 overflow-y-auto">
+              <div className="absolute top-full mt-1 left-0 right-0 bg-surface-panel border border-surface-border rounded-lg shadow-panel z-popover max-h-48 overflow-y-auto">
                 {suggestions.map(s => (
                   <button key={s.symbol} onClick={() => { setForm(f => ({ ...f, symbol: s.symbol, name: s.name })); setSuggestions([]); }}
                     className="w-full flex justify-between px-3 py-2 hover:bg-surface-hover text-sm text-left transition-colors">
@@ -200,7 +203,7 @@ function AddStockModal({ portfolioId, onClose, onAdded }: {
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -253,7 +256,7 @@ function MyPortfolioSection() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-4">
+      <div className="row-split mb-4">
         <div>
           <h3 className="font-semibold text-ink">My Stock Portfolio</h3>
           <p className="text-2xs text-gray-600 mt-0.5">
@@ -264,18 +267,30 @@ function MyPortfolioSection() {
                 {maskText(`${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%`)}
               </span>
             )}
+            {summary?.xirr != null && (
+              <span className="ml-2 text-gray-400">
+                · XIRR <span className={`font-mono ${summary.xirr >= 0 ? 'text-bull' : 'text-bear'}`}>{summary.xirr.toFixed(2)}%</span>
+              </span>
+            )}
+            {summary?.dayChange != null && summary?.dayChangePercent != null && (
+              <span className="ml-2 text-gray-400">
+                · Day <span className={`font-mono ${summary.dayChange >= 0 ? 'text-bull' : 'text-bear'}`}>
+                  {maskText(`${summary.dayChange >= 0 ? '+' : ''}${fmtINR(summary.dayChange)}`)} ({summary.dayChangePercent >= 0 ? '+' : ''}{summary.dayChangePercent.toFixed(2)}%)
+                </span>
+              </span>
+            )}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button onClick={downloadCSVTemplate} className="btn-ghost flex items-center gap-1.5 text-xs">
-            <Download size={13} /> Template
+            <Download size={16} /> Template
           </button>
           <label className="btn-ghost flex items-center gap-1.5 text-xs cursor-pointer">
-            <Upload size={13} /> Import CSV
+            <Upload size={16} /> Import CSV
             <input type="file" accept=".csv" className="hidden" onChange={e => handleCSV(e, portfolio, load)} />
           </label>
           <button onClick={() => setShowModal(true)} className="btn-primary flex items-center gap-1.5 text-xs">
-            <Plus size={13} /> Add Stock Buy
+            <Plus size={16} /> Add Stock Buy
           </button>
         </div>
       </div>
@@ -299,14 +314,20 @@ function MyPortfolioSection() {
                 <th className="text-right">Amount Invested</th>
                 <th className="text-right">Current Value</th>
                 <th className="text-right">Profit / Loss %</th>
+                <th className="text-right">XIRR / Div</th>
               </tr>
             </thead>
             <tbody>
               {holdings.map(h => (
-                <tr key={h.id} onClick={() => navigate(`/stock/${h.symbol}`)}>
+                <tr key={h.id} className="cursor-pointer" onClick={() => navigate(`/stock/${h.symbol}`)}>
                   <td>
-                    <div className="font-mono text-ink font-medium">{h.symbol?.replace('.NS', '')}</div>
-                    <div className="text-2xs text-gray-600 truncate max-w-[120px]">{h.name}</div>
+                    <div className="flex items-center gap-2.5">
+                      <Avatar name={h.symbol?.replace('.NS', '') ?? ''} kind="stock" size="compact" decorative />
+                      <div className="min-w-0">
+                        <div className="font-mono text-ink font-medium">{h.symbol?.replace('.NS', '')}</div>
+                        <div className="text-2xs text-gray-600 truncate max-w-[120px]">{h.name}</div>
+                      </div>
+                    </div>
                   </td>
                   <td className="text-right num text-gray-300">{maskText(h.quantity)}</td>
                   <td className="text-right num text-gray-400">{maskText(fmtINR(h.averageCost))}</td>
@@ -315,6 +336,12 @@ function MyPortfolioSection() {
                   <td className="text-right num text-ink">{maskText(fmtINR(h.currentValue))}</td>
                   <td className={`text-right num font-semibold ${h.pnlPercent >= 0 ? 'text-bull' : 'text-bear'}`}>
                     {maskText(`${h.pnlPercent >= 0 ? '+' : ''}${h.pnlPercent?.toFixed(2)}%`)}
+                  </td>
+                  <td className="text-right num text-xs text-gray-400">
+                    <div>{h.xirr != null ? `${h.xirr >= 0 ? '+' : ''}${h.xirr.toFixed(1)}%` : '—'}</div>
+                    {h.dividendsReceived != null && h.dividendsReceived > 0 && (
+                      <div className="text-2xs text-neutral">Div {maskText(fmtINR(h.dividendsReceived))}</div>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -348,7 +375,7 @@ function WatchlistSection() {
     setLoading(false);
   };
 
-  useEffect(() => { load(watchlist); }, []);
+  useEffect(() => { load(DEFAULT_WATCHLIST); }, []);
 
   const addSymbol = () => {
     const sym = addInput.trim().toUpperCase();
@@ -363,14 +390,14 @@ function WatchlistSection() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-4">
+      <div className="row-split mb-4">
         <h3 className="font-semibold text-ink">Market Watchlist — Technical Indicators</h3>
         <div className="flex items-center gap-2">
           <input value={addInput} onChange={e => setAddInput(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && addSymbol()}
             placeholder="Add symbol…" className="input-field w-36 text-xs py-1" />
-          <button onClick={addSymbol} className="btn-ghost text-xs py-1 px-2"><Plus size={13} /></button>
-          <button aria-label="Refresh" onClick={() => load(watchlist)} className="btn-icon"><RefreshCw size={13} /></button>
+          <button onClick={addSymbol} className="btn-ghost text-xs py-1 px-2"><Plus size={16} /></button>
+          <button aria-label="Refresh" onClick={() => load(watchlist)} className="btn-icon"><RefreshCw size={20} /></button>
         </div>
       </div>
       {loading ? (
@@ -396,7 +423,7 @@ function WatchlistSection() {
               {watchlist.map(sym => {
                 const d = data[sym];
                 return (
-                  <tr key={sym} onClick={() => navigate(`/stock/${sym}`)}>
+                  <tr key={sym} className="cursor-pointer" onClick={() => navigate(`/stock/${sym}`)}>
                     <td><span className="font-mono text-ink font-medium">{sym.replace('.NS', '')}</span></td>
                     <td className="text-right num text-ink">{fmt(d?.price)}</td>
                     <td className={`text-right num ${d?.rsi == null ? 'text-gray-600' : d.rsi > 70 ? 'text-bear' : d.rsi < 30 ? 'text-bull' : 'text-gray-300'}`}>
@@ -418,7 +445,7 @@ function WatchlistSection() {
                       <button
                         aria-label={`Remove ${sym.replace('.NS', '')} from watchlist`}
                         onClick={e => { e.stopPropagation(); setWatchlist(wl => wl.filter(s => s !== sym)); }}
-                        className="btn-icon text-gray-700 hover:text-bear"><Trash2 size={12} /></button>
+                        className="btn-icon text-gray-700 hover:text-bear"><Trash2 size={16} /></button>
                     </td>
                   </tr>
                 );
@@ -434,15 +461,7 @@ function WatchlistSection() {
 export function Tab2StockAnalysis() {
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <LineChart size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Stock Insights</h2>
-          <p className="text-gray-500 text-sm">Your stock portfolio + market watchlist with technical indicators</p>
-        </div>
-      </div>
+      <PageHeader art="stocks" Icon={LineChart} title="Stock Insights" subtitle="Your stock portfolio + market watchlist with technical indicators" />
       <MyPortfolioSection />
       <WatchlistSection />
     </div>

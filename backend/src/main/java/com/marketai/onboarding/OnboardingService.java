@@ -37,6 +37,9 @@ public class OnboardingService {
     private final GmailTokenRepository gmailTokens;
     private final CasImportService casImport;
     private final com.marketai.identity.service.FinancialIdentityService identity;
+    /** Keeps the original of every statement imported here; optional so constructor-built tests keep working. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.service.StatementIntake statementIntake;
 
     public record SourceView(Long id, String kind, String name, LocalDate syncedThrough, LocalDateTime lastImportAt,
                              String lastImportNote, String status, Long daysBehind, LocalDate nextUpdateDue,
@@ -123,13 +126,27 @@ public class OnboardingService {
         if (file == null || file.isEmpty()) throw bad("The file is empty.");
         if (file.getSize() > MAX_FILE_BYTES) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "The file is too large (limit 5 MB).");
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
-        String csv;
-        if (name.endsWith(".xlsx") || name.endsWith(".xls")) csv = ExcelCsvConverter.toCsv(file.getBytes());
-        else if (name.endsWith(".csv") || name.endsWith(".txt")) csv = new String(file.getBytes(), StandardCharsets.UTF_8);
-        else throw bad("Upload a .csv, .xlsx or .xls file.");
-
-        CsvImportService.Summary summary = csvImport.importCsv(userId, csv, new CsvImportService.Options(
-            s.getName(), null, SourceType.STATEMENT, s.getKind().assetClass(), "setup-checklist", completeStatement));
+        if (!(name.endsWith(".xlsx") || name.endsWith(".xls") || name.endsWith(".csv") || name.endsWith(".txt")))
+            throw bad("Upload a .csv, .xlsx or .xls file.");
+        Long statementId = keepOriginal(userId, file.getBytes(), file.getOriginalFilename(), typeOf(s.getKind()), s.getName());
+        var touched = new com.marketai.dataplatform.service.IngestionPipeline.Result[1];
+        CsvImportService.Summary summary;
+        try {
+            String csv = name.endsWith(".xlsx") || name.endsWith(".xls") ? ExcelCsvConverter.toCsv(file.getBytes())
+                : new String(file.getBytes(), StandardCharsets.UTF_8);
+            var options = new CsvImportService.Options(
+                s.getName(), null, SourceType.STATEMENT, s.getKind().assetClass(), "setup-checklist", completeStatement);
+            summary = statementIntake == null ? csvImport.importCsv(userId, csv, options)
+                : csvImport.importCsv(userId, csv, options, r -> touched[0] = r);
+        } catch (ResponseStatusException e) {
+            failKept(statementId, userId, e);
+            throw e;
+        }
+        if (statementIntake != null && statementId != null) {
+            final CsvImportService.Summary done = summary;
+            statementIntake.completeWhenCommitted(userId, statementId, () -> statementIntake.csvOutcome(userId, done,
+                touched[0] == null ? Set.of() : touched[0].touchedEntryIds, typeOf(s.getKind())));
+        }
 
         if (summary.latest() != null && summary.created() + summary.duplicated() > 0
                 && (s.getSyncedThrough() == null || summary.latest().isAfter(s.getSyncedThrough()))) {
@@ -156,7 +173,9 @@ public class OnboardingService {
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase(Locale.ROOT);
         if (!name.endsWith(".pdf")) throw bad("Upload the CAS as a PDF.");
 
-        CasImportService.Summary summary = casImport.importPdf(userId, file.getBytes(), password, s.getName(),
+        Long statementId = keepOriginal(userId, file.getBytes(), file.getOriginalFilename(),
+            s.getKind() == SourceKind.STOCKS ? com.marketai.statement.domain.StatementType.DEMAT : com.marketai.statement.domain.StatementType.MF_CAS, s.getName());
+        CasImportService.Summary summary = importCasKept(userId, statementId, file.getBytes(), password, s.getName(),
             s.getKind() == SourceKind.STOCKS ? CasImportService.Kind.DEMAT : CasImportService.Kind.MUTUAL_FUND);
         if (summary.periodTo() != null && (s.getSyncedThrough() == null || summary.periodTo().isAfter(s.getSyncedThrough()))) {
             s.setSyncedThrough(summary.periodTo());
@@ -174,7 +193,14 @@ public class OnboardingService {
      */
     @Transactional
     public CasImportService.Summary importForwardedCas(Long userId, byte[] pdf, String password) {
-        CasImportService.Summary summary = casImport.importPdf(userId, pdf, password, "Forwarded CAS", null);
+        return importForwardedCas(userId, pdf, password,
+            keepOriginal(userId, pdf, "forwarded-cas.pdf", null, "Forwarded CAS"));
+    }
+
+    /** As above, for a caller that has already kept the original (so it carries the real sender and filename). */
+    @Transactional
+    public CasImportService.Summary importForwardedCas(Long userId, byte[] pdf, String password, Long statementId) {
+        CasImportService.Summary summary = importCasKept(userId, statementId, pdf, password, "Forwarded CAS", null);
         fileUnderSource(userId, summary, "Forwarded CAS: ");
         return summary;
     }
@@ -199,6 +225,7 @@ public class OnboardingService {
         if (!name.endsWith(".pdf"))
             throw bad("This box takes the PDF statement (CAS). For a CSV or Excel file, use the bank or broker section below.");
         byte[] pdf = file.getBytes();
+        Long statementId = keepOriginal(userId, pdf, file.getOriginalFilename(), null, null);
 
         List<String> candidates = new ArrayList<>();
         if (typed != null && !typed.isBlank()) candidates.add(typed.trim());
@@ -207,13 +234,17 @@ public class OnboardingService {
         } else if (candidates.isEmpty()) {
             candidates.add(null);
         }
-        if (candidates.isEmpty())
+        if (candidates.isEmpty()) {
+            if (statementIntake != null && statementId != null)
+                statementIntake.complete(userId, statementId, com.marketai.statement.service.ProcessingOutcome.locked(
+                    "Password-protected PDF — no password was available. The original is kept as received."));
             throw bad("This PDF is locked and we don't have your PAN or date of birth saved. Type its password (for a depository statement it is your PAN in capitals).");
+        }
 
         ResponseStatusException last = null;
         for (String pw : candidates) {
             try {
-                CasImportService.Summary summary = casImport.importPdf(userId, pdf, pw, "Statement upload", null);
+                CasImportService.Summary summary = importCasKept(userId, statementId, pdf, pw, "Statement upload", null);
                 ImportSource src = fileUnderSource(userId, summary, "CAS: ");
                 return new CasResult(view(src, LocalDate.now(IST)), summary);
             } catch (ResponseStatusException e) {
@@ -222,6 +253,9 @@ public class OnboardingService {
                 last = e;
             }
         }
+        if (statementIntake != null && statementId != null)
+            statementIntake.complete(userId, statementId, com.marketai.statement.service.ProcessingOutcome.locked(
+                "No password tried so far opened this PDF. The original is kept as received."));
         throw bad(typed != null && !typed.isBlank()
             ? "That password didn't open the PDF, and neither did the ones we can work out from your saved PAN and date of birth."
             : "This PDF is locked and none of the passwords we can work out from your saved details opened it. Type its password.");
@@ -245,6 +279,66 @@ public class OnboardingService {
     public record CasResult(SourceView source, CasImportService.Summary summary) {}
 
     public record ImportResult(SourceView source, CsvImportService.Summary summary) {}
+
+    // ------------------------------------------------------------------ statement originals
+
+    private static com.marketai.statement.domain.StatementType typeOf(SourceKind kind) {
+        return switch (kind) {
+            case STOCKS -> com.marketai.statement.domain.StatementType.BROKER;
+            case MUTUAL_FUNDS -> com.marketai.statement.domain.StatementType.MF_CAS;
+            case FIXED_DEPOSITS, RECURRING_DEPOSITS -> com.marketai.statement.domain.StatementType.FD;
+            case CREDIT_CARDS -> com.marketai.statement.domain.StatementType.CREDIT_CARD;
+        };
+    }
+
+    /** Stores the file exactly as uploaded, before anything is read from it. Null when storing is unavailable or failed. */
+    private Long keepOriginal(Long userId, byte[] bytes, String filename, com.marketai.statement.domain.StatementType type, String institution) {
+        if (statementIntake == null || bytes == null || bytes.length == 0) return null;
+        var req = com.marketai.statement.service.StatementRecorder.Request.upload(userId, bytes, filename)
+            .withHints(type, institution, null);
+        return statementIntake.begin(req).orElse(null);
+    }
+
+    private void failKept(Long statementId, Long userId, ResponseStatusException e) {
+        if (statementIntake == null || statementId == null) return;
+        statementIntake.complete(userId, statementId, statementIntake.failureOutcome(e.getReason()));
+    }
+
+    /** Runs the CAS import and records, once it commits, what it did to the kept original. */
+    private CasImportService.Summary importCasKept(Long userId, Long statementId, byte[] pdf, String password,
+                                                   String label, CasImportService.Kind expected) {
+        var touched = new com.marketai.dataplatform.service.IngestionPipeline.Result[1];
+        CasImportService.Summary summary;
+        try {
+            summary = statementIntake == null ? casImport.importPdf(userId, pdf, password, label, expected)
+                : casImport.importPdf(userId, pdf, password, label, expected, r -> touched[0] = r);
+        } catch (ResponseStatusException e) {
+            failKept(statementId, userId, e);
+            throw e;
+        }
+        if (statementIntake != null && statementId != null) {
+            final CasImportService.Summary done = summary;
+            statementIntake.completeWhenCommitted(userId, statementId, () -> {
+                var ctx = touched[0];
+                return statementIntake.casOutcome(userId, done, ctx == null ? Set.of() : ctx.touchedEntryIds,
+                    unparsedLines(pdf, password), ctx == null ? List.of() : ctx.errors);
+            });
+        }
+        return summary;
+    }
+
+    /** The lines the CAS parser could not place, read again from the PDF for the failed-rows list. */
+    private static List<String> unparsedLines(byte[] pdf, String password) {
+        try (var doc = org.apache.pdfbox.Loader.loadPDF(pdf, password == null ? "" : password.trim())) {
+            var stripper = new org.apache.pdfbox.text.PDFTextStripper();
+            stripper.setSortByPosition(true);
+            String text = stripper.getText(doc);
+            return com.marketai.cas.DematCasParser.looksLikeDemat(text)
+                ? com.marketai.cas.DematCasParser.parse(text).unparsed : com.marketai.cas.CasParser.parse(text).unparsed;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
 
     // ------------------------------------------------------------------ helpers
 

@@ -42,30 +42,46 @@ public class RecurringInvestmentService {
     private final HoldingRepository holdingRepository;
     private final TransactionRepository transactionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private SipTrackingService sipTrackingService;
+
     @Transactional
     public RecurringInvestmentResponse add(Long userId, RecurringInvestmentRequest req) {
         User user = userRepository.findById(userId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        RecurringInvestment.Frequency freq = parseFrequency(req.getFrequency());
+        LocalDate start = req.getStartDate() != null ? req.getStartDate() : LocalDate.now();
+        String status = req.getStatus() != null ? req.getStatus() : "ACTIVE";
         RecurringInvestment ri = RecurringInvestment.builder()
             .user(user)
             .type(RecurringInvestment.Type.valueOf(req.getType()))
+            .frequency(freq)
             .label(req.getLabel())
             .linkedSymbol(req.getLinkedSymbol())
             .sourceAccountId(req.getSourceAccountId())
+            .mandateRef(req.getMandateRef())
             .amount(req.getAmount())
-            .startDate(req.getStartDate() != null ? req.getStartDate() : LocalDate.now())
+            .startDate(start)
+            .nextInstallmentDate(ENDED.contains(status) || "PAUSED".equals(status) ? null : nextDueDate(start, freq, LocalDate.now()))
             .tenureMonths(req.getTenureMonths())
-            .status(req.getStatus() != null ? req.getStatus() : "ACTIVE")
+            .status(status)
             .build();
-        return toResponse(repo.save(ri));
+        RecurringInvestment saved = repo.save(ri);
+        RecurringInvestmentResponse resp = toResponse(saved);
+        if (sipTrackingService != null) {
+            sipTrackingService.syncFromRecurring(saved, resp.getInstallments(), resp.getNextInstallmentDate());
+        }
+        return resp;
     }
 
-    /**
-     * Partial update (spec §18: edit/pause/resume/change amount/change bank/change
-     * destination). Every amount or status change is recorded to
-     * {@link RecurringInvestmentHistory} before being applied — the schedule row always
-     * holds only the current value, so a report can reconstruct "Jan–Jun ₹5,000, Jul–Sep
-     * ₹7,500" from history without ever rewriting a past period's committed amount.
-     */
+    private static RecurringInvestment.Frequency parseFrequency(String raw) {
+        if (raw == null || raw.isBlank()) return RecurringInvestment.Frequency.MONTHLY;
+        try {
+            return RecurringInvestment.Frequency.valueOf(raw.trim().toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "frequency must be MONTHLY, WEEKLY, or QUARTERLY");
+        }
+    }
+
     @Transactional
     public RecurringInvestmentResponse update(Long userId, Long id, RecurringInvestmentUpdateRequest req) {
         RecurringInvestment ri = repo.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Not found"));
@@ -79,11 +95,24 @@ public class RecurringInvestmentService {
             recordChange(id, "status", ri.getStatus(), req.getStatus());
             ri.setStatus(req.getStatus());
         }
+        if (req.getFrequency() != null && !req.getFrequency().isBlank()) {
+            ri.setFrequency(parseFrequency(req.getFrequency()));
+        }
         if (req.getSourceAccountId() != null) ri.setSourceAccountId(req.getSourceAccountId());
         if (req.getLinkedSymbol() != null) ri.setLinkedSymbol(req.getLinkedSymbol());
         if (req.getLabel() != null) ri.setLabel(req.getLabel());
+        if (req.getMandateRef() != null) ri.setMandateRef(req.getMandateRef());
 
-        return toResponse(repo.save(ri));
+        RecurringInvestment.Frequency freq = ri.getFrequency() != null ? ri.getFrequency() : RecurringInvestment.Frequency.MONTHLY;
+        ri.setNextInstallmentDate(ENDED.contains(ri.getStatus()) || "PAUSED".equals(ri.getStatus())
+            ? null : nextDueDate(ri.getStartDate(), freq, LocalDate.now()));
+
+        RecurringInvestment saved = repo.save(ri);
+        RecurringInvestmentResponse resp = toResponse(saved);
+        if (sipTrackingService != null) {
+            sipTrackingService.syncFromRecurring(saved, resp.getInstallments(), resp.getNextInstallmentDate());
+        }
+        return resp;
     }
 
     private void recordChange(Long recurringInvestmentId, String field, String oldValue, String newValue) {
@@ -97,6 +126,9 @@ public class RecurringInvestmentService {
     public void delete(Long userId, Long id) {
         RecurringInvestment ri = repo.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Not found"));
         if (!ri.getUser().getId().equals(userId)) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Not found");
+        if (sipTrackingService != null) {
+            sipTrackingService.removeForRecurring(id);
+        }
         repo.deleteById(id);
     }
 
@@ -131,13 +163,21 @@ public class RecurringInvestmentService {
         if (dueDate == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "dueDate is required");
         String why = reason == null || reason.isBlank() ? "Debit failed" : reason.trim();
         recordChange(id, "failed", why.length() > 100 ? why.substring(0, 100) : why, dueDate.toString());
-        return toResponse(ri);
+        RecurringInvestmentResponse resp = toResponse(ri);
+        if (sipTrackingService != null) {
+            sipTrackingService.syncFromRecurring(ri, resp.getInstallments(), resp.getNextInstallmentDate());
+        }
+        return resp;
     }
 
     private RecurringInvestmentResponse toResponse(RecurringInvestment ri) {
         List<InstallmentStatus> installments;
         List<RecurringInvestmentHistory> changes = historyRepo.findByRecurringInvestmentIdOrderByChangedAtAsc(ri.getId());
         int completed = 0, missed = 0, partial = 0, failed = 0, paused = 0;
+        RecurringInvestment.Frequency freq = ri.getFrequency() != null ? ri.getFrequency() : RecurringInvestment.Frequency.MONTHLY;
+        LocalDate nextInstallment = ENDED.contains(ri.getStatus()) || "PAUSED".equals(ri.getStatus())
+            ? null : (ri.getNextInstallmentDate() != null && !ri.getNextInstallmentDate().isBefore(LocalDate.now())
+                ? ri.getNextInstallmentDate() : nextDueDate(ri.getStartDate(), freq, LocalDate.now()));
 
         if (linksToHolding(ri.getType()) && ri.getLinkedSymbol() != null) {
             installments = buildSipInstallments(ri, changes,
@@ -159,7 +199,7 @@ public class RecurringInvestmentService {
             // reminders today — we only surface the next scheduled due date, not a false
             // completed/missed history we have no evidence for.
             installments = Collections.singletonList(InstallmentStatus.builder()
-                .dueDate(nextDueDate(ri.getStartDate(), LocalDate.now()))
+                .dueDate(nextDueDate(ri.getStartDate(), freq, LocalDate.now()))
                 .expectedAmount(ri.getAmount())
                 .status("UPCOMING").build());
         }
@@ -170,9 +210,10 @@ public class RecurringInvestmentService {
             .collect(Collectors.toList());
 
         return RecurringInvestmentResponse.builder()
-            .id(ri.getId()).type(ri.getType().name()).label(ri.getLabel()).linkedSymbol(ri.getLinkedSymbol())
-            .sourceAccountId(ri.getSourceAccountId())
-            .amount(ri.getAmount()).startDate(ri.getStartDate()).tenureMonths(ri.getTenureMonths()).status(ri.getStatus())
+            .id(ri.getId()).type(ri.getType().name()).frequency(freq.name()).label(ri.getLabel()).linkedSymbol(ri.getLinkedSymbol())
+            .sourceAccountId(ri.getSourceAccountId()).mandateRef(ri.getMandateRef())
+            .amount(ri.getAmount()).startDate(ri.getStartDate()).nextInstallmentDate(nextInstallment)
+            .tenureMonths(ri.getTenureMonths()).status(ri.getStatus())
             .installments(installments).completedCount(completed).missedCount(missed)
             .partialCount(partial).failedCount(failed).pausedCount(paused)
             .amountHistory(history)
@@ -182,12 +223,20 @@ public class RecurringInvestmentService {
     /**
      * One row per due date, judged against what the schedule said <i>on that date</i>: the
      * amount then in force (from the change history, not today's amount), and whether it was
-     * paused or already ended. Only purchases count, each at most once.
+     * paused or already ended. Only purchases count, each at most once. Supports MONTHLY, WEEKLY,
+     * and QUARTERLY cadences.
      */
     static List<InstallmentStatus> buildSipInstallments(RecurringInvestment ri, List<RecurringInvestmentHistory> changes,
                                                         List<Transaction> txns, LocalDate today) {
+        RecurringInvestment.Frequency freq = ri.getFrequency() != null ? ri.getFrequency() : RecurringInvestment.Frequency.MONTHLY;
+        int windowDays = freq == RecurringInvestment.Frequency.WEEKLY ? 3 : MATCH_WINDOW_DAYS;
+        LocalDate horizon = switch (freq) {
+            case WEEKLY -> today.plusWeeks(1);
+            case QUARTERLY -> today.plusMonths(3);
+            default -> today.plusMonths(1);
+        };
         LocalDate end = ri.getTenureMonths() != null ? ri.getStartDate().plusMonths(ri.getTenureMonths()).minusDays(1)
-            : today.plusMonths(1);
+            : horizon;
         java.util.Map<LocalDate, String> failures = new java.util.HashMap<>();
         for (RecurringInvestmentHistory h : changes) {
             if ("failed".equals(h.getField()) && h.getNewValue() != null) {
@@ -200,14 +249,11 @@ public class RecurringInvestmentService {
 
         List<InstallmentStatus> out = new ArrayList<>();
         int guard = 0;
-        for (LocalDate due = ri.getStartDate(); !due.isAfter(end) && !due.isAfter(today.plusMonths(1)) && guard++ < 120;
-             due = ri.getStartDate().plusMonths(guard)) {
+        for (LocalDate due = ri.getStartDate(); !due.isAfter(end) && !due.isAfter(horizon) && guard++ < 120;
+             due = stepDate(ri.getStartDate(), freq, guard)) {
             final LocalDate dueDate = due;
             String statusThen = valueOn(changes, "status", dueDate, ri.getStatus());
             if (ENDED.contains(statusThen)) {
-                // Ended by a recorded change on or before this date: nothing more fell due. Ended
-                // with no recorded change (set that way from the start) only stops what is still
-                // to come — the instalments before today were real.
                 if (changedOnOrBefore(changes, "status", dueDate) || dueDate.isAfter(today)) break;
                 statusThen = "ACTIVE";
             }
@@ -218,7 +264,7 @@ public class RecurringInvestmentService {
                 continue;
             }
             Optional<Transaction> match = buys.stream()
-                .filter(t -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(dueDate, t.getTransactionDate())) <= MATCH_WINDOW_DAYS)
+                .filter(t -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(dueDate, t.getTransactionDate())) <= windowDays)
                 .min(java.util.Comparator.comparingLong(t -> Math.abs(java.time.temporal.ChronoUnit.DAYS.between(dueDate, t.getTransactionDate()))));
             if (match.isPresent()) {
                 buys.remove(match.get());
@@ -230,14 +276,37 @@ public class RecurringInvestmentService {
                 out.add(row.status("FAILED").note(failures.get(dueDate)).build());
             } else if (dueDate.isAfter(today)) {
                 out.add(row.status("UPCOMING").build());
-            } else if (!dueDate.plusDays(MATCH_WINDOW_DAYS).isBefore(today)) {
-                // Due, but the debit may still be processing: not yet evidence of a miss.
+            } else if (!dueDate.plusDays(windowDays).isBefore(today)) {
                 out.add(row.status("UPCOMING").build());
             } else {
                 out.add(row.status("MISSED").build());
             }
         }
         return out;
+    }
+
+    static LocalDate stepDate(LocalDate start, RecurringInvestment.Frequency freq, int step) {
+        return switch (freq) {
+            case WEEKLY -> start.plusWeeks(step);
+            case QUARTERLY -> start.plusMonths(step * 3L);
+            default -> start.plusMonths(step);
+        };
+    }
+
+    static LocalDate nextDueDate(LocalDate startDate, RecurringInvestment.Frequency freq, LocalDate today) {
+        if (startDate == null) return today;
+        if (freq == RecurringInvestment.Frequency.WEEKLY || freq == RecurringInvestment.Frequency.QUARTERLY) {
+            LocalDate d = startDate;
+            int guard = 0;
+            while (d.isBefore(today) && guard++ < 500) {
+                d = stepDate(startDate, freq, guard);
+            }
+            return d;
+        }
+        LocalDate candidate = LocalDate.of(today.getYear(), today.getMonthValue(),
+            Math.min(startDate.getDayOfMonth(), today.lengthOfMonth()));
+        if (candidate.isBefore(today)) candidate = candidate.plusMonths(1);
+        return candidate;
     }
 
     /** The value of a tracked field in force on {@code date}, reconstructed from its changes. */
@@ -273,9 +342,6 @@ public class RecurringInvestmentService {
     }
 
     private LocalDate nextDueDate(LocalDate startDate, LocalDate today) {
-        LocalDate candidate = LocalDate.of(today.getYear(), today.getMonthValue(),
-            Math.min(startDate.getDayOfMonth(), today.lengthOfMonth()));
-        if (candidate.isBefore(today)) candidate = candidate.plusMonths(1);
-        return candidate;
+        return nextDueDate(startDate, RecurringInvestment.Frequency.MONTHLY, today);
     }
 }

@@ -1,11 +1,18 @@
 import { useState, useRef, useEffect } from 'react';
-import { Send, Bot, User, Sparkles } from 'lucide-react';
+import { Send, Bot, User, Sparkles, AlertTriangle } from 'lucide-react';
 import { aiApi } from '../../api/ai';
+import { AiProvenance } from './AiProvenance';
 
 interface Message {
   role: 'user' | 'assistant';
   content: string;
   time: string;
+  dataTimestamp?: string | null;
+  methodology?: string | null;
+  limitations?: string[] | null;
+  dataSources?: string[] | null;
+  confidence?: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  error?: boolean;
 }
 
 const SUGGESTIONS = [
@@ -22,7 +29,7 @@ export function AiCopilot() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (messages.length > 0) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
   const send = async (text: string) => {
@@ -38,12 +45,21 @@ export function AiCopilot() {
         role: 'assistant',
         content: data.rawResponse || data.summary,
         time: new Date().toLocaleTimeString(),
+        dataTimestamp: data.dataTimestamp,
+        methodology: data.methodology,
+        limitations: data.limitations,
+        dataSources: data.dataSources,
+        confidence: data.confidence,
       }]);
-    } catch {
+    } catch (err: any) {
+      const serverMsg = err?.response?.data?.message || err?.response?.data?.error;
       setMessages(prev => [...prev, {
         role: 'assistant',
-        content: 'Sorry, I could not process your request. Please check your Gemini API key.',
+        content: serverMsg
+          ? `Unable to answer right now: ${serverMsg}`
+          : 'AI Market Copilot could not reach the model provider. Verify your AI provider is running or try again shortly.',
         time: new Date().toLocaleTimeString(),
+        error: true,
       }]);
     } finally {
       setLoading(false);
@@ -53,16 +69,16 @@ export function AiCopilot() {
   return (
     <div className="card flex flex-col h-[600px]">
       <div className="flex items-center gap-2 mb-4 pb-4 border-b border-surface-border">
-        <Sparkles size={18} className="text-brand" />
+        <Sparkles size={20} className="text-brand" />
         <h2 className="font-semibold text-ink">AI Market Copilot</h2>
-        <span className="ml-auto text-xs text-gray-600">Powered by Gemini</span>
+        <span className="ml-auto text-xs text-gray-600">Grounded market intelligence</span>
       </div>
 
       {/* Messages */}
       <div className="flex-1 overflow-y-auto space-y-4 pr-1">
         {messages.length === 0 && (
           <div className="text-center py-8">
-            <Bot size={40} className="text-brand mx-auto mb-3 opacity-60" />
+            <Bot size={24} className="text-brand mx-auto mb-3 opacity-60" />
             <p className="text-gray-500 text-sm mb-4">Ask me anything about Indian markets</p>
             <div className="flex flex-wrap gap-2 justify-center">
               {SUGGESTIONS.map(s => (
@@ -80,17 +96,25 @@ export function AiCopilot() {
 
         {messages.map((m, i) => (
           <div key={i} className={`flex gap-3 ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
-            <div className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
+            <div className={`w-9 h-9 aspect-square rounded-full flex items-center justify-center shrink-0 ${
               m.role === 'user' ? 'bg-brand' : 'bg-surface-hover border border-surface-border'
             }`}>
-              {m.role === 'user' ? <User size={13} /> : <Bot size={13} className="text-brand" />}
+              {m.role === 'user' ? <User size={20} aria-hidden /> : <Bot size={20} aria-hidden className="text-brand" />}
             </div>
             <div className={`max-w-[80%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
               m.role === 'user'
                 ? 'bg-brand/20 text-gray-200 border border-brand/30'
+                : m.error
+                ? 'bg-bear/10 text-gray-200 border border-bear/30'
                 : 'bg-surface-hover text-gray-300 border border-surface-border'
             }`}>
-              {m.content}
+              {m.error && (
+                <div className="flex items-center gap-1.5 text-bear text-xs font-medium mb-1">
+                  <AlertTriangle size={16} /> Request unavailable
+                </div>
+              )}
+              <div>{m.content}</div>
+              <AiProvenance data={m} maxLimitations={2} />
               <div className="text-xs text-gray-600 mt-1">{m.time}</div>
             </div>
           </div>
@@ -98,12 +122,12 @@ export function AiCopilot() {
 
         {loading && (
           <div className="flex gap-3">
-            <div className="w-7 h-7 rounded-full bg-surface-hover border border-surface-border flex items-center justify-center">
-              <Bot size={13} className="text-brand" />
+            <div className="w-9 h-9 aspect-square rounded-full bg-surface-hover border border-surface-border flex items-center justify-center shrink-0">
+              <Bot size={20} aria-hidden className="text-brand" />
             </div>
             <div className="bg-surface-hover border border-surface-border rounded-xl px-4 py-3">
               <div className="flex gap-1">
-                {[0,1,2].map(i => (
+                {[0, 1, 2].map(i => (
                   <div key={i} className="w-1.5 h-1.5 bg-brand rounded-full animate-bounce"
                     style={{ animationDelay: `${i * 0.15}s` }} />
                 ))}
@@ -127,9 +151,10 @@ export function AiCopilot() {
         <button
           onClick={() => send(input)}
           disabled={loading || !input.trim()}
-          className="btn-primary p-2.5 disabled:opacity-40 disabled:cursor-not-allowed"
+          aria-label="Send message"
+          className="btn-primary hit-target p-2.5 disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Send size={16} />
+          <Send size={20} />
         </button>
       </div>
     </div>

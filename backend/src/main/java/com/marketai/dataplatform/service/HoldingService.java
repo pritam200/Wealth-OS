@@ -165,6 +165,7 @@ public class HoldingService {
     private BigDecimal xirr(List<CanonicalTransaction> entries, BigDecimal currentValue, BigDecimal qty) {
         List<XirrCalculator.CashFlow> flows = new ArrayList<>();
         for (CanonicalTransaction t : entries) {
+            if (t.getTransactionType() == TransactionType.OPENING_BALANCE || t.isAcquisitionDateUnknown()) continue;
             if (!t.getTransactionType().movesUnits() || t.getQuantity() == null) continue;
             BigDecimal amt = t.getNetAmount() != null ? t.getNetAmount() : t.getGrossAmount();
             if (amt == null) continue;

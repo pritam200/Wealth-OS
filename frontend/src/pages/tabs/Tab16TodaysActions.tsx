@@ -1,21 +1,25 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Zap, TrendingUp, TrendingDown, Coins, PauseCircle, Eye, HelpCircle,
+  TrendingUp, TrendingDown, Coins, PauseCircle, Eye, HelpCircle,
   RefreshCw, AlertTriangle, ChevronDown, ChevronUp, ShieldAlert,
   Check, Clock, X, StickyNote, Wallet, FileSearch, ListTodo, PiggyBank,
 } from 'lucide-react';
-import { todaysActionsApi } from '../../api/todaysActions';
 import type {
   TodaysActionsResponse, BuyAction, SellReduceAction, BookProfitAction, HoldAction, WatchAction, NotAnalysed,
 } from '../../api/todaysActions';
 import { actionsApi } from '../../api/actions';
 import type { ActionItem, ActionStatus, ActionType } from '../../api/actions';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { AssetAllocationRing } from '../../components/shared/AssetAllocationRing';
 import { AssessmentModal } from '../../components/shared/AssessmentModal';
 import { InvestSavingsCard } from '../../components/wealth/InvestSavingsCard';
 import type { AnalystAssessment } from '../../api/analyst';
+import { ScrollRegion, StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
+import { Skeleton } from '../../components/shared/Skeleton';
+import { useCachedQuery } from '../../data/useCachedQuery';
+import { Q } from '../../data/queries';
+import { setQueryData } from '../../data/queryCache';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -49,8 +53,8 @@ function ActionTriggers({ resolved, onResolve, busy }: {
     return (
       <div className="flex items-center gap-2 flex-wrap">
         <span className={tone}>
-          {resolved.status === 'EXECUTED' && <Check size={11} />}
-          {resolved.status === 'SNOOZED' && <Clock size={11} />}
+          {resolved.status === 'EXECUTED' && <Check size={16} />}
+          {resolved.status === 'SNOOZED' && <Clock size={16} />}
           {label}
         </span>
         {resolved.note && <span className="text-2xs text-gray-500 italic truncate">“{resolved.note}”</span>}
@@ -67,19 +71,19 @@ function ActionTriggers({ resolved, onResolve, busy }: {
       <div className="flex items-center gap-1.5 flex-wrap">
         <button onClick={() => onResolve('EXECUTED')} disabled={busy}
                 className="inline-flex items-center gap-1 text-2xs font-semibold px-2.5 py-1 rounded-lg bg-bull/10 text-bull border border-bull/25 hover:bg-bull/20 transition-colors disabled:opacity-50">
-          <Check size={11} /> I did this
+          <Check size={16} /> I did this
         </button>
         <button onClick={() => onResolve('SNOOZED', isoInDays(SNOOZE_DAYS))} disabled={busy}
                 className="inline-flex items-center gap-1 text-2xs font-semibold px-2.5 py-1 rounded-lg bg-neutral/10 text-neutral border border-neutral/25 hover:bg-neutral/20 transition-colors disabled:opacity-50">
-          <Clock size={11} /> Remind me in {SNOOZE_DAYS} days
+          <Clock size={16} /> Remind me in {SNOOZE_DAYS} days
         </button>
         <button onClick={() => onResolve('SKIPPED')} disabled={busy}
                 className="inline-flex items-center gap-1 text-2xs font-semibold px-2.5 py-1 rounded-lg bg-surface-hover text-gray-400 border border-surface-border hover:text-gray-200 transition-colors disabled:opacity-50">
-          <X size={11} /> Not doing it
+          <X size={16} /> Not doing it
         </button>
         <button onClick={() => setNoteOpen(o => !o)} disabled={busy}
                 className="inline-flex items-center gap-1 text-2xs font-medium px-2 py-1 rounded-lg text-gray-500 hover:text-gray-300 transition-colors">
-          <StickyNote size={11} /> Add a note
+          <StickyNote size={16} /> Add a note
         </button>
       </div>
       {noteOpen && (
@@ -102,7 +106,7 @@ function FullAnalysis({ detail, name, label, cls }: { detail?: AnalystAssessment
   return (
     <>
       <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-2xs text-brand-light hover:text-ink">
-        <FileSearch size={11} /> See full analysis
+        <FileSearch size={16} /> See full analysis
       </button>
       {open && createPortal(<AssessmentModal name={name} label={label} cls={cls} data={detail} onClose={() => setOpen(false)} />, document.body)}
     </>
@@ -130,12 +134,12 @@ function Section({ title, subtitle, icon, count, tone, children, defaultOpen = t
   if (count === 0) return null;
   return (
     <div className="card">
-      <button onClick={() => setOpen(o => !o)} className="flex items-center justify-between w-full">
+      <button onClick={() => setOpen(o => !o)} className="row-split w-full">
         <h3 className="section-title mb-0 flex items-center gap-2">
           {icon} {title}
           <span className={`text-2xs px-1.5 py-0.5 rounded-full font-mono ${tone}`}>{count}</span>
         </h3>
-        {open ? <ChevronUp size={14} className="text-gray-500" /> : <ChevronDown size={14} className="text-gray-500" />}
+        {open ? <ChevronUp size={16} className="text-gray-500" /> : <ChevronDown size={16} className="text-gray-500" />}
       </button>
       {subtitle && <p className="text-xs text-gray-500 mt-1">{subtitle}</p>}
       {open && <div className="mt-4 space-y-2.5">{children}</div>}
@@ -191,7 +195,7 @@ function BuyCard({ a, resolved, onResolve, busy }: {
       <p className="text-xs text-gray-300 mb-1.5">{a.why}</p>
       <WhyBullets detail={a.detail} />
       <div className="flex items-start gap-1.5 text-2xs text-gray-500 mb-2">
-        <ShieldAlert size={11} className="shrink-0 mt-0.5 text-neutral" />
+        <ShieldAlert size={16} className="shrink-0 mt-0.5 text-neutral" />
         <span>What could go wrong: {a.risk}</span>
       </div>
       {a.maxAddWithoutBreachingGuideline != null && (
@@ -261,7 +265,7 @@ function BookProfitCard({ a, resolved, onResolve, busy }: {
       </div>
       <p className="text-xs text-gray-300 mb-1.5">{a.why}</p>
       <WhyBullets detail={a.detail} />
-      <div className="flex items-center justify-between bg-surface-card border border-surface-border rounded-lg px-2.5 py-1.5 mb-1.5">
+      <div className="row-split bg-surface-card border border-surface-border rounded-lg px-2.5 py-1.5 mb-1.5">
         <span className="text-2xs text-gray-500">Sell this much</span>
         <span className="text-xs font-mono tabular-nums text-ink">
           {a.suggestedBookPercent.toFixed(0)}% = {maskText(fmt(a.suggestedBookAmount))}
@@ -269,7 +273,7 @@ function BookProfitCard({ a, resolved, onResolve, busy }: {
       </div>
       {a.taxImpact && <div className="text-2xs text-neutral bg-neutral/5 border border-neutral/20 rounded px-2 py-1 mb-1.5">{a.taxImpact}</div>}
       <button onClick={() => setShowPlan(s => !s)} className="text-2xs text-brand-light flex items-center gap-1 mb-2">
-        Where to put the money {showPlan ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+        Where to put the money {showPlan ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
       </button>
       {showPlan && (
         <div className="mb-2 space-y-1.5 border-t border-surface-border pt-2">
@@ -329,29 +333,22 @@ function WatchCard({ a }: { a: WatchAction }) {
 /* ── Main page ── */
 export function Tab16TodaysActions() {
   const maskText = useMaskedText();
-  const [data, setData] = useState<TodaysActionsResponse | null>(null);
-  const [resolutions, setResolutions] = useState<ActionItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  // The queue is always recomputed from live data; only the user's dispositions are stored, so a
+  // stale recommendation is never served from the database. Both are cached: a revisit paints the
+  // last checklist at once and refreshes it behind the page.
+  const actionsQ = useCachedQuery(Q.todaysActions.key, Q.todaysActions.fetch);
+  const recordedQ = useCachedQuery<ActionItem[]>(Q.actionsToday.key, Q.actionsToday.fetch as () => Promise<ActionItem[]>);
+  const data: TodaysActionsResponse | null = actionsQ.data;
+  const recorded = recordedQ.data;
+  const resolutions: ActionItem[] = useMemo(() => recorded ?? [], [recorded]);
+  const loading = actionsQ.isLoading;
+  const refreshing = actionsQ.isFetching || recordedQ.isFetching;
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      // The queue itself is always recomputed from live data; only the user's dispositions
-      // are stored, so a stale recommendation is never served from the database.
-      const [actions, recorded] = await Promise.all([
-        todaysActionsApi.get(),
-        actionsApi.today().catch(() => ({ data: [] as ActionItem[] })),
-      ]);
-      setData(actions.data);
-      setResolutions(recorded.data);
-    } catch {
-      setError('Could not load today’s actions — the recommendation service may be unavailable.');
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const [saveError, setSaveError] = useState('');
+  const error = saveError || (actionsQ.error !== null ? 'Could not load today’s actions — the recommendation service may be unavailable.' : '');
+  const reloadActions = actionsQ.reload;
+  const reloadRecorded = recordedQ.reload;
+  const load = useCallback(() => { setSaveError(''); void reloadActions(); void reloadRecorded(); }, [reloadActions, reloadRecorded]);
 
   const resolvedFor = useMemo(() => {
     const map = new Map<string, ActionItem>();
@@ -370,12 +367,12 @@ export function Tab16TodaysActions() {
         actionType, symbol, name, assetType,
         amount: amount ?? undefined, status, snoozedUntil, note,
       });
-      setResolutions(prev => {
-        const rest = prev.filter(p => `${p.actionType}:${p.symbol}` !== key);
+      setQueryData<ActionItem[]>(Q.actionsToday.key, prev => {
+        const rest = (prev ?? []).filter(p => `${p.actionType}:${p.symbol}` !== key);
         return [...rest, saved];
       });
     } catch {
-      setError('Could not save that action — please try again.');
+      setSaveError('Could not save that action — please try again.');
     } finally { setBusyKey(null); }
   }, []);
 
@@ -392,72 +389,63 @@ export function Tab16TodaysActions() {
     }).length;
   }, [data, resolvedFor]);
 
+  const glanceOf = (d: TodaysActionsResponse) => [
+    { label: 'to do', count: pendingCount, tone: 'text-brand-light', target: 'do-today' },
+    { label: 'to watch', count: d.watch.length, tone: 'text-neutral', target: 'watch' },
+    { label: 'no change', count: d.hold.length, tone: 'text-gray-300', target: 'hold' },
+    { label: 'unchecked', count: d.notAnalysed.length, tone: 'text-gray-500', target: 'not-analysed' },
+  ].filter(g => g.count > 0);
+  const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-            <Zap size={20} />
+    <TabWorkspace fill="lg">
+      <StickyToolbar
+        title="Action Checklist"
+        filters={data ? (
+          <div role="group" aria-label="Jump to a list" className="flex items-center gap-2">
+            {glanceOf(data).map(g => (
+              <button key={g.label} type="button" onClick={() => jump(g.target)}
+                className="shrink-0 inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-full border border-surface-border bg-surface-card text-xs font-semibold text-gray-400 hover:text-ink hover:bg-surface-hover whitespace-nowrap">
+                <span className={`font-mono ${g.tone}`}>{g.count}</span> {g.label}
+              </button>
+            ))}
           </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">Action Checklist</h2>
-            <p className="text-gray-500 text-sm">
-              {pendingCount > 0
-                ? <>What to do today, and why</>
-                : 'Everything for today has been dealt with.'}
-            </p>
-          </div>
-        </div>
-        <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading}>
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
-      </div>
+        ) : undefined}
+        actions={
+          <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading || refreshing}>
+            <RefreshCw size={16} className={loading || refreshing ? 'animate-spin' : ''} /> Refresh
+          </button>
+        }
+      />
 
       {loading && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {[...Array(3)].map((_, i) => <div key={i} className="card animate-pulse h-40 bg-surface-hover" />)}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:flex-1 lg:min-h-0" role="status" aria-busy="true" aria-label="Loading checklist">
+          {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-40 lg:h-full rounded-card" />)}
         </div>
       )}
 
       {!loading && error && (
-        <div className="card border-bear/30 flex items-center gap-2 text-sm text-bear">
+        <div className="card border-bear/30 flex items-center gap-2 text-sm text-bear shrink-0">
           <AlertTriangle size={16} /> {error}
         </div>
       )}
 
       {!loading && data && (() => {
         const doToday = data.buy.length + data.bookProfit.length + data.sellReduce.length;
-        const glance = [
-          { label: 'to do today', count: pendingCount, tone: 'text-brand-light', target: 'do-today' },
-          { label: 'to keep an eye on', count: data.watch.length, tone: 'text-neutral', target: 'watch' },
-          { label: 'need no change', count: data.hold.length, tone: 'text-gray-300', target: 'hold' },
-          { label: 'could not be checked', count: data.notAnalysed.length, tone: 'text-gray-500', target: 'not-analysed' },
-        ].filter(g => g.count > 0);
-        const go = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         return (
         <>
-          <div className="card">
+          <div className="card shrink-0 !py-2.5">
             <p className="text-sm text-gray-300">
               {pendingCount > 0
                 ? <>You have <b className="text-ink">{pendingCount}</b> thing{pendingCount === 1 ? '' : 's'} to decide today. Each one says what to do, why, and how much — open <span className="text-brand-light">See full analysis</span> for everything behind it.</>
                 : 'Nothing needs doing today. Your holdings are listed below with the reason each one needs no change.'}
             </p>
-            {glance.length > 0 && (
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">
-                {glance.map(g => (
-                  <button key={g.label} onClick={() => go(g.target)} className="rounded-xl border border-surface-border p-2.5 text-left hover:bg-surface-hover/60">
-                    <div className={`text-xl font-mono font-bold ${g.tone}`}>{g.count}</div>
-                    <div className="text-2xs text-gray-500">{g.label}</div>
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-            <div className="lg:col-span-2 space-y-4">
-              <div id="do-today" className="card">
-                <h3 className="section-title mb-0 flex items-center gap-2"><ListTodo size={15} className="text-brand-light" /> Do today</h3>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:flex-1 lg:min-h-0 lg:grid-rows-[minmax(0,1fr)]">
+            <ScrollRegion label="Do today" from="lg" className="space-y-4">
+              <div id="do-today" className="card scroll-mt-2">
+                <h3 className="section-title mb-0 flex items-center gap-2"><ListTodo size={16} className="text-brand-light" /> Do today</h3>
                 <p className="text-xs text-gray-500 mt-1">Mark each one when you have done it with your broker — nothing here changes your holdings by itself.</p>
                 {doToday === 0
                   ? <p className="text-xs text-gray-500 mt-3">Nothing to buy, sell or take profit on today.</p>
@@ -465,7 +453,7 @@ export function Tab16TodaysActions() {
                     <div className="mt-4 space-y-4">
                       {data.sellReduce.length > 0 && (
                         <div className="space-y-2.5">
-                          <div className="text-2xs uppercase tracking-wide text-bear flex items-center gap-1.5"><TrendingDown size={12} /> Sell or reduce</div>
+                          <div className="text-2xs uppercase tracking-wide text-bear flex items-center gap-1.5"><TrendingDown size={16} /> Sell or reduce</div>
                           {data.sellReduce.map(a => (
                             <SellCard key={a.symbol} a={a}
                                       resolved={resolvedFor.get(`REDUCE:${a.symbol}`)}
@@ -476,7 +464,7 @@ export function Tab16TodaysActions() {
                       )}
                       {data.bookProfit.length > 0 && (
                         <div className="space-y-2.5">
-                          <div className="text-2xs uppercase tracking-wide text-neutral flex items-center gap-1.5"><Coins size={12} /> Take some profit</div>
+                          <div className="text-2xs uppercase tracking-wide text-neutral flex items-center gap-1.5"><Coins size={16} /> Take some profit</div>
                           {data.bookProfit.map(a => (
                             <BookProfitCard key={a.symbol} a={a}
                                             resolved={resolvedFor.get(`BOOK_PROFIT:${a.symbol}`)}
@@ -487,7 +475,7 @@ export function Tab16TodaysActions() {
                       )}
                       {data.buy.length > 0 && (
                         <div className="space-y-2.5">
-                          <div className="text-2xs uppercase tracking-wide text-bull flex items-center gap-1.5"><TrendingUp size={12} /> Add to what you hold</div>
+                          <div className="text-2xs uppercase tracking-wide text-bull flex items-center gap-1.5"><TrendingUp size={16} /> Add to what you hold</div>
                           {data.buy.map(a => (
                             <BuyCard key={a.symbol} a={a}
                                      resolved={resolvedFor.get(`BUY:${a.symbol}`)}
@@ -499,15 +487,17 @@ export function Tab16TodaysActions() {
                     </div>
                   )}
               </div>
+            </ScrollRegion>
 
+            <ScrollRegion label="New money and holdings" from="lg" className="space-y-4">
               <div id="new-money">
-                <div className="flex items-center gap-2 px-1 mb-2 text-xs text-gray-500"><PiggyBank size={13} className="text-brand-light" /> Want to invest new money today? Enter the amount — the split also suggests new funds you don't hold yet.</div>
+                <div className="flex items-center gap-2 px-1 mb-2 text-xs text-gray-500"><PiggyBank size={16} className="text-brand-light" /> Want to invest new money today? Enter the amount — the split also suggests new funds you don't hold yet.</div>
                 <InvestSavingsCard />
               </div>
 
               <div id="watch">
                 <Section title="Keep an eye on" subtitle="Nothing to do yet — each says what would change that."
-                         icon={<Eye size={15} className="text-brand-light" />}
+                         icon={<Eye size={16} className="text-brand-light" />}
                          count={data.watch.length} tone="bg-brand/15 text-brand-light" defaultOpen={false}>
                   {data.watch.map((a, i) => <WatchCard key={a.symbol ?? `pf-${i}`} a={a} />)}
                 </Section>
@@ -515,16 +505,16 @@ export function Tab16TodaysActions() {
 
               <div id="hold">
                 <Section title="No change needed" subtitle="Holdings doing their job — the reason is under each one."
-                         icon={<PauseCircle size={15} className="text-gray-400" />}
+                         icon={<PauseCircle size={16} className="text-gray-400" />}
                          count={data.hold.length} tone="bg-surface-hover text-gray-400" defaultOpen={false}>
                   {data.hold.map(a => <HoldCard key={a.symbol} a={a} />)}
                 </Section>
               </div>
-            </div>
+            </ScrollRegion>
 
-            <div className="space-y-4">
+            <ScrollRegion label="Portfolio snapshot" from="lg" className="space-y-4">
               <div className="card">
-                <h3 className="section-title"><Wallet size={15} className="text-brand-light" /> Net Worth</h3>
+                <h3 className="section-title"><Wallet size={16} className="text-brand-light" /> Net Worth</h3>
                 <div className="stat-value-hero mb-1">{maskText(fmt(data.portfolioContext.netWorth))}</div>
                 <div className="text-2xs text-gray-500 mb-4">
                   Assets <span className="font-mono tabular-nums text-gray-300">{maskText(fmt(data.portfolioContext.totalAssets))}</span>
@@ -547,14 +537,14 @@ export function Tab16TodaysActions() {
               </div>
 
               <div className="card">
-                <h3 className="section-title"><Coins size={15} className="text-brand-light" /> Where your money is</h3>
+                <h3 className="section-title"><Coins size={16} className="text-brand-light" /> Where your money is</h3>
                 <AssetAllocationRing wealth={data.portfolioContext} />
               </div>
 
               {data.notAnalysed.length > 0 && (
                 <div id="not-analysed" className="card">
                   <h3 className="section-title">
-                    <HelpCircle size={15} className="text-neutral" /> Could not be checked
+                    <HelpCircle size={16} className="text-neutral" /> Could not be checked
                     <span className="pill-neutral">{data.notAnalysed.length}</span>
                   </h3>
                   <div className="space-y-1.5">
@@ -567,15 +557,15 @@ export function Tab16TodaysActions() {
                   </div>
                 </div>
               )}
-            </div>
-          </div>
 
-          <p className="text-2xs text-gray-600 px-1">{data.scopeNote}</p>
-          {data.portfolioContext.dataGaps.length > 0 && (
-            <div className="text-2xs text-gray-500 px-1 space-y-0.5">
-              {data.portfolioContext.dataGaps.map((g, i) => <p key={i}>• {g}</p>)}
-            </div>
-          )}
+              <p className="text-2xs text-gray-600 px-1">{data.scopeNote}</p>
+              {data.portfolioContext.dataGaps.length > 0 && (
+                <div className="text-2xs text-gray-500 px-1 space-y-0.5">
+                  {data.portfolioContext.dataGaps.map((g, i) => <p key={i}>• {g}</p>)}
+                </div>
+              )}
+            </ScrollRegion>
+          </div>
 
           {data.buy.length + data.sellReduce.length + data.bookProfit.length + data.hold.length + data.watch.length + data.notAnalysed.length === 0 && (
             <div className="card text-center py-12 text-gray-600">
@@ -586,6 +576,6 @@ export function Tab16TodaysActions() {
         </>
         );
       })()}
-    </div>
+    </TabWorkspace>
   );
 }

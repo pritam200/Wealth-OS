@@ -151,9 +151,18 @@ export interface PendingPdf {
   sender: string;
   subject: string;
   providerKey: string | null;
-  status: 'NEEDS_PASSWORD' | 'PASSWORD_FAILED' | 'IMPORTED' | 'IN_REVIEW' | 'NO_TRANSACTION' | 'FAILED' | 'DISMISSED';
+  status: 'NEEDS_PASSWORD' | 'PASSWORD_FAILED' | 'IMPORTED' | 'IN_REVIEW' | 'NO_TRANSACTION' | 'FAILED' | 'DISMISSED' | 'FAMILY_HELD';
   resultSummary: string | null;
   passwordHint: string | null;
+  /** Whose statement it is: the user's, a family member's (never unlocked or imported), or not known. */
+  holderRole?: 'SELF' | 'FAMILY' | 'UNKNOWN' | null;
+  holderFirstName?: string | null;
+  holderAccountTail?: string | null;
+  /** The password rule the email states (PAN_UPPER, ACCOUNT_FIRST6, MAILBACK_CUSTOM, …), and a second one it allows. */
+  passwordRule?: string | null;
+  passwordRuleAlt?: string | null;
+  /** That rule in words, worded for the holder ("First 6 digits of your HDFC Bank account number ending 9546"). */
+  passwordRuleHint?: string | null;
   pipelineSteps: string | null;
   tradesExtracted: number | null;
   tradesImported: number | null;
@@ -250,6 +259,7 @@ export const gmailApi = {
   // it yet. A successful manual unlock saves the password (encrypted) for this sender's
   // provider, so future statements from the same institution unlock automatically.
   getPendingPdfs: () => apiClient.get<PendingPdf[]>('/api/gmail/pending-pdfs'),
+  getFamilyPdfs: () => apiClient.get<PendingPdf[]>('/api/gmail/pending-pdfs/family'),
   unlockPdf: (id: number, password: string) =>
     apiClient.post<PdfUnlockResult>(`/api/gmail/pending-pdfs/${id}/unlock`, { password }),
   dismissPdf: (id: number) => apiClient.delete(`/api/gmail/pending-pdfs/${id}`),

@@ -1,6 +1,7 @@
+import { memo } from 'react';
 import { PieChart, Pie, Cell, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import type { AllocationDto } from '../../types';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { CHART_SERIES, tooltipStyle, CHART } from '../../theme/chartTheme';
 
 const COLORS = CHART_SERIES;
@@ -21,7 +22,7 @@ function prepareSlices(allocation: AllocationDto[]): AllocationDto[] {
   return [...head, { label: `Others (${tail.length})`, value: othersValue, percent: othersPercent }];
 }
 
-export function AllocationChart({ allocation }: Props) {
+function AllocationChartImpl({ allocation }: Props) {
   const maskText = useMaskedText();
   const slices = prepareSlices(allocation);
 
@@ -41,6 +42,7 @@ export function AllocationChart({ allocation }: Props) {
           outerRadius={95}
           innerRadius={55}
           paddingAngle={2}
+          cornerRadius={4}
         >
           {slices.map((_, i) => (
             <Cell key={i} fill={COLORS[i % COLORS.length]} stroke="transparent" />
@@ -69,3 +71,4 @@ export function AllocationChart({ allocation }: Props) {
     </ResponsiveContainer>
   );
 }
+export const AllocationChart = memo(AllocationChartImpl);

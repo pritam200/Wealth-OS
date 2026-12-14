@@ -9,7 +9,9 @@ import java.time.LocalDateTime;
 
 /** A family: members share data only through explicit memberships. */
 @Entity
-@Table(name = "families")
+@Table(name = "families", indexes = {
+    @Index(name = "idx_family_owner", columnList = "owner_user_id")
+})
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class Family {
     @Id @GeneratedValue(strategy = GenerationType.IDENTITY)

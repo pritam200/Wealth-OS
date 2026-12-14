@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Briefcase, Plus, Edit2, Trash2, Check, X, Landmark, Shield, Coins, Home, Banknote, Heart, Globe } from 'lucide-react';
 import { trackingApi } from '../../api/tracking';
 import type { OtherAssetRequest, OtherAssetResponse } from '../../api/tracking';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -64,13 +64,13 @@ export function OtherAssetsSection({ onRefresh }: { onRefresh: () => void }) {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-neutral"><Briefcase size={15} /></div>
+          <div className="icon-badge-neutral"><Briefcase size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Other Assets</h3>
           {items.length > 0 && <span className="text-xs text-gray-500 font-mono">{maskText(fmtINR(items.reduce((s, x) => s + x.value, 0)))}</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add Asset</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add Asset</button>
       </div>
 
       {open && (
@@ -107,11 +107,11 @@ export function OtherAssetsSection({ onRefresh }: { onRefresh: () => void }) {
               return (
                 <div key={cat.key}>
                   <div className={`flex items-center gap-1.5 mb-1 ${cat.color}`}>
-                    <Icon size={10} /><span className="text-xs font-semibold">{cat.label}</span>
+                    <Icon size={16} /><span className="text-xs font-semibold">{cat.label}</span>
                     <span className="font-mono text-xs ml-auto">{maskText(fmtINR(cat.subtotal))}</span>
                   </div>
                   {cat.entries.map(entry => (
-                    <div key={entry.id} className="flex items-center justify-between pl-3 py-1 border-b border-surface-border/30 last:border-0">
+                    <div key={entry.id} className="row-split pl-3 py-1 border-b border-surface-border/30 last:border-0">
                       <div className="min-w-0">
                         <span className="text-ink text-xs">{entry.name}</span>
                         {entry.note && <span className="text-gray-600 text-xs ml-1">· {entry.note}</span>}
@@ -120,14 +120,14 @@ export function OtherAssetsSection({ onRefresh }: { onRefresh: () => void }) {
                         {editId === entry.id ? (
                           <>
                             <input type="number" value={editVal} onChange={e => setEditVal(e.target.value)} className="input-field text-xs w-24 py-0.5" />
-                            <button onClick={() => saveEdit(entry)} className="text-bull"><Check size={12} /></button>
-                            <button onClick={() => setEditId(null)} className="text-gray-500"><X size={12} /></button>
+                            <button onClick={() => saveEdit(entry)} aria-label="Save value" className="hit-target text-bull"><Check size={16} /></button>
+                            <button onClick={() => setEditId(null)} aria-label="Cancel edit" className="hit-target text-gray-500"><X size={16} /></button>
                           </>
                         ) : (
                           <>
                             <span className="num text-xs text-ink">{maskText(fmtINR(entry.value))}</span>
-                            <button aria-label="Edit" onClick={() => { setEditId(entry.id); setEditVal(String(entry.value)); }} className="btn-icon text-gray-600 hover:text-ink p-0.5"><Edit2 size={10} /></button>
-                            <button aria-label="Delete" onClick={() => del(entry.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                            <button aria-label="Edit" onClick={() => { setEditId(entry.id); setEditVal(String(entry.value)); }} className="btn-icon text-gray-600 hover:text-ink p-0.5"><Edit2 size={20} /></button>
+                            <button aria-label="Delete" onClick={() => del(entry.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                           </>
                         )}
                       </div>

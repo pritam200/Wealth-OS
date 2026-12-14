@@ -1,5 +1,6 @@
 package com.marketai.scheduled.dto;
 
+import jakarta.validation.constraints.Positive;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -11,9 +12,12 @@ import java.math.BigDecimal;
  */
 @Data
 public class RecurringInvestmentUpdateRequest {
+    @Positive
     private BigDecimal amount;
     private String status; // ACTIVE | PAUSED | COMPLETED
+    private String frequency; // MONTHLY | WEEKLY | QUARTERLY
     private Long sourceAccountId;
     private String linkedSymbol;
     private String label;
+    private String mandateRef;
 }

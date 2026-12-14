@@ -33,7 +33,7 @@ export function LoginPage() {
       <div className="hidden lg:flex lg:w-[46%] flex-col justify-between p-12 bg-brand-gradient text-white relative overflow-hidden">
         <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, white 1px, transparent 1px)', backgroundSize: '28px 28px' }} />
         <div className="relative z-10 flex items-center gap-2.5">
-          <TrendingUp size={26} />
+          <TrendingUp size={24} />
           <span className="text-xl font-bold">MarketAI</span>
         </div>
         <div className="relative z-10">
@@ -55,7 +55,7 @@ export function LoginPage() {
       <div className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="flex lg:hidden items-center justify-center gap-3 mb-8">
-            <TrendingUp size={28} className="text-brand" />
+            <TrendingUp size={24} className="text-brand" />
             <span className="text-2xl font-bold text-ink">MarketAI</span>
           </div>
 

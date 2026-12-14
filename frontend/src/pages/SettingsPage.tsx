@@ -6,6 +6,10 @@ import { LlmConfigurationPanel } from '../components/settings/LlmConfigurationPa
 import { authApi } from '../api/auth';
 import { useAuthStore } from '../store/authStore';
 import type { FinancialIdentityStatus } from '../api/identity';
+import { PageHeader } from '../components/shared/PageHeader';
+import { useConfirm } from '../components/shared/useConfirm';
+import { SectionNav } from '../components/shared/SectionNav';
+import { PAGE_ANCHORS } from '../navigation/anchors';
 
 const PAN_FORMAT = /^[A-Za-z]{5}[0-9]{4}[A-Za-z]$/;
 
@@ -56,8 +60,9 @@ function FinancialIdentityCard() {
     }
   };
 
+  const confirm = useConfirm();
   const clear = async () => {
-    if (!window.confirm('Remove your saved PAN and date of birth? Locked statement PDFs will no longer unlock automatically.')) return;
+    if (!(await confirm({ title: 'Remove your saved PAN and date of birth?', description: 'Locked statement PDFs will no longer unlock automatically.', confirmLabel: 'Remove' }))) return;
     setClearing(true);
     setError(null);
     try {
@@ -74,7 +79,7 @@ function FinancialIdentityCard() {
 
   return (
     <div className="card">
-      <h3 className="section-title"><ShieldCheck size={15} className="text-brand-light" /> Financial Identity</h3>
+      <h3 className="section-title"><ShieldCheck size={16} className="text-brand-light" /> Financial Identity</h3>
       <p className="text-xs text-gray-600 mb-3">
         Used only to automatically open password-protected bank/broker statement PDFs from your
         email. Encrypted at rest — never shown back to you or anyone else, only whether a value
@@ -116,7 +121,7 @@ function FinancialIdentityCard() {
 
       {error && (
         <div className="text-xs text-bear flex items-center gap-1.5 mb-3">
-          <AlertCircle size={12} /> {error}
+          <AlertCircle size={16} /> {error}
         </div>
       )}
 
@@ -126,7 +131,7 @@ function FinancialIdentityCard() {
         </button>
         {status?.canDerivePasswords && (
           <button onClick={clear} disabled={clearing} className="btn-ghost text-xs px-3 py-1.5 text-bear hover:text-bear flex items-center gap-1.5">
-            <Trash2 size={12} /> {clearing ? 'Clearing...' : 'Clear saved identity'}
+            <Trash2 size={16} /> {clearing ? 'Clearing...' : 'Clear saved identity'}
           </button>
         )}
       </div>
@@ -155,7 +160,7 @@ function DeleteAccountCard() {
 
   return (
     <div className="card p-5 space-y-3 border border-bear/30">
-      <div className="flex items-center gap-2 text-bear font-semibold text-sm"><Trash2 size={14} /> Delete account</div>
+      <div className="flex items-center gap-2 text-bear font-semibold text-sm"><Trash2 size={16} /> Delete account</div>
       <p className="text-xs text-gray-500">
         Permanently deletes your account and everything in it: holdings, transactions, connected mailboxes,
         saved PAN and every report. This cannot be undone. Download anything you need first.
@@ -168,7 +173,7 @@ function DeleteAccountCard() {
             onChange={e => setPassword(e.target.value)} className="input w-full" />
           <input placeholder='Type DELETE to confirm' value={confirmText}
             onChange={e => setConfirmText(e.target.value)} className="input w-full" />
-          {error && <p className="text-xs text-bear flex items-center gap-1"><AlertCircle size={12} /> {error}</p>}
+          {error && <p className="text-xs text-bear flex items-center gap-1"><AlertCircle size={16} /> {error}</p>}
           <div className="flex gap-2">
             <button onClick={remove} disabled={busy || !password || confirmText !== 'DELETE'}
               className="btn-primary text-xs px-3 py-1.5 bg-bear disabled:opacity-40">
@@ -195,15 +200,7 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <SettingsIcon size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Settings</h2>
-          <p className="text-gray-500 text-xs">Account and data-sync preferences</p>
-        </div>
-      </div>
+      <PageHeader art="settings" Icon={SettingsIcon} title="Settings" subtitle="Account and data-sync preferences" />
 
       {canConfigureLlm && (
         <div role="tablist" className="flex gap-1 border-b border-surface-border">
@@ -216,7 +213,13 @@ export function SettingsPage() {
         </div>
       )}
 
-      {tab === 'llm' && canConfigureLlm ? <LlmConfigurationPanel /> : <><FinancialIdentityCard /><DeleteAccountCard /></>}
+      {tab === 'llm' && canConfigureLlm ? <LlmConfigurationPanel /> : (
+        <>
+          <SectionNav items={PAGE_ANCHORS[18]} />
+          <div id="settings-identity" className="scroll-mt-anchor"><FinancialIdentityCard /></div>
+          <div id="settings-danger" className="scroll-mt-anchor"><DeleteAccountCard /></div>
+        </>
+      )}
     </div>
   );
 }

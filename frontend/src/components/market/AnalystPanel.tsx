@@ -64,20 +64,20 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, attempt, reloadKey]);
 
-  if (loading && !a) return <div className="card h-32 flex items-center justify-center text-gray-500"><Loader2 size={15} className="animate-spin mr-2" /> Running analysis…</div>;
+  if (loading && !a) return <div className="card h-32 flex items-center justify-center text-gray-500"><Loader2 size={16} className="animate-spin mr-2" /> Running analysis…</div>;
   if (failed) {
     return (
       <div className="card h-32 flex flex-col items-center justify-center gap-2 text-gray-500 text-xs">
         <span>The analysis couldn't be loaded.</span>
         <button type="button" onClick={() => setAttempt(n => n + 1)} className="btn-ghost inline-flex items-center gap-1 text-xs">
-          <RotateCw size={12} /> Try again
+          <RotateCw size={16} /> Try again
         </button>
       </div>
     );
   }
   if (!a) return null;
   if (a.historyPending && attempt < PENDING_RETRY_MS.length) {
-    return <div className="card h-32 flex items-center justify-center text-gray-500 text-xs"><Loader2 size={15} className="animate-spin mr-2" /> Downloading price history for {a.displayName ?? symbol} — the analysis appears once it's in…</div>;
+    return <div className="card h-32 flex items-center justify-center text-gray-500 text-xs"><Loader2 size={16} className="animate-spin mr-2" /> Downloading price history for {a.displayName ?? symbol} — the analysis appears once it's in…</div>;
   }
 
   // Only a BUY/SELL validated on this stock's own history is a call; everything else is a
@@ -93,7 +93,7 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
       {/* Verdict header */}
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge icon-badge-brand"><Gauge size={15} /></div>
+          <div className="icon-badge icon-badge-brand"><Gauge size={16} /></div>
           <div>
             <h3 className="font-bold text-ink text-sm leading-tight">Analyst View</h3>
             <div className="text-2xs text-gray-500">{a.displayName}</div>
@@ -101,12 +101,12 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
         </div>
         {insufficient ? (
           <span className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-lg border border-dashed border-gray-700 text-gray-500">
-            <HelpCircle size={13} /> Insufficient data
+            <HelpCircle size={16} /> Insufficient data
           </span>
         ) : (
           <div className="flex items-center gap-2">
             <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border ${rt.cls}`}>
-              <RIcon size={13} /> {ratingText}
+              <RIcon size={16} /> {ratingText}
             </span>
             {a.conviction && (
               <span className="text-2xs text-gray-500">{a.conviction.toLowerCase()} conviction (edge over base rate)</span>
@@ -118,11 +118,11 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
       {/* Next action — the actual answer to "why BUY/HOLD/SELL/BOOK PROFIT", not just the rating */}
       {a.nextAction && !insufficient && (
         <div className="rounded-xl p-3 border" style={{
-          borderColor: 'rgba(34,197,94,0.25)',
-          backgroundImage: 'linear-gradient(135deg, rgba(34,197,94,0.10), rgba(52,211,153,0.05))',
+          borderColor: 'rgba(99,102,241,0.25)',
+          backgroundImage: 'linear-gradient(135deg, rgba(99,102,241,0.10), rgba(99,102,241,0.03))',
         }}>
           <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-            <ArrowRight size={13} className="text-brand-light shrink-0" />
+            <ArrowRight size={16} className="text-brand-light shrink-0" />
             <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${NEXT_ACTION_TONE[a.nextAction] ?? NEXT_ACTION_TONE.HOLD}`}>
               {nextActionLabel(a.nextAction)}
             </span>
@@ -213,13 +213,13 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
         <div>
           <div className="text-2xs text-bull mb-1 font-medium">Positives</div>
           <ul className="space-y-1">
-            {a.positives.length ? a.positives.map((p, i) => <li key={i} className="text-2xs text-gray-400 flex gap-1.5"><span className="text-bull">▲</span>{p}</li>) : <li className="text-2xs text-gray-600">—</li>}
+            {a.positives.length ? a.positives.map((p, i) => <li key={i} className="text-2xs text-gray-400 flex gap-1.5"><TrendingUp size={16} aria-hidden className="text-bull shrink-0" />{p}</li>) : <li className="text-2xs text-gray-600">—</li>}
           </ul>
         </div>
         <div>
           <div className="text-2xs text-bear mb-1 font-medium">Risks</div>
           <ul className="space-y-1">
-            {a.risks.length ? a.risks.map((p, i) => <li key={i} className="text-2xs text-gray-400 flex gap-1.5"><span className="text-bear">▼</span>{p}</li>) : <li className="text-2xs text-gray-600">—</li>}
+            {a.risks.length ? a.risks.map((p, i) => <li key={i} className="text-2xs text-gray-400 flex gap-1.5"><TrendingDown size={16} aria-hidden className="text-bear shrink-0" />{p}</li>) : <li className="text-2xs text-gray-600">—</li>}
           </ul>
         </div>
       </div>
@@ -228,7 +228,7 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
       {a.news && (a.news.articles?.length || a.news.total > 0) && (
         <div>
           <div className="flex items-center gap-1.5 text-2xs text-gray-500 mb-1.5">
-            <Newspaper size={11} /> Recent news
+            <Newspaper size={16} /> Recent news
             {a.news.score != null ? (
               <span>· sentiment <span className={a.news.score >= 0 ? 'text-bull' : 'text-bear'}>{a.news.score >= 0 ? '+' : ''}{a.news.score}</span>
               <span className="text-gray-600"> ({a.news.positive}+ / {a.news.negative}− of {a.news.total}{a.news.windowDays ? `, last ${a.news.windowDays} days` : ''}; {a.news.confidence?.toLowerCase() ?? 'low'} confidence; not a rating input)</span></span>
@@ -253,7 +253,7 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
       {/* Research view — from the one research engine (full research is on the stock page). */}
       <div className="rounded-xl border p-3" style={{ borderColor: 'rgba(5,150,105,0.30)' }}>
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="icon-badge icon-badge-sm icon-badge-violet"><Sparkles size={11} /></div>
+          <div className="icon-badge icon-badge-sm icon-badge-violet"><Sparkles size={16} /></div>
           <span className="text-xs font-bold text-ink">Research view</span>
           {a.researchActionability ? <ViewPill value={a.researchActionability} /> : <span className="text-2xs text-gray-500">no research for today's data yet</span>}
         </div>

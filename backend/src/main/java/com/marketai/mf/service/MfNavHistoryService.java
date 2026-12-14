@@ -49,11 +49,13 @@ public class MfNavHistoryService {
      * Fetch the full NAV history for a scheme and store only the dates we don't already have.
      * Idempotent — running twice inserts nothing the second time.
      *
+     * <p>The HTTP call to MFAPI runs outside any database transaction so slow upstream I/O never
+     * pins a pool connection; only the deduplicated batch insert opens a short transaction.
+     *
      * @return number of new rows stored; 0 if the scheme is unknown, the call failed, or we
      *         were already up to date. Never throws: a dead upstream must not break a caller
      *         (notably the nightly refresh loop).
      */
-    @Transactional
     public int fetchAndStoreHistory(String schemeCode) {
         if (schemeCode == null || schemeCode.trim().isEmpty()) return 0;
         String code = schemeCode.trim();
@@ -61,28 +63,40 @@ public class MfNavHistoryService {
         List<NavPoint> points = fetchHistory(code);
         if (points.isEmpty()) return 0;
 
-        Set<LocalDate> existing = new HashSet<>(navHistoryRepository.findDatesBySchemeCode(code));
-        List<MfNavHistory> toInsert = new ArrayList<>();
-        for (NavPoint p : points) {
-            if (existing.contains(p.date)) continue;
-            existing.add(p.date); // MFAPI has been observed to repeat a date; don't insert it twice
-            toInsert.add(MfNavHistory.builder()
-                    .schemeCode(code)
-                    .date(p.date)
-                    .nav(p.nav)
-                    .build());
-        }
+        java.util.function.Supplier<Integer> persist = () -> {
+            Set<LocalDate> existing = new HashSet<>(navHistoryRepository.findDatesBySchemeCode(code));
+            List<MfNavHistory> toInsert = new ArrayList<>();
+            for (NavPoint p : points) {
+                if (existing.contains(p.date)) continue;
+                existing.add(p.date); // MFAPI has been observed to repeat a date; don't insert it twice
+                toInsert.add(MfNavHistory.builder()
+                        .schemeCode(code)
+                        .date(p.date)
+                        .nav(p.nav)
+                        .build());
+            }
 
-        if (toInsert.isEmpty()) {
-            log.debug("MF NAV history for {} already up to date ({} rows)", code, points.size());
-            return 0;
-        }
-        store(toInsert);
-        log.info("MF NAV history {}: stored {} new of {} points returned", code, toInsert.size(), points.size());
-        return toInsert.size();
+            if (toInsert.isEmpty()) {
+                log.debug("MF NAV history for {} already up to date ({} rows)", code, points.size());
+                return 0;
+            }
+            store(toInsert);
+            log.info("MF NAV history {}: stored {} new of {} points returned", code, toInsert.size(), points.size());
+            return toInsert.size();
+        };
+
+        if (txTemplate == null) return persist.get();
+        Integer res = txTemplate.execute(status -> persist.get());
+        return res != null ? res : 0;
     }
 
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private org.springframework.transaction.support.TransactionTemplate txTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setTransactionManager(org.springframework.transaction.PlatformTransactionManager tm) {
+        this.txTemplate = tm != null ? new org.springframework.transaction.support.TransactionTemplate(tm) : null;
+    }
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setPerformance(MfPerformanceService performance) {
@@ -127,6 +141,33 @@ public class MfNavHistoryService {
         if (schemeCode == null || schemeCode.trim().isEmpty()) return Optional.empty();
         return navHistoryRepository.findTopBySchemeCodeOrderByDateDesc(schemeCode.trim())
                 .map(MfNavHistory::getDate);
+    }
+
+    /**
+     * The NAV that applies to a request made on {@code date}: the NAV published for that day, or for
+     * the next business day when none was (a weekend or holiday). Empty when the scheme's history
+     * does not reach that far yet — never an older NAV, which would price the request wrongly.
+     * History is fetched once when nothing is stored for the scheme.
+     */
+    public Optional<MfNavHistory> navApplicableOn(String schemeCode, LocalDate date, int maxDaysAfter) {
+        if (schemeCode == null || schemeCode.trim().isEmpty() || date == null) return Optional.empty();
+        String code = schemeCode.trim();
+        Optional<MfNavHistory> hit = navHistoryRepository.findFirstBySchemeCodeAndDateGreaterThanEqualOrderByDateAsc(code, date);
+        if (hit.isEmpty() && navHistoryRepository.countBySchemeCode(code) == 0) {
+            fetchAndStoreHistory(code);
+            hit = navHistoryRepository.findFirstBySchemeCodeAndDateGreaterThanEqualOrderByDateAsc(code, date);
+        }
+        return hit.filter(h -> !h.getDate().isAfter(date.plusDays(Math.max(0, maxDaysAfter))));
+    }
+
+    /**
+     * As {@link #navApplicableOn}, reading only what is already stored — no fetch, no write. For a
+     * dry run, which must not change anything.
+     */
+    public Optional<MfNavHistory> storedNavApplicableOn(String schemeCode, LocalDate date, int maxDaysAfter) {
+        if (schemeCode == null || schemeCode.trim().isEmpty() || date == null) return Optional.empty();
+        return navHistoryRepository.findFirstBySchemeCodeAndDateGreaterThanEqualOrderByDateAsc(schemeCode.trim(), date)
+            .filter(h -> !h.getDate().isAfter(date.plusDays(Math.max(0, maxDaysAfter))));
     }
 
     /** Most recently stored NAV for a scheme, if any history has been fetched for it. */

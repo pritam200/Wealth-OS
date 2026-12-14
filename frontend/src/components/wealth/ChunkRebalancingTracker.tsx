@@ -2,7 +2,9 @@ import { useEffect, useState, useCallback } from 'react';
 import { Layers, ChevronDown, ChevronUp, Plus, Target, CheckCircle2 } from 'lucide-react';
 import { redemptionApi } from '../../api/redemption';
 import type { MfRedemption, DeploymentPlan } from '../../api/redemption';
-import { useMaskedText } from '../shared/Amount';
+import { isProceedsInProgress, pendingProceeds } from '../../api/redemption';
+import { ProceedsStatusBadge } from './ProceedsStatusBadge';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -59,15 +61,16 @@ function RedemptionCard({ r, onChanged }: { r: MfRedemption; onChanged: () => vo
   const complete = r.status === 'COMPLETED' || remaining <= 0;
 
   return (
-    <div className="rounded-xl border border-surface-border bg-surface-hover/40 p-3">
+    <div className="rounded-xl border border-surface-border bg-surface-card p-3 shadow-xs transition-shadow hover:shadow-md">
       <div className="flex items-start justify-between gap-3 mb-2.5 flex-wrap">
         <div className="min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-sm text-ink font-semibold truncate">{r.fundName ?? r.symbol}</span>
             <span className={r.gainType === 'LTCG' ? 'pill-bull' : 'pill-neutral'}>{r.gainType}</span>
-            {complete
-              ? <span className="pill-bull"><CheckCircle2 size={11} /> Fully deployed</span>
-              : <span className="pill-info">Redeployment open</span>}
+            <ProceedsStatusBadge r={r} />
+            {!isProceedsInProgress(r) && (complete
+              ? <span className="pill-bull"><CheckCircle2 size={16} /> Fully deployed</span>
+              : <span className="pill-info">Redeployment open</span>)}
           </div>
           <div className="text-2xs text-gray-500 mt-0.5">
             Redeemed <span className="font-mono tabular-nums">{fmtNum(r.unitsRedeemed)}</span> units
@@ -75,30 +78,30 @@ function RedemptionCard({ r, onChanged }: { r: MfRedemption; onChanged: () => vo
           </div>
         </div>
         <button onClick={() => setOpen(o => !o)} className="btn-ghost text-2xs shrink-0">
-          {open ? <>Hide plan <ChevronUp size={11} /></> : <>Deployment plan <ChevronDown size={11} /></>}
+          {open ? <>Hide plan <ChevronUp size={16} /></> : <>Deployment plan <ChevronDown size={16} /></>}
         </button>
       </div>
 
       {/* Target → executed → pending */}
       <div className="grid grid-cols-3 gap-2 mb-2.5">
-        <div>
+        <div className="tint-surface tone-sky px-2.5 py-1.5 min-w-0">
           <div className="stat-label mb-0.5">Target</div>
-          <div className="text-xs font-mono tabular-nums text-gray-200">{maskText(fmt(target))}</div>
+          <div className="text-sm font-semibold num text-ink truncate">{maskText(fmt(target))}</div>
         </div>
-        <div>
+        <div className="tint-surface tone-bull px-2.5 py-1.5 min-w-0">
           <div className="stat-label mb-0.5">Executed</div>
-          <div className="text-xs font-mono tabular-nums text-bull">{maskText(fmt(deployed))}</div>
+          <div className="text-sm font-semibold num text-bull truncate">{maskText(fmt(deployed))}</div>
         </div>
-        <div>
+        <div className="tint-surface tone-amber px-2.5 py-1.5 min-w-0">
           <div className="stat-label mb-0.5">Pending</div>
-          <div className={`text-xs font-mono tabular-nums ${remaining > 0 ? 'text-neutral' : 'text-gray-500'}`}>
+          <div className={`text-sm font-semibold num truncate ${remaining > 0 ? 'text-neutral' : 'text-gray-500'}`}>
             {maskText(fmt(remaining))}
           </div>
         </div>
       </div>
 
-      <div className="w-full h-2 rounded-full bg-surface-card overflow-hidden mb-1.5">
-        <div className="h-full rounded-full bg-bull transition-all" style={{ width: `${pct}%` }} />
+      <div className="w-full h-2 rounded-full bg-surface-hover overflow-hidden mb-1.5 tone-bull">
+        <div className="meter-fill-tone transition-all duration-500" style={{ width: `${pct}%` }} />
       </div>
       <div className="flex items-center justify-between text-2xs text-gray-500 mb-2.5">
         <span><span className="font-mono tabular-nums">{pct.toFixed(0)}%</span> redeployed</span>
@@ -127,7 +130,7 @@ function RedemptionCard({ r, onChanged }: { r: MfRedemption; onChanged: () => vo
         <div className="border-t border-surface-border pt-2.5 mb-2.5">
           {plan ? (
             <>
-              <div className="stat-label mb-1.5 flex items-center gap-1.5"><Target size={11} /> Suggested tranches</div>
+              <div className="stat-label mb-1.5 flex items-center gap-1.5"><Target size={16} /> Suggested tranches</div>
               <div className="space-y-1.5">
                 {plan.tranches.map((t, i) => (
                   <div key={i} className="flex items-start justify-between gap-2 text-2xs">
@@ -163,7 +166,7 @@ function RedemptionCard({ r, onChanged }: { r: MfRedemption; onChanged: () => vo
                    className="input-field text-2xs py-1 flex-1 min-w-[120px]" style={{ minHeight: 28 }} />
             <button onClick={addChunk} disabled={saving}
                     className="btn-secondary text-2xs py-1 px-2 shrink-0">
-              <Plus size={11} /> {saving ? 'Saving…' : 'Record chunk'}
+              <Plus size={16} /> {saving ? 'Saving…' : 'Record chunk'}
             </button>
           </div>
           {error && <p className="text-2xs text-bear mt-1.5">{error}</p>}
@@ -190,21 +193,36 @@ export function ChunkRebalancingTracker() {
 
   const open = redemptions.filter(r => r.status === 'ACTIVE' && (r.cashRemaining ?? 0) > 0);
   const done = redemptions.filter(r => !open.includes(r));
-  const awaiting = open.reduce((s, r) => s + (r.cashRemaining ?? 0), 0);
+  // Only settled proceeds are in the bank; an in-progress payout is still on its way.
+  const awaiting = open.filter(r => !isProceedsInProgress(r)).reduce((s, r) => s + (r.cashRemaining ?? 0), 0);
+  const inTransit = redemptions.reduce((s, r) => s + pendingProceeds(r), 0);
 
   if (loading) return <div className="card animate-pulse h-40 bg-surface-hover" />;
 
   return (
     <div className="card">
       <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
-        <h3 className="section-title mb-0"><Layers size={15} className="text-brand-light" /> Chunk Rebalancing Tracker</h3>
-        {awaiting > 0 && (
-          <span className="pill-neutral">
-            <span className="font-mono tabular-nums">{maskText(fmt(awaiting))}</span> awaiting redeployment
-          </span>
-        )}
+        <h3 className="section-title mb-0 tone-teal"><span className="icon-badge icon-badge-sm" aria-hidden><Layers size={16} /></span> Chunk Rebalancing Tracker</h3>
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {inTransit > 0 && (
+            <span className="pill-neutral">
+              <span className="font-mono tabular-nums">{maskText(fmt(inTransit))}</span> awaiting bank credit
+            </span>
+          )}
+          {awaiting > 0 && (
+            <span className="pill-neutral">
+              <span className="font-mono tabular-nums">{maskText(fmt(awaiting))}</span> awaiting redeployment
+            </span>
+          )}
+        </div>
       </div>
 
+      {inTransit > 0 && (
+        <p className="text-2xs text-gray-600 mb-3">
+          Redemptions in progress: the units have left the fund and the payout is on its way to your bank,
+          usually within a few working days. The amount is an estimate at the applicable NAV until the credit lands.
+        </p>
+      )}
       {awaiting > 0 && (
         <p className="text-2xs text-gray-600 mb-3">
           This is money already sitting in your bank from a redemption — it's part of your cash

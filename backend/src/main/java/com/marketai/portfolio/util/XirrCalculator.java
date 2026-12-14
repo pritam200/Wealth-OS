@@ -83,14 +83,26 @@ public final class XirrCalculator {
     public static java.math.BigDecimal holdingXirr(com.marketai.portfolio.entity.Holding h,
                                                    java.util.List<com.marketai.portfolio.entity.Transaction> txns) {
         if (txns == null || txns.isEmpty()) return h.getXirr();
+        // Opening-balance or placeholder-date transactions cannot anchor a real cash-flow XIRR.
+        if (txns.stream().anyMatch(com.marketai.portfolio.entity.Transaction::isAcquisitionDateUnknown)) {
+            return h.getXirr();
+        }
         java.util.List<CashFlow> flows = new java.util.ArrayList<>();
         for (com.marketai.portfolio.entity.Transaction t : txns) {
             if (t.getTransactionDate() == null || t.getPrice() == null || t.getQuantity() == null) continue;
-            // Bonus shares and splits move no money.
+            // Bonus shares, splits and demergers move no external cash.
             if (t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.BONUS
-                    || t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.SPLIT) continue;
-            java.math.BigDecimal amount = t.getPrice().multiply(t.getQuantity());
-            if (t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.BUY) amount = amount.negate();
+                    || t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.SPLIT
+                    || t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.DEMERGER) continue;
+            // Include non-STT charges (brokerage / stamp duty) via Transaction.getTotalAmount().
+            java.math.BigDecimal amount = t.getTotalAmount();
+            if (amount == null || amount.signum() <= 0) {
+                amount = t.getPrice().multiply(t.getQuantity());
+            }
+            if (t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.BUY
+                    || t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.TRANSFER_IN) {
+                amount = amount.negate();
+            }
             flows.add(new CashFlow(t.getTransactionDate(), amount));
         }
         // The ledger must explain the units actually held. A partial ledger (some SIP instalments
@@ -105,14 +117,26 @@ public final class XirrCalculator {
         return pct != null ? java.math.BigDecimal.valueOf(pct).setScale(2, java.math.RoundingMode.HALF_UP) : h.getXirr();
     }
 
-    /** Units the transactions add up to: buys and bonuses in, sells out. */
+    /** Units the transactions add up to: buys and bonuses in, splits rescaled in date order, sells out. */
     public static java.math.BigDecimal ledgerUnits(java.util.List<com.marketai.portfolio.entity.Transaction> txns) {
+        if (txns == null || txns.isEmpty()) return java.math.BigDecimal.ZERO;
+        java.util.List<com.marketai.portfolio.entity.Transaction> ordered = new java.util.ArrayList<>(txns);
+        ordered.sort(java.util.Comparator.comparing(
+            com.marketai.portfolio.entity.Transaction::getTransactionDate,
+            java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder()))
+            .thenComparing(t -> t.getId() != null ? t.getId() : Long.MAX_VALUE));
         java.math.BigDecimal net = java.math.BigDecimal.ZERO;
-        for (com.marketai.portfolio.entity.Transaction t : txns) {
-            if (t.getQuantity() == null || t.getType() == null) continue;
+        for (com.marketai.portfolio.entity.Transaction t : ordered) {
+            if (t.getType() == null) continue;
+            if (t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.SPLIT) {
+                java.math.BigDecimal m = t.splitMultiplier();
+                if (m != null) net = net.multiply(m);
+                continue;
+            }
+            if (t.getQuantity() == null) continue;
             switch (t.getType()) {
-                case BUY, BONUS -> net = net.add(t.getQuantity());
-                case SELL -> net = net.subtract(t.getQuantity());
+                case BUY, BONUS, TRANSFER_IN -> net = net.add(t.getQuantity());
+                case SELL, TRANSFER_OUT -> net = net.subtract(t.getQuantity());
                 default -> { }
             }
         }
@@ -120,14 +144,17 @@ public final class XirrCalculator {
     }
 
     /**
-     * True when the ledger accounts for the units held (within 2%). A split rescales units without
-     * recording the multiplier, so a ledger with one is given the benefit of the doubt.
+     * True when the ledger accounts for the units held (within 2%). Split ratios are applied in
+     * date order; only a legacy split row missing its ratio falls back to trusting the holding.
      */
     public static boolean ledgerExplainsUnits(com.marketai.portfolio.entity.Holding h,
                                               java.util.List<com.marketai.portfolio.entity.Transaction> txns) {
         java.math.BigDecimal held = h.getQuantity();
         if (held == null || held.signum() <= 0) return true;
-        if (txns.stream().anyMatch(t -> t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.SPLIT)) return true;
+        boolean hasUnusableSplit = txns.stream().anyMatch(t ->
+            t.getType() == com.marketai.portfolio.entity.Transaction.TransactionType.SPLIT
+                && t.splitMultiplier() == null);
+        if (hasUnusableSplit) return true;
         return ledgerUnits(txns).subtract(held).abs().compareTo(held.multiply(new java.math.BigDecimal("0.02"))) <= 0;
     }
 }

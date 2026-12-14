@@ -28,6 +28,7 @@ public class GmailSyncScheduler {
     private final GmailTokenRepository tokenRepo;
     private final SyncJobService jobService;
     private final GmailWatchService watchService;
+    private final com.marketai.gmail.repository.ProcessedEmailRepository processedEmailRepo;
     private final com.marketai.common.jobs.JobHealthRecorder jobHealth;
 
     /**
@@ -54,20 +55,20 @@ public class GmailSyncScheduler {
     }
 
     /**
-     * Backlog sweep. A message that failed, hit a parser gap, or is still sitting in review
-     * only ever gets another chance when re-scanned — and {@link #scheduledSync} above only
-     * ever looks forward from the last watermark, so a message that first failed weeks ago
-     * would otherwise sit un-retried forever even after a parser fix ships. Runs far less often
-     * than the incremental poll: these ids don't go stale by the hour, and re-fetching every
-     * backlog message from Gmail on every run would burn quota for no benefit between parser
-     * changes.
+     * Backlog sweep. A message that failed transiently, hit a parser gap, or is awaiting review
+     * is picked up once its exponential-backoff window is due (15m cadence, gated by
+     * {@code countRetryableDue} so idle mailboxes emit no wasted sync jobs).
      */
-    @Scheduled(fixedDelay = 604_800_000, initialDelay = 300_000)
+    @Scheduled(fixedDelay = 900_000, initialDelay = 120_000)
     public void scheduledRetrySweep() {
         jobHealth.record("gmail-retry-sweep", run -> {
+            java.time.LocalDateTime now = java.time.LocalDateTime.now();
             for (GmailToken token : tokenRepo.findAll()) {
                 try {
                     if (token.getUser() == null) continue;
+                    long due = processedEmailRepo.countRetryableDue(
+                        token.getUser().getId(), now, com.marketai.sync.worker.SyncJobRunner.MAX_AUTO_RETRIES);
+                    if (due <= 0) continue;
                     jobService.enqueue(token.getUser(), SyncJobType.GMAIL_RETRY_FAILED,
                         SyncTrigger.SCHEDULED, null);
                 } catch (Exception e) {

@@ -1,0 +1,24 @@
+[
+  {
+    "senderDomain": "mail.acmebank.in",
+    "subjectShape": "account activity for # # #",
+    "source": "USER_EDIT",
+    "input": "Rs 349.00 debited from A/c XX••••3801 on 19-11-2026 to VPA swiggy@icici Swiggy UPI Ref ••••9012",
+    "expected": {
+      "instrument_type": "BANK", "transaction_type": "DEBIT", "sub_type": null, "merchant": "Swiggy",
+      "payment_method": "UPI", "transaction_date": "2026-11-19", "amount_inr": 349.00,
+      "evidence": "Rs 349.00 debited from A/c XX••••3801 on 19-11-2026 to VPA swiggy@icici Swiggy UPI Ref ••••9012"
+    }
+  },
+  {
+    "senderDomain": "mail.acmebank.in",
+    "subjectShape": "salary credited for #",
+    "source": "USER_EDIT",
+    "input": "Rs 85000.00 credited to A/c XX••••3801 on 01-11-2026 by NEFT from ACME TECHNOLOGIES PVT LTD SALARY NOV",
+    "expected": {
+      "instrument_type": "BANK", "transaction_type": "CREDIT", "sub_type": "SALARY", "merchant": "Acme Technologies",
+      "transaction_date": "2026-11-01", "amount_inr": 85000.00,
+      "evidence": "Rs 85000.00 credited to A/c XX••••3801 on 01-11-2026 by NEFT from ACME TECHNOLOGIES PVT LTD SALARY NOV"
+    }
+  }
+]

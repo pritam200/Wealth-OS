@@ -1,13 +1,16 @@
 import { VerificationBadge } from '../../components/portfolio/VerificationBadge';
-import { useState, useEffect, useCallback, Fragment } from 'react';
+import { useState, useEffect, useRef, Fragment } from 'react';
 import {
   Shield, TrendingUp, AlertTriangle, Landmark,
   CreditCard, RefreshCw, PieChart, ArrowUpRight, ArrowDownRight,
-  Coins, Briefcase, Banknote,
-  ChevronDown, ChevronUp, Calendar, Eye, EyeOff,
+  Coins, Briefcase, Banknote, Download,
+  ChevronDown, ChevronUp, Calendar, Eye, EyeOff, X, Check, Circle,
 } from 'lucide-react';
 import { StatTile } from '../../components/shared/StatTile';
-import { Amount, MaskedSentence, useMaskedText } from '../../components/shared/Amount';
+import { LoadFailure } from '../../components/shared/LoadFailure';
+import { Amount, MaskedSentence } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { downloadCsv } from '../../utils/csv';
 import { usePrivacyStore } from '../../store/privacyStore';
 import { HoldingTrendBadge } from '../../components/wealth/HoldingTrendBadge';
 import { MfTrendBadge } from '../../components/wealth/MfTrendBadge';
@@ -16,11 +19,19 @@ import { LoanSection } from '../../components/wealth/LoanSection';
 import { WealthCalculator } from '../../components/wealth/WealthCalculator';
 import { amfiNavApi } from '../../api/amfiNav';
 import { portfolioApi } from '../../api/portfolio';
-import { wealthApi } from '../../api/wealth';
+import { useCachedQuery } from '../../data/useCachedQuery';
+import { Q } from '../../data/queries';
 import type { PortfolioContext } from '../../api/wealth';
 import type { PortfolioSummary, HoldingDto } from '../../types';
 import { PieChart as RechartsPie, Pie, Cell, Tooltip, ResponsiveContainer } from 'recharts';
-import { tooltipStyle, CHART } from '../../theme/chartTheme';
+import { tooltipStyle, CHART, seriesColor } from '../../theme/chartTheme';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { SectionHeader } from '../../components/shared/SectionHeader';
+import { useConfirm } from '../../components/shared/useConfirm';
+import { clickable } from '../../components/shared/clickable';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { TableScroll } from '../../components/shared/Table';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -30,8 +41,6 @@ const fmtPct = (n: number) => `${n >= 0 ? '+' : ''}${(n || 0).toFixed(2)}%`;
    PORTFOLIO (stocks + MF from backend)
 ───────────────────────────────────────────────────────────── */
 export function PortfolioSection({ onValues, showSignal = false, only }: { onValues: (inv: number, cur: number, mfCur: number) => void; showSignal?: boolean; only?: 'stocks' | 'mf' }) {
-  const [summary, setSummary] = useState<PortfolioSummary | null>(null);
-  const [loading, setLoading] = useState(true);
   const [sellId, setSellId] = useState<number | null>(null);
   const [sellQty, setSellQty] = useState('');
   const [sellPrice, setSellPrice] = useState('');
@@ -40,20 +49,25 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
   // A refusal belongs to the sale it was for: opening, switching or closing a sell row starts clean.
   useEffect(() => { setSellError(null); setSellDate(new Date().toLocaleDateString('en-CA')); }, [sellId]);
   const [rebuilding, setRebuilding] = useState(false);
+  const onValuesRef = useRef(onValues);
+  onValuesRef.current = onValues;
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      const { data: list } = await portfolioApi.list();
-      if (!list.length) { setSummary(null); onValues(0, 0, 0); setLoading(false); return; }
-      // Every portfolio row the user owns, totalled on the server — the browser never re-adds
-      // holdings, so this screen's totals are the same numbers every other screen shows.
-      const { data: merged } = await portfolioApi.getCombinedSummary();
-      setSummary(merged);
-      onValues(merged.totalInvested ?? 0, merged.currentValue ?? 0, merged.mfCurrentValue ?? 0);
-    } catch { onValues(0, 0, 0); }
-    setLoading(false);
-  };
+  // Every portfolio row the user owns, totalled on the server — the browser never re-adds
+  // holdings, so this screen's totals are the same numbers every other screen shows. Cached, so
+  // the three screens that embed this table (Wealth, Net Worth & Risk, Stocks) share one load.
+  const holdingsQ = useCachedQuery<PortfolioSummary | null>('portfolio:combined-or-empty', async () => {
+    const { data: list } = await portfolioApi.list();
+    if (!list.length) return null;
+    return (await portfolioApi.getCombinedSummary()).data;
+  });
+  const summary = holdingsQ.data;
+  const loading = holdingsQ.isLoading;
+  const failed = holdingsQ.error !== null;
+  const load = holdingsQ.reload;
+  useEffect(() => {
+    if (loading) return;
+    onValuesRef.current(summary?.totalInvested ?? 0, summary?.currentValue ?? 0, summary?.mfCurrentValue ?? 0);
+  }, [summary, loading]);
 
   const doSell = async (holdingId: number, holdingPortfolioId: number) => {
     if (!sellQty || !sellPrice) return;
@@ -67,34 +81,67 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
     }
   };
 
-  useEffect(() => { load(); }, []);
-
   const holdings = summary?.holdings ?? [];
   const cur = summary?.currentValue ?? 0;
   const stocks = holdings.filter(h => !h.symbol?.endsWith('.MF'));
   const mfs    = holdings.filter(h => h.symbol?.endsWith('.MF'));
   const sell = { sellId, setSellId, sellQty, setSellQty, sellPrice, setSellPrice, sellDate, setSellDate, sellError, doSell };
 
+  const exportHoldingsCsv = () => {
+    const rows = only === 'stocks' ? stocks : only === 'mf' ? mfs : holdings;
+    if (!rows.length) return;
+    downloadCsv(
+      `portfolio-${only ?? 'all'}-${new Date().toLocaleDateString('en-CA')}.csv`,
+      ['Type', 'Symbol', 'Name', 'Broker', 'Folio', 'Buy Date', 'Quantity', 'Avg Cost', 'Current Price', 'Invested', 'Current Value', 'P&L %', 'XIRR %', 'Status'],
+      rows.map(h => [
+        h.symbol?.endsWith('.MF') ? 'MF' : 'STOCK',
+        h.symbol, h.name, h.broker, h.folio, h.buyDate,
+        h.quantity, h.averageCost, h.currentPrice, h.investedValue,
+        h.currentValue, h.pnlPercent, h.xirr, h.valuationBasis,
+      ])
+    );
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="row-split">
         <div className="flex items-center gap-2">
-          <Briefcase size={14} className="text-brand" />
+          <Briefcase size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">Investments</h3>
           {cur > 0 && <span className="text-xs text-gray-500 font-mono"><Amount value={fmtINR(cur)} /></span>}
         </div>
         <div className="flex items-center gap-1.5">
+          {holdings.length > 0 && (
+            <button onClick={exportHoldingsCsv} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1" title="Export holdings to CSV">
+              <Download size={16} /> CSV
+            </button>
+          )}
           <button onClick={async () => { setRebuilding(true); try { await portfolioApi.rebuild(); await load(); } catch {} setRebuilding(false); }}
             disabled={rebuilding} className="btn-ghost text-2xs px-2 py-1 text-neutral hover:text-neutral"
             title="Recalculate all holdings from transaction history — fixes quantity/P&L mismatches">
             {rebuilding ? 'Rebuilding…' : 'Rebuild'}
           </button>
-          <button aria-label="Refresh" onClick={() => load()} className="btn-icon"><RefreshCw size={12} /></button>
+          <button aria-label="Refresh" onClick={() => load()} className="btn-icon"><RefreshCw size={20} /></button>
         </div>
       </div>
+      {failed && <LoadFailure what="your portfolio holdings" onRetry={load} />}
+      {!failed && summary && !only && (
+        summary.xirr != null || summary.cagr != null || summary.sharpeRatio != null || summary.volatility != null || summary.maxDrawdown != null || summary.beta != null
+      ) && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+          <StatTile label="Portfolio XIRR" value={summary.xirr == null ? '—' : `${summary.xirr.toFixed(2)}%`} Icon={TrendingUp} tone={summary.xirr != null && summary.xirr >= 0 ? 'bull' : 'bear'} sensitive={false} />
+          <StatTile label="CAGR" value={summary.cagr == null ? '—' : `${summary.cagr.toFixed(2)}%`} Icon={TrendingUp} tone="brand" sensitive={false} />
+          <StatTile label="Sharpe Ratio" value={summary.sharpeRatio == null ? '—' : summary.sharpeRatio.toFixed(2)} Icon={Shield} tone="brand" sensitive={false} />
+          <StatTile label="Beta vs Nifty" value={summary.beta == null ? '—' : summary.beta.toFixed(2)} Icon={Shield} tone="neutral" sensitive={false} />
+          <StatTile label="Volatility (Ann.)" value={summary.volatility == null ? '—' : `${summary.volatility.toFixed(1)}%`} Icon={AlertTriangle} tone="neutral" sensitive={false} />
+          <StatTile label="Max Drawdown" value={summary.maxDrawdown == null ? '—' : `-${summary.maxDrawdown.toFixed(1)}%`} Icon={ArrowDownRight} tone="bear" sensitive={false} />
+        </div>
+      )}
       {loading
         ? <div className="h-12 animate-pulse bg-surface-hover rounded" />
-        : !holdings.length
+        : failed
+          ? null
+          : !holdings.length
           ? <p className="text-gray-600 text-xs text-center py-6">No holdings yet — use Bulk Import or connect Gmail to auto-import trades.</p>
           : (
             <>
@@ -150,6 +197,7 @@ type SellState = {
 // `inv` / `cur` are the server's totals for this group — not re-added from the rows here.
 function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSignal = false }:
   { title: string; Icon: any; holdings: HoldingDto[]; inv: number; cur: number; sell: SellState; reload: () => void; showSignal?: boolean }) {
+  const confirm = useConfirm();
   const masked = usePrivacyStore(s => s.masked);
   const mask = (v: string | number) => (masked ? '••••••' : v);
   const [open, setOpen] = useState(true);
@@ -212,24 +260,24 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3 cursor-pointer" onClick={() => setOpen(o => !o)}>
+      <div className="row-split mb-3 cursor-pointer" {...clickable(() => setOpen(o => !o), open)}>
         <div className="flex items-center gap-2">
-          <Icon size={14} className="text-brand" />
+          <Icon size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">{title}</h3>
           <span className="text-2xs bg-brand/15 text-brand px-1.5 py-0.5 rounded-full">{holdings.length}</span>
           <span className="text-xs text-gray-500 font-mono">{mask(fmtINR(cur))}</span>
         </div>
-        {open ? <ChevronUp size={14} className="text-gray-500" /> : <ChevronDown size={14} className="text-gray-500" />}
+        {open ? <ChevronUp size={16} className="text-gray-500" /> : <ChevronDown size={16} className="text-gray-500" />}
       </div>
       {open && (
         <div className="space-y-3">
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <StatTile label="Invested" value={fmtINR(inv)} Icon={Landmark} tone="brand" />
             <StatTile label="Current" value={fmtINR(cur)} Icon={TrendingUp} tone="brand" />
             <StatTile label="Gain/Loss" value={fmtINR(pnl)} Icon={pnl >= 0 ? ArrowUpRight : ArrowDownRight} tone={pnl >= 0 ? 'bull' : 'bear'} sub={fmtPct(pnlPct)} />
             <StatTile label="Count" value={String(holdings.length)} Icon={Icon} tone="neutral" sensitive={false} />
           </div>
-          <div className="overflow-x-auto">
+          <TableScroll>
             <table className="data-table">
               <thead><tr>
                 <th className="text-left">{isMf ? 'Fund' : 'Symbol'}</th>
@@ -284,11 +332,12 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
                       className="text-2xs px-1.5 py-0.5 rounded border border-bear/40 text-bear hover:bg-bear/10 mr-1">{isMf ? 'Redeem' : 'Sell'}</button>
                     <button title="Remove this holding and its transaction history — for incorrect or duplicate entries"
                       onClick={async () => {
-                        if (!window.confirm(`Remove "${h.name || h.symbol}" and its transaction history? This cannot be undone.`)) return;
+                        if (!(await confirm({ title: `Remove "${h.name || h.symbol}"?`, description: 'Its transaction history is removed too. This cannot be undone.', confirmLabel: 'Remove' }))) return;
                         await portfolioApi.removeHolding(h.portfolioId, h.id);
                         reload();
                       }}
-                      className="text-2xs px-1.5 py-0.5 rounded border border-surface-border text-gray-500 hover:text-bear hover:border-bear/40">✕</button>
+                      aria-label={`Remove ${h.name || h.symbol}`}
+                      className="btn-icon align-middle hover:!text-bear"><X size={16} aria-hidden /></button>
                   </td>
                 </tr>
                 {editId === h.id && (
@@ -352,7 +401,7 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
                 </Fragment>
               ))}</tbody>
             </table>
-          </div>
+          </TableScroll>
         </div>
       )}
     </div>
@@ -374,20 +423,20 @@ export function NetWorthBar({ wealth, emi = 0 }: { wealth: PortfolioContext | nu
   // What net worth subtracts: loans and what is owed on credit cards.
   const loans = wealth.totalLiabilities ?? loanOnly;
   const pieData  = [
-    stockOnly > 0     ? { name: 'Stocks',        value: stockOnly,     fill: '#3B82F6' } : null,
-    mfCurrent > 0     ? { name: 'Mutual Funds',  value: mfCurrent,     fill: '#10B981' } : null,
-    fdVal > 0         ? { name: 'FD',            value: fdVal,         fill: '#10B981' } : null,
-    rdVal > 0         ? { name: 'RD',            value: rdVal,         fill: '#F59E0B' } : null,
-    epfVal > 0        ? { name: 'EPF',           value: epfVal,        fill: '#0EA5E9' } : null,
-    otherVal > 0      ? { name: 'Other',         value: otherVal,      fill: '#64748B' } : null,
-    cashVal > 0       ? { name: 'Cash',          value: cashVal,       fill: '#22C55E' } : null,
+    stockOnly > 0     ? { name: 'Stocks',        value: stockOnly,     fill: seriesColor(0) } : null,
+    mfCurrent > 0     ? { name: 'Mutual Funds',  value: mfCurrent,     fill: seriesColor(1) } : null,
+    fdVal > 0         ? { name: 'FD',            value: fdVal,         fill: seriesColor(2) } : null,
+    rdVal > 0         ? { name: 'RD',            value: rdVal,         fill: seriesColor(3) } : null,
+    epfVal > 0        ? { name: 'EPF',           value: epfVal,        fill: seriesColor(4) } : null,
+    otherVal > 0      ? { name: 'Other',         value: otherVal,      fill: seriesColor(5) } : null,
+    cashVal > 0       ? { name: 'Cash',          value: cashVal,       fill: seriesColor(6) } : null,
   ].filter(Boolean) as { name: string; value: number; fill: string }[];
   if (total === 0) return null;
   return (
     <div className="card-elevated">
       <div className="flex items-center justify-between gap-2.5 mb-4">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-brand"><Banknote size={15} /></div>
+          <div className="icon-badge-brand"><Banknote size={16} /></div>
           <div>
             <h3 className="font-bold text-ink text-sm">Net Worth Summary</h3>
             <p className="text-2xs text-gray-500">Everything you own, minus what you owe</p>
@@ -397,21 +446,15 @@ export function NetWorthBar({ wealth, emi = 0 }: { wealth: PortfolioContext | nu
           className={`flex items-center gap-1.5 text-2xs font-semibold px-2.5 py-1.5 rounded-lg transition-colors shrink-0 ${
             masked ? 'text-gray-400 hover:text-ink hover:bg-surface-hover' : 'text-brand-light bg-brand/10'
           }`}>
-          {masked ? <Eye size={13} /> : <EyeOff size={13} />}
+          {masked ? <Eye size={16} /> : <EyeOff size={16} />}
           {masked ? 'Show' : 'Hide'} wealth
         </button>
       </div>
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 mb-4">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,12.5rem),1fr))] gap-2.5 mb-4">
         <StatTile label="Total Assets" value={fmtINR(total)} Icon={Coins} tone="brand" />
         <StatTile label={cardDues > 0 ? 'Loans + card dues' : 'Loans'} value={fmtINR(loans)} Icon={CreditCard} tone="bear"
           sub={cardDues > 0 ? `cards ${masked ? '••••' : fmtINR(cardDues)}` : undefined} />
-        <div className="kpi-tile">
-          <div className="icon-badge-bull"><TrendingUp size={15} /></div>
-          <div className="min-w-0">
-            <div className="stat-label">Net Worth</div>
-            <div className="stat-value-gradient text-sm">{masked ? '••••••' : fmtINR(net)}</div>
-          </div>
-        </div>
+        <StatTile label="Net Worth" value={fmtINR(net)} Icon={TrendingUp} tone="bull" />
         <StatTile label="FD + RD + EPF + Other" value={fmtINR(fdVal + rdVal + epfVal + otherVal)} Icon={Landmark} tone="neutral" />
         <StatTile label="Monthly EMI" value={fmtINR(emi) + '/mo'} Icon={Calendar} tone="bear" />
       </div>
@@ -422,18 +465,20 @@ export function NetWorthBar({ wealth, emi = 0 }: { wealth: PortfolioContext | nu
         </div>
       )}
       {pieData.length > 1 && (
-        <div className="flex items-center gap-6">
-          <ResponsiveContainer width="35%" height={110}>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-8">
+          <div className="w-full sm:w-[220px] shrink-0" role="img" aria-label="Asset allocation donut chart">
+          <ResponsiveContainer width="100%" height={180} minWidth={0}>
             <RechartsPie>
-              <Pie data={pieData} cx="50%" cy="50%" innerRadius={28} outerRadius={50} dataKey="value" nameKey="name" paddingAngle={3}>
+              <Pie data={pieData} cx="50%" cy="50%" innerRadius={50} outerRadius={80} dataKey="value" nameKey="name" paddingAngle={3}>
                 {pieData.map((d, i) => <Cell key={i} fill={d.fill} stroke="none" />)}
               </Pie>
               <Tooltip formatter={(v) => (masked ? '••••••' : fmtINR(Number(v ?? 0)))} contentStyle={tooltipStyle} itemStyle={{ color: CHART.ink }} />
             </RechartsPie>
           </ResponsiveContainer>
-          <div className="space-y-1">
+          </div>
+          <div className="space-y-1.5 min-w-0 flex-1">
             {pieData.map(d => (
-              <div key={d.name} className="flex items-center gap-2 text-2xs">
+              <div key={d.name} className="flex items-center gap-2 text-xs">
                 <div className="w-2 h-2 rounded-full shrink-0" style={{ background: d.fill }} />
                 <span className="text-gray-400">{d.name}</span>
                 <span className="text-ink font-mono ml-2">{masked ? '••••••' : fmtINR(d.value)}</span>
@@ -482,7 +527,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
   const allocData = [
     { name: 'Equity', value: Math.round(equityPct), color: CHART.brand },
     { name: 'Debt (FD/RD)', value: Math.round(debtPct), color: CHART.bull },
-    { name: 'EPF', value: Math.round(epfPct), color: '#0EA5E9' },
+    { name: 'EPF', value: Math.round(epfPct), color: seriesColor(4) },
     { name: 'Other', value: Math.round(otherPct), color: CHART.neutral },
   ].filter(d => d.value > 0);
 
@@ -498,7 +543,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
       {/* Risk Score */}
       <div className={`card border ${riskBg}`}>
         <div className="flex items-center gap-2 mb-2">
-          <Shield size={14} className={riskColor} />
+          <Shield size={16} className={riskColor} />
           <h3 className="font-semibold text-ink text-sm">Risk Score</h3>
         </div>
         <div className={`text-4xl font-bold font-mono ${riskColor} mb-1`}>{riskScore}</div>
@@ -528,7 +573,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
       {/* Asset Allocation Pie */}
       <div className="card">
         <div className="flex items-center gap-2 mb-3">
-          <PieChart size={14} className="text-brand" />
+          <PieChart size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">Asset Allocation</h3>
         </div>
         {allocData.length > 0 ? (
@@ -557,7 +602,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
       {/* Recommendations */}
       <div className="card">
         <div className="flex items-center gap-2 mb-3">
-          <AlertTriangle size={14} className="text-neutral" />
+          <AlertTriangle size={16} className="text-neutral" />
           <h3 className="font-semibold text-ink text-sm">Recommendations</h3>
         </div>
         <ul className="space-y-2">
@@ -578,7 +623,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
               { label: 'No over-leverage', ok: debtToEquity < 0.5 },
             ].map(({ label, ok }) => (
               <div key={label} className={`text-2xs flex items-center gap-1 ${ok ? 'text-bull' : 'text-gray-600'}`}>
-                {ok ? '✓' : '○'} {label}
+                {ok ? <Check size={16} aria-hidden /> : <Circle size={16} aria-hidden />} {label}
               </div>
             ))}
           </div>
@@ -592,13 +637,10 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
    MAIN TAB — RISK MATRIX
 ───────────────────────────────────────────────────────────── */
 export function Tab7RiskMatrix() {
-  const [wealth, setWealth] = useState<PortfolioContext | null>(null);
-
-  const loadSummary = useCallback(async () => {
-    try { const { data } = await wealthApi.getSummary(); setWealth(data); } catch {}
-  }, []);
-
-  useEffect(() => { loadSummary(); }, [loadSummary]);
+  const wealthQ = useCachedQuery(Q.wealthSummary.key, Q.wealthSummary.fetch);
+  const wealth = wealthQ.data;
+  const wealthFailed = wealthQ.error !== null;
+  const loadSummary = wealthQ.reload;
 
   const fdVal   = wealth?.fdValue ?? 0;
   const rdVal   = wealth?.rdValue ?? 0;
@@ -608,23 +650,19 @@ export function Tab7RiskMatrix() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-bull/10 border border-bull/25 flex items-center justify-center text-bull shrink-0">
-          <Shield size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Net Worth &amp; Risk</h2>
-          <p className="text-gray-500 text-xs">Portfolio risk scoring, asset allocation and diversification analysis</p>
-        </div>
-      </div>
+      <PageHeader art="risk" Icon={Shield} title="Net Worth &amp; Risk" subtitle="Portfolio risk scoring, asset allocation and diversification analysis" />
 
       {/* Chart-bearing section (Risk Score gauge + Asset Allocation pie) renders first,
           ahead of plain stat tiles and tables below. */}
-      <RiskScoreCard wealth={wealth} />
+      <SectionNav items={PAGE_ANCHORS[7]} />
+      {wealthFailed && <LoadFailure what="wealth and risk metrics" onRetry={loadSummary} />}
+      <div id="risk-score" className="scroll-mt-anchor">
+        <RiskScoreCard wealth={wealth} />
+      </div>
 
       {/* Net worth summary strip */}
       {totalAssets > 0 && (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div id="risk-summary" className="scroll-mt-anchor grid grid-cols-2 lg:grid-cols-4 gap-3">
           <StatTile label="Total Assets" value={fmtINR(totalAssets)} Icon={Coins} tone="brand" />
           <StatTile label="Equity Value" value={fmtINR(stocksCurrent)} Icon={TrendingUp} tone="brand" />
           <StatTile label="Fixed Income" value={fmtINR(fdVal + rdVal)} Icon={Landmark} tone="bull" />
@@ -632,15 +670,17 @@ export function Tab7RiskMatrix() {
         </div>
       )}
 
-      <PortfolioSection onValues={() => {}} />
+      <div id="risk-investments" className="scroll-mt-anchor">
+        <PortfolioSection onValues={() => {}} />
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div>
-          <h3 className="text-ink font-semibold text-sm mb-3">Liabilities</h3>
+        <div id="risk-liabilities" className="scroll-mt-anchor">
+          <SectionHeader title="Liabilities" />
           <LoanSection onRefresh={loadSummary} />
         </div>
-        <div>
-          <h3 className="text-ink font-semibold text-sm mb-3">Wealth Projections</h3>
+        <div id="risk-projections" className="scroll-mt-anchor">
+          <SectionHeader title="Wealth Projections" />
           <WealthCalculator />
         </div>
       </div>

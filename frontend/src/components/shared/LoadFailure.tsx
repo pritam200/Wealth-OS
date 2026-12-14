@@ -10,17 +10,17 @@ import { AlertTriangle, RotateCw } from 'lucide-react';
  */
 export function LoadFailure({ what, onRetry }: { what: string; onRetry?: () => void }) {
   return (
-    <div className="flex items-start gap-2.5 rounded-lg border border-bear/30 bg-bear/5 p-3">
-      <AlertTriangle size={14} className="text-bear shrink-0 mt-0.5" />
+    <div role="alert" className="flex items-start gap-3 rounded-card border border-bear/30 bg-bear/5 p-3.5">
+      <span className="icon-badge-bear icon-badge-sm mt-0.5"><AlertTriangle size={16} aria-hidden /></span>
       <div className="min-w-0 flex-1">
-        <p className="text-xs text-ink font-medium">Could not load {what}</p>
-        <p className="text-2xs text-gray-500 mt-0.5">
+        <p className="text-sm text-ink font-semibold">Could not load {what}</p>
+        <p className="text-xs text-gray-500 mt-0.5">
           This is a loading problem, not an empty list — don't read it as "nothing to show".
         </p>
       </div>
       {onRetry && (
-        <button onClick={onRetry} className="btn-ghost text-2xs py-1 px-2 shrink-0">
-          <RotateCw size={11} /> Retry
+        <button onClick={onRetry} className="btn-secondary btn-sm shrink-0">
+          <RotateCw size={16} aria-hidden /> Retry
         </button>
       )}
     </div>

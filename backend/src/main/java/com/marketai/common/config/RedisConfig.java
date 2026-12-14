@@ -18,6 +18,7 @@ import java.util.Map;
 
 @Configuration
 @ConditionalOnBean(RedisConnectionFactory.class)
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(name = "spring.cache.type", havingValue = "redis")
 public class RedisConfig {
 
     @Bean

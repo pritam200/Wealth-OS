@@ -81,8 +81,8 @@ public class EmailSignalRecorder {
         put(n, "maturityDate", pe.getMaturityDate());
         put(n, "bank", pe.getBank()); put(n, "principal", pe.getPrincipal()); put(n, "monthlyAmount", pe.getMonthlyAmount());
         put(n, "fundName", pe.getFundName()); put(n, "nav", pe.getNav()); put(n, "units", pe.getUnits()); put(n, "amount", pe.getAmount());
-        put(n, "folio", mask(pe.getFolio())); put(n, "provider", pe.getProvider()); put(n, "isin", pe.getIsin());
-        put(n, "dpId", pe.getDpId()); put(n, "clientId", mask(pe.getClientId()));
+        put(n, "folio", normalizeAccountId(pe.getFolio())); put(n, "provider", pe.getProvider()); put(n, "isin", pe.getIsin());
+        put(n, "dpId", pe.getDpId()); put(n, "clientId", normalizeAccountId(pe.getClientId()));
         put(n, "charges", pe.getCharges()); put(n, "tradeReference", pe.getTradeReference()); put(n, "linkGroup", pe.getLinkGroup());
         put(n, "newSymbol", pe.getNewSymbol()); put(n, "rate", pe.getRate()); put(n, "tds", pe.getTds()); put(n, "corporateAction", pe.getCorporateAction());
         put(n, "ratioFrom", pe.getRatioFrom()); put(n, "ratioTo", pe.getRatioTo()); put(n, "instrumentKind", pe.getInstrumentKind());
@@ -95,6 +95,12 @@ public class EmailSignalRecorder {
     }
 
     private static void put(ObjectNode n, String k, Object v) { if (v != null) n.put(k, v.toString()); }
+
+    private static String normalizeAccountId(String s) {
+        if (s == null) return null;
+        String trimmed = s.trim().replaceAll("\\s+", "");
+        return trimmed.isEmpty() ? null : trimmed;
+    }
 
     static String mask(String s) {
         if (s == null) return null;

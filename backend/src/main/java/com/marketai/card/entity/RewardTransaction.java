@@ -13,7 +13,8 @@ import java.time.LocalDateTime;
  */
 @Entity
 @Table(name = "reward_transactions", indexes = {
-    @Index(name = "idx_reward_txn_card", columnList = "card_id")
+    @Index(name = "idx_reward_txn_card", columnList = "card_id"),
+    @Index(name = "idx_reward_txn_user", columnList = "user_id")
 })
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class RewardTransaction {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Store } from 'lucide-react';
 import { expenseApi, NOT_SPENDING } from '../../api/expense';
 import type { ExpenseResponse } from '../../api/expense';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -65,7 +65,7 @@ export function MerchantSpendSection({ year, month, refreshKey }: { year: number
   return (
     <div className="card">
       <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
-        <h3 className="section-title mb-0"><Store size={15} className="text-brand-light" /> Where It Goes</h3>
+        <h3 className="section-title mb-0"><Store size={16} className="text-brand-light" /> Where It Goes</h3>
         <span className="text-2xs text-gray-500">
           <span className="font-mono tabular-nums">{sorted.length}</span> merchants · {monthLabel}
         </span>

@@ -3,15 +3,29 @@ import { useEffect, useState, useCallback, useMemo } from 'react';
 import { portfolioApi } from '../../api/portfolio';
 import { benchmarksApi } from '../../api/analyst';
 import type { IndexBenchmarks } from '../../api/analyst';
+import { amfiNavApi } from '../../api/amfiNav';
+import { FundBenchmarkCard } from '../../components/mf/FundBenchmarkCard';
+import type { MfPerformanceMetrics } from '../../api/amfiNav';
 import { AllocationChart } from '../../components/portfolio/AllocationChart';
 import { StatTile } from '../../components/shared/StatTile';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { MfTrendBadge } from '../../components/wealth/MfTrendBadge';
 import { RedeemedInvestments } from '../../components/wealth/RedeemedInvestments';
 import { InvestSavingsCard } from '../../components/wealth/InvestSavingsCard';
+import { SipSchedulesCard } from '../../components/mf/SipSchedulesCard';
 import type { PortfolioSummary, Portfolio, HoldingDto, TransactionDto } from '../../types';
 import { Plus, TrendingUp, X, PieChart, Wallet, Layers, Clock, ChevronDown, ChevronUp, Calendar, ArrowUpRight, ArrowDownRight, Filter, RefreshCw, Lightbulb, BarChart3 } from 'lucide-react';
 import { format, parseISO, isAfter, startOfMonth, subDays } from 'date-fns';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { Avatar } from '../../components/shared/Image';
+import { ModalShell } from '../../components/shared/Dialog';
+import { useConfirm } from '../../components/shared/useConfirm';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { TableScroll } from '../../components/shared/Table';
+import { cx } from '../../components/shared/cx';
+import type { Tone } from '../../components/shared/cx';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
+import { useCachedQuery } from '../../data/useCachedQuery';
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -21,24 +35,32 @@ const fmtUnits = (n: number) => n?.toFixed(3) ?? '—';
 const fmtNav = (n: number) => n ? `₹${n.toFixed(2)}` : '—';
 
 /* ── Collapsible Section Wrapper ── */
-function CollapsibleSection({ title, icon, children, onRefresh, loading }: {
-  title: string; icon: React.ReactNode; children: React.ReactNode;
+function CollapsibleSection({ id, title, icon, children, onRefresh, loading, tone = 'section', hero }: {
+  id?: string; title: string; icon: React.ReactNode; children: React.ReactNode;
   onRefresh?: () => void; loading?: boolean;
+  /** Hue of the header chip. */
+  tone?: Tone;
+  /** Render on the section gradient with frosted tiles (the page's one hero). */
+  hero?: boolean;
 }) {
   const [expanded, setExpanded] = useState(true);
   return (
-    <div className="card">
-      <div className="flex items-center justify-between cursor-pointer" onClick={() => setExpanded(e => !e)}>
-        <h3 className="section-title mb-0 flex items-center gap-2">{icon} {title}</h3>
-        <div className="flex items-center gap-2">
-          {onRefresh && (
-            <button onClick={e => { e.stopPropagation(); onRefresh(); }}
-              className="btn-icon p-1 hover:bg-surface-hover rounded" title="Refresh">
-              <RefreshCw size={13} className={loading ? 'animate-spin text-brand' : 'text-gray-500'} />
-            </button>
-          )}
-          {expanded ? <ChevronUp size={14} className="text-gray-500" /> : <ChevronDown size={14} className="text-gray-500" />}
-        </div>
+    <div id={id} className={cx(hero ? 'card-hero' : 'card', 'scroll-mt-anchor', `tone-${tone}`)}>
+      <div className="row-split">
+        <button type="button" onClick={() => setExpanded(e => !e)} aria-expanded={expanded}
+          className="flex items-center gap-2 min-w-0 text-left rounded-lg flex-1">
+          <h3 className="section-title mb-0 flex items-center gap-2.5">
+            <span className={hero ? 'inline-flex items-center justify-center w-7 h-7 rounded-lg bg-white/20' : 'icon-badge !w-7 !h-7'} aria-hidden>{icon}</span>
+            {title}
+          </h3>
+          {expanded ? <ChevronUp size={16} aria-hidden className="text-gray-500 shrink-0" /> : <ChevronDown size={16} aria-hidden className="text-gray-500 shrink-0" />}
+        </button>
+        {onRefresh && (
+          <button onClick={onRefresh} aria-label={`Refresh ${title}`}
+            className="btn-icon p-1 hover:bg-surface-hover rounded" title="Refresh">
+            <RefreshCw size={20} className={loading ? 'animate-spin text-tone-ink' : 'text-gray-500'} />
+          </button>
+        )}
       </div>
       {expanded && <div className="mt-4">{children}</div>}
     </div>
@@ -49,7 +71,7 @@ function Benchmark({ label, ret, color, highlight, sensitive }: { label: string;
   const maskText = useMaskedText();
   const isNeg = ret?.startsWith('-');
   return (
-    <div className={`flex items-center justify-between py-2.5 px-2.5 rounded-lg border-b border-surface-border/50 last:border-0 ${highlight ? 'bg-brand-gradient-soft mb-1' : ''}`}>
+    <div className={`flex items-center justify-between py-2.5 px-2.5 rounded-lg border-b border-surface-border/50 last:border-0 ${highlight ? 'bg-sec-soft ring-1 ring-sec/20 mb-1' : ''}`}>
       <div className="flex items-center gap-2">
         <div className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}` }} />
         <span className={`text-sm ${highlight ? 'text-ink font-medium' : 'text-gray-300'}`}>{label}</span>
@@ -96,14 +118,14 @@ function AddMFModal({ portfolioId, onClose, onAdded }: {
     : Number(form.investedAmount) || 0;
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-lg shadow-2xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border">
+    <ModalShell onClose={onClose} ariaLabel="Add mutual fund holding" size="lg">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="row-split px-6 py-4 border-b border-surface-border">
           <div>
             <h3 className="font-semibold text-ink">Add Mutual Fund Holding</h3>
             <p className="text-2xs text-gray-600 mt-0.5">Log historical lump sum or SIP investment</p>
           </div>
-          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={20} /></button>
         </div>
         <div className="p-6 space-y-4">
           {error && <p className="text-bear text-sm bg-bear/10 px-3 py-2 rounded">{error}</p>}
@@ -113,7 +135,7 @@ function AddMFModal({ portfolioId, onClose, onAdded }: {
             {(['lumpsum', 'sip'] as const).map(t => (
               <button key={t} onClick={() => setType(t)}
                 className={`flex-1 py-2 rounded text-xs font-semibold uppercase tracking-wider transition-all ${
-                  type === t ? 'bg-brand text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
+                  type === t ? 'bg-brand-dark text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
                 }`}>
                 {t === 'lumpsum' ? 'Lump Sum' : 'SIP / Regular'}
               </button>
@@ -205,7 +227,7 @@ function AddMFModal({ portfolioId, onClose, onAdded }: {
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -241,9 +263,9 @@ function TransactionHistoryModal({ holding, portfolioId, onClose }: {
   const totalSold = sells.reduce((s, t) => s + t.totalAmount, 0);
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="bg-surface-card border border-surface-border rounded-xl w-full max-w-2xl shadow-2xl max-h-[85vh] flex flex-col">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-surface-border shrink-0">
+    <ModalShell onClose={onClose} ariaLabel="Fund transactions" size="lg">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+        <div className="row-split px-6 py-4 border-b border-surface-border shrink-0">
           <div>
             <h3 className="font-semibold text-ink">{holding.name || holding.symbol?.replace('.MF', '')}</h3>
             <p className="text-2xs text-gray-500 mt-0.5">
@@ -251,8 +273,14 @@ function TransactionHistoryModal({ holding, portfolioId, onClose }: {
               {holding.broker ? ` · ${holding.broker}` : ''}
             </p>
           </div>
-          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={20} /></button>
         </div>
+
+        {holding.amfiSchemeCode && (
+          <div className="px-6 py-3 border-b border-surface-border shrink-0 overflow-y-auto">
+            <FundBenchmarkCard schemeCode={holding.amfiSchemeCode} />
+          </div>
+        )}
 
         {/* Summary strip */}
         <div className="px-6 py-3 border-b border-surface-border grid grid-cols-4 gap-3 text-center shrink-0">
@@ -279,7 +307,7 @@ function TransactionHistoryModal({ holding, portfolioId, onClose }: {
           {([['all', 'All'], ['week', 'This Week'], ['month', 'This Month'], ['year', 'This Year']] as const).map(([key, label]) => (
             <button key={key} onClick={() => setFilter(key)}
               className={`px-3 py-1.5 rounded text-xs font-medium transition-all ${
-                filter === key ? 'bg-brand text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
+                filter === key ? 'bg-brand-dark text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
               }`}>
               {label}
             </button>
@@ -297,10 +325,10 @@ function TransactionHistoryModal({ holding, portfolioId, onClose }: {
               {filtered.map(t => (
                 <div key={t.id} className="flex items-center justify-between py-3 px-3 rounded-lg bg-surface-hover/50 hover:bg-surface-hover transition-colors">
                   <div className="flex items-center gap-3">
-                    <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${
+                    <div className={`w-9 h-9 aspect-square shrink-0 rounded-lg flex items-center justify-center ${
                       t.type === 'BUY' ? 'bg-bull/15 text-bull' : 'bg-bear/15 text-bear'
                     }`}>
-                      {t.type === 'BUY' ? <ArrowDownRight size={15} /> : <ArrowUpRight size={15} />}
+                      {t.type === 'BUY' ? <ArrowDownRight size={16} /> : <ArrowUpRight size={16} />}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
@@ -326,7 +354,7 @@ function TransactionHistoryModal({ holding, portfolioId, onClose }: {
           )}
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -400,23 +428,23 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
   };
 
   return (
-    <CollapsibleSection title="Recent MF Purchases" icon={<Clock size={15} className="text-brand-light" />}
+    <CollapsibleSection title="Recent MF Purchases" icon={<Clock size={16} className="text-brand-light" />}
       onRefresh={handleRefresh} loading={loading}>
       {/* Range tabs */}
       <div className="flex items-center gap-2 mb-4">
         {([['7d', 'Last 7 Days'], ['month', 'This Month']] as const).map(([key, label]) => (
           <button key={key} onClick={() => setRange(key)}
             className={`px-3 py-1.5 rounded text-xs font-medium transition-all ${
-              range === key ? 'bg-brand text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
+              range === key ? 'bg-brand-dark text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
             }`}>
             {label}
           </button>
         ))}
         <button onClick={() => setRange('custom')}
           className={`px-3 py-1.5 rounded text-xs font-medium transition-all flex items-center gap-1 ${
-            range === 'custom' ? 'bg-brand text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
+            range === 'custom' ? 'bg-brand-dark text-white' : 'bg-surface-hover text-gray-500 hover:text-gray-300'
           }`}>
-          <Filter size={11} /> Custom
+          <Filter size={16} /> Custom
         </button>
         {range === 'custom' && (
           <div className="flex items-center gap-1.5">
@@ -432,7 +460,7 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
       ) : txns.length === 0 ? (
         <p className="text-center text-gray-600 py-6 text-sm">No mutual fund purchases in this period.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <TableScroll>
           <table className="data-table">
             <thead>
               <tr>
@@ -453,7 +481,7 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
                     <div className="text-2xs text-gray-500 truncate max-w-[180px]">{t.fundName}</div>
                   </td>
                   <td className="text-gray-300 text-xs whitespace-nowrap">
-                    <Calendar size={11} className="inline mr-1 text-gray-500" />
+                    <Calendar size={16} className="inline mr-1 text-gray-500" />
                     {fmtDate(t.transactionDate)}
                   </td>
                   <td className="text-right num text-ink">{maskText(fmt(t.totalAmount))}</td>
@@ -472,7 +500,7 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
           <div className="text-xs text-gray-600 mt-2 text-right">
             {txns.length} purchase{txns.length !== 1 ? 's' : ''} · Total: {maskText(fmt(txns.reduce((s, t) => s + t.totalAmount, 0)))}
           </div>
-        </div>
+        </TableScroll>
       )}
     </CollapsibleSection>
   );
@@ -480,46 +508,48 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
 
 /* ── Main MF Tab ── */
 export function Tab6MutualFunds() {
+  const confirm = useConfirm();
   const maskText = useMaskedText();
-  const [summaries, setSummaries] = useState<PortfolioSummary[]>([]);
-  const [portfolio, setPortfolio] = useState<Portfolio | null>(null);
-  const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
-  const [benchmarks, setBenchmarks] = useState<IndexBenchmarks | null>(null);
-  const [benchmarksLoading, setBenchmarksLoading] = useState(false);
   const [selectedHolding, setSelectedHolding] = useState<HoldingDto | null>(null);
 
-  const loadBenchmarks = useCallback(async () => {
-    setBenchmarksLoading(true);
-    try { const r = await benchmarksApi.get(); setBenchmarks(r.data); } catch {}
-    setBenchmarksLoading(false);
-  }, []);
+  const benchmarksQ = useCachedQuery<IndexBenchmarks>('/api/benchmarks', () => benchmarksApi.get().then(r => r.data), { staleTime: 120_000 });
+  const benchmarks = benchmarksQ.data;
+  const benchmarksLoading = benchmarksQ.isFetching;
+  const loadBenchmarks = benchmarksQ.reload;
 
-  useEffect(() => { loadBenchmarks(); }, [loadBenchmarks]);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const { data: portfolios } = await portfolioApi.list();
-      let p = portfolios[0];
-      if (!p) {
-        const { data } = await portfolioApi.create('My Portfolio');
-        p = data;
-      }
-      setPortfolio(p);
-      // One server-side summary across every portfolio — totals are the backend's, not re-added here.
-      const { data } = await portfolioApi.getCombinedSummary();
-      setSummaries([data]);
-    } catch {}
-    setLoading(false);
-  };
-
-  useEffect(() => { load(); }, []);
+  // Holdings + per-fund performance as one cached load: coming back shows the table at once.
+  const overviewQ = useCachedQuery('mf:overview', async () => {
+    const { data: portfolios } = await portfolioApi.list();
+    let p = portfolios[0];
+    if (!p) p = (await portfolioApi.create('My Portfolio')).data;
+    // One server-side summary across every portfolio — totals are the backend's, not re-added here.
+    const { data } = await portfolioApi.getCombinedSummary();
+    const codes = Array.from(new Set(
+      (data.holdings ?? [])
+        .filter(h => (h.symbol ?? '').endsWith('.MF') && h.amfiSchemeCode)
+        .map(h => h.amfiSchemeCode as string)
+    ));
+    const perfByCode: Record<string, MfPerformanceMetrics> = {};
+    if (codes.length > 0) {
+      const entries = await Promise.all(codes.map(async code => {
+        try { return [code, (await amfiNavApi.performance(code)).data] as const; } catch { return null; }
+      }));
+      for (const e of entries) if (e) perfByCode[e[0]] = e[1];
+    }
+    return { portfolio: p as Portfolio, summaries: [data] as PortfolioSummary[], perfByCode };
+  });
+  const summaries = overviewQ.data?.summaries ?? [];
+  const portfolio = overviewQ.data?.portfolio ?? null;
+  const perfByCode = overviewQ.data?.perfByCode ?? {};
+  const loading = overviewQ.isLoading;
+  const load = overviewQ.reload;
 
   const allHoldings = summaries.flatMap(s => s.holdings ?? []).filter(h => (h.symbol ?? '').endsWith('.MF'));
 
   const mfInvested = summaries[0]?.mfInvested ?? 0;
   const mfCurrent = summaries[0]?.mfCurrentValue ?? 0;
+  const pendingProceeds = summaries[0]?.redemptionProceedsPending ?? 0;
   const combined = {
     totalInvested: mfInvested,
     currentValue: mfCurrent,
@@ -547,19 +577,13 @@ export function Tab6MutualFunds() {
     <div className="space-y-4">
       {/* Page Header */}
       <div className="flex items-start justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-bull/10 border border-bull/25 flex items-center justify-center text-bull shrink-0">
-            <PieChart size={20} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">Mutual Funds</h2>
-            <p className="text-gray-500 text-sm">Holdings, recommendations, allocation and benchmark comparison</p>
-          </div>
-        </div>
+        <PageHeader art="funds" Icon={PieChart} title="Mutual Funds" subtitle="Holdings, recommendations, allocation and benchmark comparison" />
         <button onClick={() => setShowModal(true)} className="btn-primary flex items-center gap-1.5 text-xs">
-          <Plus size={13} /> Add MF Holding
+          <Plus size={16} /> Add MF Holding
         </button>
       </div>
+
+      <SectionNav items={PAGE_ANCHORS[6]} />
 
       {loading ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -568,29 +592,32 @@ export function Tab6MutualFunds() {
       ) : (
         <>
           {/* 1. Portfolio Summary */}
-          <CollapsibleSection title="Portfolio Summary" icon={<Wallet size={15} className="text-brand-light" />}
+          <CollapsibleSection id="mf-summary" title="Portfolio Summary" icon={<Wallet size={16} />} hero
             onRefresh={load} loading={loading}>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <StatTile label="Amount Invested" value={fmt(combined.totalInvested)} Icon={Wallet} tone="brand" />
-              <StatTile label="Current Value" value={fmt(combined.currentValue)} Icon={TrendingUp} tone="brand" />
+            <div className={pendingProceeds > 0 ? 'grid grid-cols-2 lg:grid-cols-5 gap-3' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
+              <StatTile label="Amount Invested" value={fmt(combined.totalInvested)} Icon={Wallet} tone="sky" />
+              <StatTile label="Current Value" value={fmt(combined.currentValue)} Icon={TrendingUp} tone="violet" />
               <StatTile label="Overall Returns" value={fmtPct(absReturn)} Icon={absReturn >= 0 ? TrendingUp : Layers} tone={absReturn >= 0 ? 'bull' : 'bear'} />
-              <StatTile label="Number of Funds" value={String(combined.holdings)} Icon={PieChart} tone="gold" sensitive={false} />
+              <StatTile label="Number of Funds" value={String(combined.holdings)} Icon={PieChart} tone="fuchsia" sensitive={false} />
+              {pendingProceeds > 0 && (
+                <StatTile label="Redemption proceeds pending" value={fmt(pendingProceeds)} Icon={Wallet} tone="amber" />
+              )}
             </div>
           </CollapsibleSection>
 
           {/* 2. Holdings — full width */}
-          <CollapsibleSection title="Fund Holdings &amp; Signals" icon={<Layers size={15} className="text-brand-light" />}
+          <CollapsibleSection id="mf-holdings" title="Fund Holdings &amp; Signals" icon={<Layers size={16} />} tone="violet"
             onRefresh={load} loading={loading}>
             {allHoldings.length === 0 ? (
               <div className="text-center py-12 text-gray-600">
                 <p className="text-sm">No MF holdings logged yet.</p>
                 <p className="text-xs mt-2">Click "Add MF Holding" above to enter your existing funds or new purchases.</p>
                 <button onClick={() => setShowModal(true)} className="btn-primary mt-4 text-xs">
-                  <Plus size={12} className="inline mr-1" /> Add First Fund
+                  <Plus size={16} className="inline mr-1" /> Add First Fund
                 </button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <TableScroll>
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -609,10 +636,15 @@ export function Tab6MutualFunds() {
                       <tr key={h.id} onClick={() => setSelectedHolding(h)}
                         className="cursor-pointer hover:bg-surface-hover/80 transition-colors">
                         <td>
-                          <div className="font-mono text-ink text-xs">{h.symbol?.replace('.MF', '')}</div>
-                          <div className="text-xs text-gray-500 truncate max-w-[200px]">{h.name}</div>
-                          {h.broker && <div className="text-2xs text-gray-600">{h.broker}</div>}
-                          <VerificationBadge h={h} />
+                          <div className="flex items-start gap-2.5">
+                            <Avatar name={h.name || h.symbol || ''} kind="amc" shape="md" size="compact" decorative className="mt-0.5" />
+                            <div className="min-w-0">
+                              <div className="font-mono text-ink text-xs">{h.symbol?.replace('.MF', '')}</div>
+                              <div className="text-xs text-gray-500 truncate max-w-[200px]">{h.name}</div>
+                              {h.broker && <div className="text-2xs text-gray-600">{h.broker}</div>}
+                              <VerificationBadge h={h} />
+                            </div>
+                          </div>
                         </td>
                         <td className="text-gray-300 text-xs whitespace-nowrap">
                           {h.buyDate ? fmtDate(h.buyDate) : '—'}
@@ -632,14 +664,14 @@ export function Tab6MutualFunds() {
                           <button
                             onClick={async e => {
                               e.stopPropagation();
-                              if (!window.confirm(`Remove "${h.name || h.symbol}" and its transaction history? This cannot be undone.`)) return;
+                              if (!(await confirm({ title: `Remove "${h.name || h.symbol}"?`, description: 'Its transaction history is removed too. This cannot be undone.', confirmLabel: 'Remove' }))) return;
                               await portfolioApi.removeHolding(h.portfolioId, h.id);
                               load();
                             }}
                             className="btn-icon p-1 hover:bg-bear/10 rounded text-gray-500 hover:text-bear"
                             title="Remove holding"
                           >
-                            <X size={13} />
+                            <X size={16} />
                           </button>
                         </td>
                       </tr>
@@ -647,17 +679,19 @@ export function Tab6MutualFunds() {
                   </tbody>
                 </table>
                 <p className="text-2xs text-gray-600 mt-3 px-1">Click any fund to view its complete transaction history. Use the ✕ to remove an incorrect or duplicate holding.</p>
-              </div>
+              </TableScroll>
             )}
           </CollapsibleSection>
 
           {/* Where new savings could go */}
-          <InvestSavingsCard />
+          <div id="mf-invest" className="scroll-mt-anchor empty:hidden">
+            <InvestSavingsCard />
+          </div>
 
           {/* 3. Asset Allocation + 4. Performance & Analytics — side by side */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div id="mf-allocation" className="scroll-mt-anchor grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Asset Allocation */}
-            <CollapsibleSection title="Asset Allocation" icon={<PieChart size={15} className="text-brand-light" />}
+            <CollapsibleSection title="Asset Allocation" icon={<PieChart size={16} />} tone="fuchsia"
               onRefresh={load} loading={loading}>
               {mfAllocation.length > 0 ? (
                 <AllocationChart allocation={mfAllocation} />
@@ -666,40 +700,91 @@ export function Tab6MutualFunds() {
               )}
             </CollapsibleSection>
 
-            {/* Performance & Analytics (Benchmark Comparison) */}
-            <CollapsibleSection title="Performance &amp; Analytics" icon={<BarChart3 size={15} className="text-brand-light" />}
+            {/* Performance & Analytics (Benchmark Comparison + Risk/Rolling Stats) */}
+            <CollapsibleSection title="Performance &amp; Analytics" icon={<BarChart3 size={16} />} tone="teal"
               onRefresh={loadBenchmarks} loading={benchmarksLoading}>
-              <Benchmark label="Your portfolio (absolute, since purchase)" ret={fmtPct(absReturn)} color="#3B82F6" highlight sensitive />
+              <Benchmark label="Your portfolio (absolute, since purchase)" ret={fmtPct(absReturn)} color="rgb(var(--sec))" highlight sensitive />
               <Benchmark label="Nifty 50 (1-year)"    ret={benchmarks?.nifty50 != null ? fmtPct(benchmarks.nifty50) : null} color="#10B981" />
               <Benchmark label="Sensex (1-year)"      ret={benchmarks?.sensex != null ? fmtPct(benchmarks.sensex) : null} color="#0EA5E9" />
               <Benchmark label="Bank Nifty (1-year)"  ret={benchmarks?.bankNifty != null ? fmtPct(benchmarks.bankNifty) : null} color="#F59E0B" />
+              {Object.keys(perfByCode).length > 0 && (
+                <div className="mt-4 pt-3 border-t border-surface-border/60 space-y-2">
+                  <div className="text-2xs font-semibold uppercase tracking-wider text-gray-500">
+                    Scheme Risk &amp; Rolling Returns (NAV History)
+                  </div>
+                  <TableScroll>
+                    <table className="data-table text-xs [&_td]:whitespace-nowrap [&_th]:whitespace-nowrap">
+                      <thead>
+                        <tr>
+                          <th className="text-left">Fund</th>
+                          <th className="text-right">1Y / 3Y / 5Y</th>
+                          <th className="text-right">Sharpe / Sortino</th>
+                          <th className="text-right">Vol / Max DD</th>
+                          <th className="text-right">Rolling 1Y / 3Y / 5Y Avg</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {allHoldings.filter(h => h.amfiSchemeCode && perfByCode[h.amfiSchemeCode]).map(h => {
+                          const m = perfByCode[h.amfiSchemeCode as string];
+                          const fPct = (v: number | null) => v != null ? `${v.toFixed(1)}%` : '—';
+                          const fNum = (v: number | null) => v != null ? v.toFixed(2) : '—';
+                          return (
+                            <tr key={`perf-${h.id}`}>
+                              <td className="truncate max-w-[160px] text-ink">{h.name || h.symbol?.replace('.MF', '')}</td>
+                              <td className="text-right font-mono text-gray-300">
+                                {fPct(m.return1Y)} / {fPct(m.return3YCagr)} / {fPct(m.return5YCagr)}
+                              </td>
+                              <td className="text-right font-mono text-gray-300">
+                                {fNum(m.sharpeRatio)} / {fNum(m.sortinoRatio)}
+                              </td>
+                              <td className="text-right font-mono text-gray-400">
+                                {fPct(m.annualisedVolatility)} / {fPct(m.maxDrawdownPercent)}
+                              </td>
+                              <td className="text-right font-mono text-gray-300" title={`1Y range: ${fPct(m.rolling1YMin)} to ${fPct(m.rolling1YMax)}`}>
+                                {fPct(m.rolling1YAvg)} / {fPct(m.rolling3YAvg)} / {fPct(m.rolling5YAvg)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </TableScroll>
+                </div>
+              )}
               <p className="text-xs text-gray-700 mt-3">
                 Index figures are price returns over the last 365 days; your figure is the absolute gain since
-                each purchase, so the periods differ and they are not directly comparable. Each fund&apos;s
-                recommendation compares it with the Nifty over its own holding period. Not investment advice.
+                each purchase, so the periods differ and they are not directly comparable. Risk metrics (Sharpe, Sortino,
+                rolling returns) are computed strictly from stored daily NAV history (n/a when data is insufficient). Not investment advice.
               </p>
             </CollapsibleSection>
           </div>
 
+          <CollapsibleSection id="mf-sip" title="SIP Schedules &amp; Installments" icon={<Calendar size={16} />} tone="green">
+            <SipSchedulesCard />
+          </CollapsibleSection>
+
           {/* 5. Redemption Tracker */}
-          <CollapsibleSection title="Redemption &amp; Reinvestment Tracker" icon={<ArrowUpRight size={15} className="text-brand-light" />}
+          <CollapsibleSection id="mf-redemption" title="Redemption &amp; Reinvestment Tracker" icon={<ArrowUpRight size={16} />} tone="amber"
             onRefresh={load} loading={loading}>
             <RedeemedInvestments showEmpty />
           </CollapsibleSection>
 
           {/* 6. AI Recommendations */}
-          <CollapsibleSection title="AI Recommendations" icon={<Lightbulb size={15} className="text-brand-light" />}
+          <CollapsibleSection id="mf-ai" title="AI Recommendations" icon={<Lightbulb size={16} />} tone="fuchsia"
             onRefresh={load} loading={loading}>
             {allHoldings.length === 0 ? (
               <p className="text-center text-gray-600 py-6 text-sm">Add holdings to see AI-powered recommendations.</p>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {allHoldings.map(h => (
-                  <div key={h.id} className="bg-surface-hover/50 rounded-lg p-3 border border-surface-border/50 hover:border-surface-border transition-colors">
+                  <div key={h.id} className="tint-surface p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
                     <div className="flex items-start justify-between gap-2 mb-2">
-                      <div className="min-w-0">
-                        <div className="font-mono text-ink text-xs truncate">{h.symbol?.replace('.MF', '')}</div>
-                        <div className="text-2xs text-gray-500 truncate">{h.name}</div>
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Avatar name={h.name || h.symbol || ''} kind="amc" shape="md" size="compact" decorative />
+                        <div className="min-w-0">
+                          <div className="font-mono text-ink text-xs truncate">{h.symbol?.replace('.MF', '')}</div>
+                          <div className="text-2xs text-gray-500 truncate">{h.name}</div>
+                        </div>
                       </div>
                       <MfTrendBadge symbol={h.symbol} fundName={h.name} schemeCode={h.amfiSchemeCode} investedValue={h.investedValue ?? 0}
                         currentValue={h.currentValue ?? 0} quantity={h.quantity} xirr={h.xirr} buyDate={h.buyDate}
@@ -716,7 +801,9 @@ export function Tab6MutualFunds() {
           </CollapsibleSection>
 
           {/* 7. Recent MF Purchases — bottom */}
-          <RecentPurchases />
+          <div id="mf-recent" className="scroll-mt-anchor empty:hidden">
+            <RecentPurchases />
+          </div>
         </>
       )}
 

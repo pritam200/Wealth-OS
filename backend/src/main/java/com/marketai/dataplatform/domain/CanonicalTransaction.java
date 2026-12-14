@@ -75,6 +75,8 @@ public class CanonicalTransaction {
     @Column(name = "legacy_transaction_id") private Long legacyTransactionId;
     /** Shared by the legs of one event (the two sides of a fund switch). */
     @Column(name = "link_group", length = 100) private String linkGroup;
+    @Column(name = "acquisition_date_unknown", nullable = false, columnDefinition = "boolean not null default false")
+    @Builder.Default private boolean acquisitionDateUnknown = false;
     @Column(length = 500) private String notes;
 
     @Column(name = "created_at", nullable = false, updatable = false) private LocalDateTime createdAt;

@@ -12,6 +12,7 @@ export interface ScheduledInvestmentSummary {
   destination: string | null;
   status: string;
   startDate: string;
+  nextInstallmentDate?: string | null;
 }
 
 export const scheduledInvestmentsApi = {

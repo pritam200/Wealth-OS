@@ -86,7 +86,42 @@ public class PendingPdf {
 
     @Builder.Default
     @Column(length = 20)
-    private String status = "NEEDS_PASSWORD"; // NEEDS_PASSWORD | PASSWORD_FAILED | IMPORTED | FAILED | NEEDS_OCR | DUPLICATE_DOCUMENT | DISMISSED
+    private String status = "NEEDS_PASSWORD"; // NEEDS_PASSWORD | PASSWORD_FAILED | IMPORTED | FAILED | NEEDS_OCR | DUPLICATE_DOCUMENT | DISMISSED | FAMILY_HELD
+
+    /** SELF, FAMILY or UNKNOWN (see com.marketai.gmail.holder.StatementHolderDetector); null until detected. */
+    @Column(name = "holder_role", length = 10)
+    private String holderRole;
+
+    /** Per-user hash of the addressee's normalised name; the name itself is not stored. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "holder_name_hash", length = 64)
+    private String holderNameHash;
+
+    /** What a saved password for this statement is keyed on together with the sender ("name:…", "acct:9546"). */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "holder_key", length = 80)
+    private String holderKey;
+
+    /** A family member's first name, for display; null for the user's own statements. */
+    @Column(name = "holder_first_name", length = 60)
+    private String holderFirstName;
+
+    /** Visible last digits (up to 4) of the account or folio the email names. */
+    @Column(name = "holder_account_tail", length = 8)
+    private String holderAccountTail;
+
+    /** The com.marketai.identity.service.StatementPasswordRule the email states (or the issuer's, as a fallback). */
+    @Column(name = "password_rule", length = 30)
+    private String passwordRule;
+
+    /** A second rule the same email allows, or null. */
+    @Column(name = "password_rule_alt", length = 30)
+    private String passwordRuleAlt;
+
+    /** When the candidates the rule allows were last tried, so each is tried once until the data behind it changes. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "rule_attempted_at")
+    private LocalDateTime ruleAttemptedAt;
 
     @Column(length = 500)
     private String resultSummary;
@@ -111,4 +146,25 @@ public class PendingPdf {
     private LocalDateTime createdAt = LocalDateTime.now();
 
     private LocalDateTime unlockedAt;
+
+    /**
+     * Why a PASSWORD_FAILED statement is still locked (WRONG_PASSWORD, ENCRYPTION_KEY_CHANGED,
+     * ENCRYPTION_KEY_TEMPORARY, IDENTITY_MISSING, FORMAT_UNKNOWN); null for any other status.
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty("failureCode")
+    public String getFailureCode() {
+        return com.marketai.gmail.service.PdfLockFailure.codeOf(status, resultSummary);
+    }
+
+    /** The password instruction the email gives, worded for whoever the statement belongs to; null when no rule is known. */
+    @com.fasterxml.jackson.annotation.JsonProperty("passwordRuleHint")
+    public String getPasswordRuleHint() {
+        var rule = com.marketai.identity.service.StatementPasswordRule.parse(passwordRule);
+        if (rule == null) return null;
+        String issuer = providerKey == null ? null
+            : com.marketai.document.classify.IssuerDomainRegistry.issuerFor(providerKey).orElse(null);
+        return com.marketai.identity.service.PasswordRuleHints.describe(rule,
+            com.marketai.identity.service.StatementPasswordRule.parse(passwordRuleAlt),
+            !"FAMILY".equals(holderRole), holderFirstName, issuer, holderAccountTail);
+    }
 }

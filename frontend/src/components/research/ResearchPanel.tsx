@@ -105,13 +105,13 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
   const header = (
     <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
       <div className="flex items-center gap-2">
-        <div className="icon-badge icon-badge-sm icon-badge-violet"><Sparkles size={11} /></div>
+        <div className="icon-badge icon-badge-sm icon-badge-violet"><Sparkles size={16} /></div>
         <span className="font-semibold text-ink text-sm">{title}</span>
         {r?.provider && r.report && <span className="text-2xs text-gray-500 font-mono">{r.provider}:{r.model}{r.fallbackUsed ? ' (fallback)' : ''}</span>}
       </div>
       <button onClick={refresh} disabled={running} className="btn-ghost text-2xs flex items-center gap-1 disabled:opacity-50"
         title="Fetch the latest data and news and run the research again">
-        {running ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />} {running ? 'Researching…' : 'Refresh research'}
+        {running ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} {running ? 'Researching…' : 'Refresh research'}
       </button>
     </div>
   );
@@ -128,11 +128,11 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
       {header}
 
       {error && (
-        <p className="text-2xs text-amber-300 mb-3 flex items-center gap-1"><AlertTriangle size={11} /> {error}</p>
+        <p className="text-2xs text-amber-300 mb-3 flex items-center gap-1"><AlertTriangle size={16} /> {error}</p>
       )}
 
       {running && !rep && (
-        <p className="text-2xs text-gray-500 mb-3 flex items-center gap-1"><Loader2 size={11} className="animate-spin" />
+        <p className="text-2xs text-gray-500 mb-3 flex items-center gap-1"><Loader2 size={16} className="animate-spin" />
           Researching — two model passes over the verified data; on a local model this can take a few minutes.</p>
       )}
 
@@ -160,7 +160,7 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
       {unavailable && (
         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 mb-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-300">
-            <AlertTriangle size={13} /> {r.status === 'NOT_RUN' ? 'AI research not run yet' : 'AI research unavailable'}
+            <AlertTriangle size={16} /> {r.status === 'NOT_RUN' ? 'AI research not run yet' : 'AI research unavailable'}
           </div>
           {r.statusReason && <p className="text-2xs text-gray-400 mt-1">{r.statusReason}</p>}
           <p className="text-2xs text-gray-500 mt-1">
@@ -215,7 +215,7 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
           {/* Devil's-advocate pass, stored and shown separately. */}
           <div className="rounded-lg border border-bear/30 bg-bear/5 p-3">
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="flex items-center gap-1.5 text-xs font-semibold text-ink"><ShieldAlert size={13} className="text-bear" /> Why this analysis could be wrong</span>
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-ink"><ShieldAlert size={16} className="text-bear" /> Why this analysis could be wrong</span>
               {d && <span className="text-2xs text-gray-400">risk to the conclusion: <b className={d.thesisRisk === 'HIGH' ? 'text-bear' : d.thesisRisk === 'MEDIUM' ? 'text-amber-300' : 'text-gray-300'}>{d.thesisRisk.toLowerCase()}</b></span>}
             </div>
             {!d ? <p className="text-2xs text-gray-500">The devil's-advocate review did not complete{r.statusReason ? `: ${r.statusReason}` : '.'}</p> : (
@@ -233,7 +233,7 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
           </div>
 
           <button onClick={() => setMore(m => !m)} className="text-2xs text-brand-light flex items-center gap-1">
-            {more ? <ChevronUp size={12} /> : <ChevronDown size={12} />} {more ? 'Less' : 'Assessments, cross-checks and missing information'}
+            {more ? <ChevronUp size={16} /> : <ChevronDown size={16} />} {more ? 'Less' : 'Assessments, cross-checks and missing information'}
           </button>
           {more && (
             <div className="space-y-3">
@@ -320,7 +320,7 @@ export function ResearchTrail({ r }: { r: ResearchResult }) {
               {r.evidence.map(e => (
                 <tr key={e.id} className="border-t border-surface-border/30 align-top">
                   <td className={`font-mono pr-2 ${cited.has(e.id) ? 'text-brand-light' : 'text-gray-500'}`} title={cited.has(e.id) ? 'Cited by the research' : 'Not cited'}>{e.id}</td>
-                  <td className="text-gray-300 pr-2">{e.url ? <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:text-ink">{e.title} <ExternalLink size={9} className="inline" /></a> : e.title}</td>
+                  <td className="text-gray-300 pr-2">{e.url ? <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:text-ink">{e.title} <ExternalLink size={16} className="inline" /></a> : e.title}</td>
                   <td className="text-gray-400 pr-2">{e.source} <span className="text-gray-600">({e.kind.toLowerCase().replace('_', ' ')})</span></td>
                   <td className="text-gray-400 pr-2 whitespace-nowrap">{e.publishedAt?.slice(0, 10) ?? 'undated'}</td>
                   <td className="text-gray-500">{e.tier.toLowerCase()}</td>

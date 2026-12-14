@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Database, ShieldCheck, GitMerge, ListChecks, Upload, RefreshCw, Link2, X, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
 import { LoadFailure } from '../components/shared/LoadFailure';
+import { PageHeader } from '../components/shared/PageHeader';
 import {
   dataPlatformApi, SOURCE_LABEL, RECON_LABEL,
 } from '../api/dataPlatform';
@@ -101,7 +102,7 @@ function Connections() {
                 {c.status === 'CONNECTED' && (['INCREMENTAL', 'FULL_RECONCILIATION', 'RETRY_FAILED'] as const).map(k => (
                   <button key={k} className="btn-ghost text-2xs py-1 px-2" disabled={busy !== null}
                     onClick={() => run(`${k}${c.id}`, () => dataPlatformApi.sync(c.id as number, k))}>
-                    <RefreshCw size={10} className={busy === `${k}${c.id}` ? 'animate-spin' : ''} />
+                    <RefreshCw size={16} className={busy === `${k}${c.id}` ? 'animate-spin' : ''} />
                     {k === 'INCREMENTAL' ? 'Sync now' : k === 'FULL_RECONCILIATION' ? 'Full reconciliation' : 'Retry failed'}
                   </button>
                 ))}
@@ -190,7 +191,7 @@ function Health() {
         </div>
         <p className="text-2xs text-gray-500">{data.formula}</p>
         {data.warnings.map((w, i) => (
-          <p key={i} className="text-xs text-neutral flex items-start gap-1.5"><AlertTriangle size={12} className="shrink-0 mt-0.5" />{w}</p>
+          <p key={i} className="text-xs text-neutral flex items-start gap-1.5"><AlertTriangle size={16} className="shrink-0 mt-0.5" />{w}</p>
         ))}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2">
           {([
@@ -279,7 +280,7 @@ function Reconcile({ onOpenTxn }: { onOpenTxn: (id: number) => void }) {
   if (issues.length === 0) {
     return (
       <div className="card flex items-center gap-2 text-xs text-gray-300">
-        <CheckCircle2 size={14} className="text-bull" /> Nothing needs your decision.
+        <CheckCircle2 size={16} className="text-bull" /> Nothing needs your decision.
       </div>
     );
   }
@@ -339,9 +340,9 @@ function TxnDetailPanel({ id, onClose }: { id: number; onClose: () => void }) {
 
   return (
     <div className="card space-y-3 border-brand/30">
-      <div className="flex items-center justify-between">
+      <div className="row-split">
         <h2 className="text-sm font-bold text-ink">Transaction detail</h2>
-        <button onClick={onClose} aria-label="Close" className="text-gray-500 hover:text-ink"><X size={14} /></button>
+        <button onClick={onClose} aria-label="Close" className="btn-icon"><X size={16} /></button>
       </div>
       {failed && <LoadFailure what="this transaction" />}
       {!d && !failed && <div className="animate-pulse h-24 bg-surface-hover rounded" />}
@@ -478,7 +479,7 @@ function ImportPanel() {
         </label>
         <input type="file" accept=".csv,.xlsx,.xls,text/csv" onChange={e => onFile(e.target.files?.[0])} className="text-2xs text-gray-400" />
         <button className="btn-ghost text-xs py-1.5 px-3" disabled={busy || !(csv || sheet) || !institution.trim()} onClick={submit}>
-          <Upload size={12} /> Import
+          <Upload size={16} /> Import
         </button>
         {err && <p className="text-xs text-bear">{err}</p>}
         {result && (
@@ -491,7 +492,7 @@ function ImportPanel() {
       <div className="card space-y-2">
         <h2 className="text-sm font-bold text-ink">Bring existing records into the ledger</h2>
         <p className="text-2xs text-gray-500">Copies your existing transactions into the verified ledger as email or manual records. Your current portfolio is not changed, and running it again adds nothing.</p>
-        <button className="btn-ghost text-xs py-1.5 px-3" disabled={busy} onClick={backfill}><Database size={12} /> Run migration</button>
+        <button className="btn-ghost text-xs py-1.5 px-3" disabled={busy} onClick={backfill}><Database size={16} /> Run migration</button>
         {backfillMsg && <p className="text-xs text-gray-300">{backfillMsg}</p>}
       </div>
     </div>
@@ -537,7 +538,7 @@ function Family() {
         {families.length === 0 && <p className="text-xs text-gray-500">You are not in a family yet.</p>}
         {families.map(f => (
           <div key={f.id} className="rounded-lg border border-surface-border p-3 space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="row-split">
               <span className="text-xs font-semibold text-ink">{f.name}{f.owner ? ' (you own this)' : ''}</span>
               <label className="flex items-center gap-1.5 text-2xs text-gray-400">
                 <input type="checkbox" checked={f.sharesData} onChange={e => run(() => dataPlatformApi.setSharing(f.id, e.target.checked))} />
@@ -616,20 +617,12 @@ export function DataPlatformPage({ initialView = 'connections' }: { initialView?
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Database size={20} />
-        </div>
-        <div>
-          <h1 className="text-lg font-bold text-ink">Data Platform</h1>
-          <p className="text-xs text-gray-500">Banks, brokers and statements are the source of truth. Email is a signal until one of them confirms it.</p>
-        </div>
-      </div>
+      <PageHeader art="platform" Icon={Database} title="Data Platform" subtitle="Banks, brokers and statements are the source of truth. Email is a signal until one of them confirms it." />
       <div className="flex flex-wrap gap-1">
         {VIEWS.map(({ id, label, Icon }) => (
           <button key={id} onClick={() => setView(id)}
             className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs ${view === id ? 'bg-brand/15 text-brand-light' : 'text-gray-400 hover:text-ink'}`}>
-            <Icon size={12} /> {label}
+            <Icon size={16} /> {label}
           </button>
         ))}
       </div>

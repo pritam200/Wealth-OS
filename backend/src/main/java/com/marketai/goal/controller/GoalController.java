@@ -45,7 +45,7 @@ public class GoalController {
     }
 
     @PostMapping("/{id}/what-if")
-    public ResponseEntity<WhatIfResponse> whatIf(@AuthenticationPrincipal User user, @PathVariable Long id, @RequestBody WhatIfRequest req) {
+    public ResponseEntity<WhatIfResponse> whatIf(@AuthenticationPrincipal User user, @PathVariable Long id, @Valid @RequestBody WhatIfRequest req) {
         return ResponseEntity.ok(service.whatIf(user.getId(), id, req));
     }
 }

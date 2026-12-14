@@ -3,7 +3,8 @@ import { ShieldCheck, Plus, Edit2, Trash2 } from 'lucide-react';
 import { insuranceApi } from '../../api/insurance';
 import type { InsurancePolicyRequest, InsurancePolicyResponse, PolicyType, PremiumFrequency } from '../../api/insurance';
 import { StatTile } from '../shared/StatTile';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -58,8 +59,9 @@ export function InsuranceSection({ onRefresh }: { onRefresh: () => void }) {
     });
   };
 
+  const confirm = useConfirm();
   const del = async (id: number) => {
-    if (!window.confirm('Delete this policy? This cannot be undone.')) return;
+    if (!(await confirm({ title: 'Delete this policy?', description: 'This cannot be undone.', confirmLabel: 'Delete' }))) return;
     try { await insuranceApi.remove(id); await load(); onRefresh(); } catch {}
   };
 
@@ -71,13 +73,13 @@ export function InsuranceSection({ onRefresh }: { onRefresh: () => void }) {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-brand"><ShieldCheck size={15} /></div>
+          <div className="icon-badge-brand"><ShieldCheck size={16} /></div>
           <h3 className="font-bold text-white text-sm">Insurance Policies</h3>
           {items.length > 0 && <span className="badge-neutral">{items.length}</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add Policy</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add Policy</button>
       </div>
 
       {open && (
@@ -147,8 +149,8 @@ export function InsuranceSection({ onRefresh }: { onRefresh: () => void }) {
                       <div className={`text-2xs ${urgency}`}>{p.daysToNextPremium < 0 ? 'Overdue' : `${p.daysToNextPremium}d to premium`}</div>
                     )}
                   </div>
-                  <button onClick={() => startEdit(p)} className="btn-icon text-gray-500 hover:text-white p-0.5" title="Edit policy"><Edit2 size={11} /></button>
-                  <button onClick={() => del(p.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                  <button onClick={() => startEdit(p)} className="btn-icon text-gray-500 hover:text-white p-0.5" title="Edit policy"><Edit2 size={20} /></button>
+                  <button onClick={() => del(p.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                 </div>
               </div>
             </div>

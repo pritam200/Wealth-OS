@@ -99,8 +99,46 @@ public class PdfImportService {
     private com.marketai.cas.CasImportService casImport;
     private final com.marketai.document.ocr.ScanTranscriber scanTranscriber;
     private final com.marketai.gmail.ledger.EmailManifestService manifestService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.sync.service.SyncLockService syncLockService;
+    /** Keeps the original of every attachment this service downloads (see the statement package). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.service.StatementIntake statementIntake;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ReviewReevaluationService reviewReevaluation;
+
+    private void keepOriginal(Long userId, PendingPdf pdf, byte[] bytes) {
+        if (statementIntake == null) return;
+        statementIntake.keepGmailOriginal(userId, bytes, pdf.getFilename(), pdf.getGmailMessageId(),
+            pdf.getSender(), pdf.getSubject(), pdf.getCreatedAt());
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.holder.LockedStatementHolderService holders;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.holder.FamilyTrackingPolicy familyTracking;
+
+    /** A family member's statement the user has not chosen to track: never tried with a password, never imported. */
+    boolean heldForFamily(Long userId, PendingPdf pdf) {
+        boolean family = com.marketai.gmail.holder.LockedStatementHolderService.FAMILY_HELD.equals(pdf.getStatus())
+            || com.marketai.gmail.holder.HolderRole.FAMILY.name().equals(pdf.getHolderRole());
+        return family && (familyTracking == null || !familyTracking.isTracked(userId, pdf.getHolderKey()));
+    }
+
+    /** Family members' locked statements, listed apart from the user's own and never counted as locked. */
+    public List<PendingPdf> listFamily(Long userId) {
+        if (holders != null) holders.annotateLocked(userId, false);
+        return pendingPdfRepo.findByUserIdAndStatusInOrderByCreatedAtDesc(userId,
+            List.of(com.marketai.gmail.holder.LockedStatementHolderService.FAMILY_HELD));
+    }
 
     public List<PendingPdf> list(Long userId) {
+        // Whose each statement is and the rule its email states come from data already held (no Gmail
+        // or model call); a family member's moves out of this list.
+        if (holders != null) {
+            try { holders.annotateLocked(userId, false); }
+            catch (Exception e) { log.warn("Could not work out the holders of locked statements for user {}: {}", userId, e.getMessage()); }
+        }
         List<PendingPdf> items = pendingPdfRepo.findByUserIdAndStatusInOrderByCreatedAtDesc(userId, PENDING_STATUSES);
         // Cheap fill-ins only. Re-reading each email from Gmail and asking the model for its
         // password format used to happen here, on every page load: ~150 statements meant minutes
@@ -138,6 +176,10 @@ public class PdfImportService {
     }
 
     public int bulkAutoUnlock(Long userId) {
+        if (holders != null) {
+            try { holders.annotateLocked(userId, true); }
+            catch (Exception e) { log.warn("Could not work out the holders of locked statements for user {}: {}", userId, e.getMessage()); }
+        }
         for (PendingPdf pdf : pendingPdfRepo.findByUserIdAndStatusInOrderByCreatedAtDesc(userId, EXCHANGE_ALERT_SWEEP_STATUSES)) {
             try {
                 settleIfExchangeAlert(userId, pdf);
@@ -159,16 +201,28 @@ public class PdfImportService {
         // So is a statement whose lines a since-corrected sender check set aside unread.
         for (PendingPdf pdf : pendingPdfRepo.findByUserIdAndStatusInOrderByCreatedAtDesc(userId, List.of("IMPORTED", "IN_REVIEW"))) {
             if (dueRereadByRules(pdf) || ("IN_REVIEW".equals(pdf.getStatus())
-                && emailLlmParserService.heldOnlyByStaleSenderCheck(userId, pdf.getGmailMessageId(), pdf.getFilename(), pdf.getSender()))) {
+                && emailLlmParserService.heldOnlyByStaleSenderCheck(userId, pdf.getGmailMessageId(), pdf.getFilename(), pdf.getSender()))
+                || waitingOnAReaderFix(userId, pdf)) {
                 locked.add(pdf);
             }
         }
+        // Unlock oldest first so an earlier purchase contract note is booked before a later sale note.
+        locked.sort(java.util.Comparator
+            .comparing(PendingPdf::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+            .thenComparing(PendingPdf::getId, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
         // Statements with no known password format get one model read of their email, here in the
         // background rather than in the page request.
-        backfillHints(userId, locked.stream().filter(p -> p.getPasswordHint() == null || "PASSWORD_FAILED".equals(p.getStatus())).toList(), true);
+        // A statement whose email body already gave its rule needs no model read.
+        backfillHints(userId, locked.stream().filter(p -> p.getPasswordRule() == null)
+            .filter(p -> p.getPasswordHint() == null || "PASSWORD_FAILED".equals(p.getStatus())).toList(), true);
         int unlocked = 0;
+        boolean keyStillBroken = locked.stream().anyMatch(p -> PdfLockFailure.isKeyProblem(p.getStatus(), p.getResultSummary()))
+            && credentialsStillUnreadable(userId);
         for (PendingPdf pdf : locked) {
             if (pdf.getProviderKey() == null && !"NEEDS_OCR".equals(pdf.getStatus())) continue;
+            // Nothing changed since the key problem was recorded, so downloading the PDF again would
+            // only fail the same way. Once a password or PAN is saved under the key in use, it is retried.
+            if (keyStillBroken && PdfLockFailure.isKeyProblem(pdf.getStatus(), pdf.getResultSummary())) continue;
             // A statement queued without a password format (the model missed it, or was down)
             // never had a derived password tried. Borrow the format another statement from the
             // same sender already established, so a full sync can open it.
@@ -187,8 +241,55 @@ public class PdfImportService {
                 log.warn("Bulk auto-unlock failed for pending {}: {}", pdf.getId(), e.getMessage());
             }
         }
-        if (unlocked > 0) log.info("Bulk auto-unlock: unlocked {} of {} locked statements for user {}", unlocked, locked.size(), userId);
+        if (unlocked > 0) {
+            log.info("Bulk auto-unlock: unlocked {} of {} locked statements for user {}", unlocked, locked.size(), userId);
+            if (reviewReevaluation != null) {
+                try {
+                    userRepo.findById(userId).ifPresent(reviewReevaluation::retryHeld);
+                } catch (Exception e) {
+                    log.warn("Could not retry held review items after bulk unlock for user {}: {}", userId, e.getMessage());
+                }
+            }
+        }
         return unlocked;
+    }
+
+    /** Locked documents given the wider password sweep by this process, so a sync does not repeat it. */
+    private final java.util.Set<Long> sweptThisRun = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static final int MAX_SWEEPS_PER_RUN = 12;
+
+    /** Set by configuration (on by default in the running app); a document no targeted rule opens gets the wider sweep. */
+    @org.springframework.beans.factory.annotation.Value("${app.pdf.wide-password-sweep:true}")
+    private boolean wideSweep = false;
+
+    /** Documents re-read this run because a question about them was waiting: each is read again once per start. */
+    private final java.util.Set<Long> reviewRereadThisRun = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    static final int MAX_REVIEW_REREADS_PER_RUN = 20;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.ai.review.repository.EmailReviewItemRepository reviewItems;
+
+    /**
+     * A document (a contract note, a registrar's allotment advice, a statement) some of whose lines
+     * wait in the review queue for something the reader could not settle at the time — a stock it
+     * could not name, a fund it could not match, a figure it could not find. The reader has been
+     * improved since, and an attachment is not fetched again with its email once that is closed, so
+     * it is read again here, once per start. Items waiting on a person's decision (a possible
+     * duplicate, a sale with no recorded purchase) are not a reason to read it again.
+     */
+    private boolean waitingOnAReaderFix(Long userId, PendingPdf pdf) {
+        if (reviewItems == null || pdf.getGmailMessageId() == null || pdf.getId() == null) return false;
+        if (reviewRereadThisRun.contains(pdf.getId()) || reviewRereadThisRun.size() >= MAX_REVIEW_REREADS_PER_RUN) return false;
+        boolean waiting = reviewItems.findByUserIdAndGmailMessageIdAndStatus(userId, pdf.getGmailMessageId(),
+                com.marketai.ai.review.entity.ReviewStatus.PENDING).stream()
+            .anyMatch(i -> {
+                var group = com.marketai.ai.review.entity.ReviewGroup.of(i.getReviewReason());
+                return group == com.marketai.ai.review.entity.ReviewGroup.NEEDS_DETAILS
+                    && i.getItemIndex() >= EmailLLMParserService.attachmentItemIndexBase(pdf.getFilename())
+                    && i.getItemIndex() < EmailLLMParserService.attachmentItemIndexBase(pdf.getFilename()) + 1000;
+            });
+        if (waiting) reviewRereadThisRun.add(pdf.getId());
+        return waiting;
     }
 
     // Once any statement from a provider has a known password-format hint (either from a
@@ -307,6 +408,8 @@ public class PdfImportService {
     // Not @Transactional: downloads, calls the LLM and imports; a transaction held open across that
     // can lose its connection and roll back booked work. Each repository call commits itself.
     public void tryAutoUnlock(Long userId, PendingPdf pdf) {
+        // Before anything is downloaded: an unencrypted family statement would otherwise be read and booked.
+        if (heldForFamily(userId, pdf)) return;
         if (settleIfExchangeAlert(userId, pdf)) return;
         // 0. Many statements and contract notes are not encrypted at all. They used to sit in
         // PASSWORD_FAILED whenever no saved password or hint existed, because opening without
@@ -320,11 +423,20 @@ public class PdfImportService {
             return;
         }
 
+        // The email stated its rule: only what that rule allows is tried.
+        com.marketai.identity.service.StatementPasswordRule rule =
+            com.marketai.identity.service.StatementPasswordRule.parse(pdf.getPasswordRule());
+        if (rule != null) {
+            tryRuleUnlock(userId, pdf, rule);
+            return;
+        }
+
         // 1. Try exact-match: saved password for this specific sender domain AND document
         // type — a password learned from a card statement must not be assumed to work on a
         // bank statement from the same institution, and vice versa.
-        SavedPdfPassword saved = savedPasswordRepo
-            .findByUserIdAndProviderKeyAndDocumentType(userId, pdf.getProviderKey(), pdf.getDocumentType())
+        SavedPdfPassword saved = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey())
+            .or(() -> pdf.getHolderKey() == null ? java.util.Optional.empty()
+                : savedPasswordRepo.findByUserIdAndProviderKeyAndDocumentType(userId, pdf.getProviderKey(), pdf.getDocumentType()))
             .orElse(null);
 
         // 2. Cross-provider PAN sharing: try ALL saved PAN-domain passwords (multi-PAN households)
@@ -332,7 +444,7 @@ public class PdfImportService {
         if (saved == null && usesPanPassword(pdf.getProviderKey())) {
             List<SavedPdfPassword> allPasswords = savedPasswordRepo.findByUserIdOrderByUpdatedAtDescCreatedAtDesc(userId);
             for (SavedPdfPassword sp : allPasswords) {
-                if (usesPanPassword(sp.getProviderKey())) {
+                if (usesPanPassword(sp.getProviderKey()) && appliesToHolder(sp, pdf)) {
                     panCandidates.add(sp);
                 }
             }
@@ -349,7 +461,8 @@ public class PdfImportService {
                 // Only the SAME format may be borrowed. A bare "contains pan" test lent a plain-PAN
                 // password to statements that use PAN-first-4 + date of birth, or name + DDMM,
                 // so every one of them failed once per sweep for nothing.
-                if (sp.getPasswordHint() != null && sp.getPasswordHint().trim().equalsIgnoreCase(pdf.getPasswordHint().trim())) {
+                if (sp.getPasswordHint() != null && sp.getPasswordHint().trim().equalsIgnoreCase(pdf.getPasswordHint().trim())
+                        && appliesToHolder(sp, pdf)) {
                     saved = sp;
                     log.info("Hint-based password sharing: using {} password (hint: {}) for {}", sp.getProviderKey(), sp.getPasswordHint(), pdf.getProviderKey());
                     break;
@@ -368,6 +481,14 @@ public class PdfImportService {
                 if (!pc.getId().equals(saved.getId())) toTry.add(pc);
             }
         }
+        // The same institution's other saved passwords. The exact (sender, kind) lookup above
+        // missed whenever a statement's kind was read differently than when its password was saved
+        // (a subject worded another way left it unclassified), or its sender moved to a new domain
+        // (hdfcbank.net -> hdfcbank.bank.in): the saved password was then never even tried. These
+        // are only credentials the user saved for this institution, tried after the exact match.
+        for (SavedPdfPassword sibling : sameInstitutionPasswords(userId, pdf)) {
+            if (toTry.stream().noneMatch(t -> java.util.Objects.equals(t.getId(), sibling.getId()))) toTry.add(sibling);
+        }
 
         // A password derived from the user's own PAN/date of birth, using the ONE strategy the
         // LLM classification step identified for this email (see EmailLLMParserService#classify)
@@ -385,15 +506,24 @@ public class PdfImportService {
         PasswordStrategy strategy = parseStrategy(pdf.getPasswordHint());
         String derivedPassword = strategy == null ? null
             : financialIdentityService.derivePassword(userId, strategy).orElse(null);
+        List<PasswordStrategy> derivedStrategies = new ArrayList<>(
+            com.marketai.identity.service.BrokerPdfPasswordCandidates.forContractNote(
+                pdf.getProviderKey(), pdf.getSubject(), pdf.getDocumentType()));
+        if (strategy != null && !derivedStrategies.contains(strategy)) derivedStrategies.add(strategy);
+        for (PasswordStrategy s : com.marketai.identity.service.IssuerPasswordRules.forDomain(pdf.getProviderKey())) {
+            if (!derivedStrategies.contains(s)) derivedStrategies.add(s);
+        }
 
         try {
             Gmail gmail = gmailClient.buildGmailService(token.getAccessToken(), token.getRefreshToken());
+            int unreadable = 0;
             for (SavedPdfPassword candidate : toTry) {
                 String password;
                 try { password = passwordCipher.decrypt(candidate.getEncryptedPassword()); }
                 catch (Exception e) {
                     // Never delete: a missing or changed PDF_PASSWORD_ENC_KEY would otherwise wipe every
                     // saved password. Skip it; it becomes readable again once the key is restored.
+                    unreadable++;
                     log.warn("Cannot decrypt saved password for provider {} (encryption key changed?) — keeping it: {}", candidate.getProviderKey(), e.getMessage());
                     continue;
                 }
@@ -403,13 +533,12 @@ public class PdfImportService {
                     candidate.setLastUsedAt(LocalDateTime.now());
                     savedPasswordRepo.save(candidate);
                     if (!candidate.getProviderKey().equals(pdf.getProviderKey())) {
-                        SavedPdfPassword providerCopy = savedPasswordRepo
-                            .findByUserIdAndProviderKeyAndDocumentType(userId, pdf.getProviderKey(), pdf.getDocumentType())
+                        SavedPdfPassword providerCopy = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey())
                             .orElse(null);
                         if (providerCopy == null) {
                             savedPasswordRepo.save(SavedPdfPassword.builder()
                                 .userId(userId).providerKey(pdf.getProviderKey())
-                                .documentType(pdf.getDocumentType())
+                                .documentType(pdf.getDocumentType()).holderKey(pdf.getHolderKey())
                                 .encryptedPassword(candidate.getEncryptedPassword())
                                 .passwordHint(pdf.getPasswordHint() != null ? pdf.getPasswordHint() : candidate.getPasswordHint())
                                 .lastUsedAt(LocalDateTime.now())
@@ -424,31 +553,84 @@ public class PdfImportService {
                     return;
                 }
             }
-            // Saved credentials exhausted (or none existed) — try the one derived candidate.
-            if (strategy != null && derivedPassword != null) {
-                PdfUnlockResult result = attemptUnlock(userId, pdf, user, gmail, derivedPassword, true);
+            // Saved credentials exhausted (or none existed) — try the derived candidates: the format
+            // the email named, then the issuer's own published rule.
+            java.util.Set<String> triedDerived = new java.util.HashSet<>();
+            for (PasswordStrategy s : derivedStrategies) {
+                String pw = s == strategy ? derivedPassword : financialIdentityService.derivePassword(userId, s).orElse(null);
+                if (pw == null || !triedDerived.add(pw)) continue;
+                PdfUnlockResult result = attemptUnlock(userId, pdf, user, gmail, pw, true);
                 if (result.unlocked) {
                     financialIdentityService.recordSuccessfulUse(userId);
 
                     // Persist the working credential so the next statement from this provider
-                    // opens without re-deriving. Stored encrypted; the plaintext never leaves
-                    // this method.
-                    if (savedPasswordRepo.findByUserIdAndProviderKeyAndDocumentType(userId, pdf.getProviderKey(), pdf.getDocumentType()).isEmpty()) {
+                    // opens without re-deriving; a stale saved one is replaced. Stored encrypted;
+                    // the plaintext never leaves this method.
+                    SavedPdfPassword existing = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey()).orElse(null);
+                    if (existing == null) {
                         savedPasswordRepo.save(SavedPdfPassword.builder()
                             .userId(userId).providerKey(pdf.getProviderKey())
-                            .documentType(pdf.getDocumentType())
-                            .encryptedPassword(passwordCipher.encrypt(derivedPassword))
-                            .passwordHint(strategy.describe())
+                            .documentType(pdf.getDocumentType()).holderKey(pdf.getHolderKey())
+                            .encryptedPassword(passwordCipher.encrypt(pw))
+                            .passwordHint(s.describe())
                             .lastUsedAt(LocalDateTime.now())
                             .build());
+                    } else {
+                        existing.setEncryptedPassword(passwordCipher.encrypt(pw));
+                        existing.setPasswordHint(s.describe());
+                        existing.setLastUsedAt(LocalDateTime.now());
+                        savedPasswordRepo.save(existing);
                     }
 
                     // Records the strategy that worked, never the password itself.
-                    pdf.setResultSummary(truncate("Auto-unlocked using " + strategy.describe()
+                    pdf.setResultSummary(truncate("Auto-unlocked using " + s.describe()
                         + " — " + (pdf.getResultSummary() != null ? pdf.getResultSummary() : "")));
                     pendingPdfRepo.save(pdf);
                     log.info("Auto-unlocked pending PDF {} for user {} via strategy {}",
-                        pdf.getId(), userId, strategy);
+                        pdf.getId(), userId, s);
+                    return;
+                }
+            }
+
+            // Last resort, once per document per start: every password saved for any sender, then every format the
+            // app can derive from the stored identity. A closed, finite set — no invented guesses.
+            if (wideSweep && sweptThisRun.size() < MAX_SWEEPS_PER_RUN && sweptThisRun.add(pdf.getId())) {
+                java.util.Set<String> tried = new java.util.HashSet<>(triedDerived);
+                for (SavedPdfPassword candidate : toTry) {
+                    try { tried.add(passwordCipher.decrypt(candidate.getEncryptedPassword())); } catch (Exception ignored) { /* unreadable */ }
+                }
+                List<String[]> sweep = new ArrayList<>();
+                for (SavedPdfPassword sp : savedPasswordRepo.findByUserIdOrderByUpdatedAtDescCreatedAtDesc(userId)) {
+                    if (!appliesToHolder(sp, pdf)) continue;
+                    try {
+                        String pw = passwordCipher.decrypt(sp.getEncryptedPassword());
+                        if (tried.add(pw)) sweep.add(new String[]{pw, "a saved password from " + sp.getProviderKey()});
+                    } catch (Exception ignored) { /* unreadable: kept, not tried */ }
+                }
+                for (PasswordStrategy s : PasswordStrategy.values()) {
+                    if (s == PasswordStrategy.CUSTOM_SAVED) continue;
+                    String pw = financialIdentityService.derivePassword(userId, s).orElse(null);
+                    if (pw != null && tried.add(pw)) sweep.add(new String[]{pw, s.describe()});
+                }
+                for (String[] candidate : sweep) {
+                    PdfUnlockResult result = attemptUnlock(userId, pdf, user, gmail, candidate[0], true);
+                    if (!result.unlocked) continue;
+                    SavedPdfPassword existing = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey()).orElse(null);
+                    String encrypted = passwordCipher.encrypt(candidate[0]);
+                    if (existing == null) {
+                        savedPasswordRepo.save(SavedPdfPassword.builder().userId(userId).providerKey(pdf.getProviderKey())
+                            .documentType(pdf.getDocumentType()).holderKey(pdf.getHolderKey()).encryptedPassword(encrypted).passwordHint(candidate[1])
+                            .lastUsedAt(LocalDateTime.now()).build());
+                    } else {
+                        existing.setEncryptedPassword(encrypted);
+                        existing.setPasswordHint(candidate[1]);
+                        existing.setLastUsedAt(LocalDateTime.now());
+                        savedPasswordRepo.save(existing);
+                    }
+                    pdf.setResultSummary(truncate("Auto-unlocked by the wider password sweep (" + candidate[1] + ") — "
+                        + (pdf.getResultSummary() != null ? pdf.getResultSummary() : "")));
+                    pendingPdfRepo.save(pdf);
+                    log.info("Pending PDF {} for user {} unlocked by the wider password sweep", pdf.getId(), userId);
                     return;
                 }
             }
@@ -456,7 +638,12 @@ public class PdfImportService {
             // Nothing worked. The message states what is missing and what would fix it, and
             // never mentions a value.
             pdf.setStatus("PASSWORD_FAILED");
-            pdf.setResultSummary(truncate(explainFailure(userId, strategy)));
+            boolean savedUnreadable = !toTry.isEmpty() && unreadable == toTry.size();
+            PasswordStrategy explained = strategy != null || derivedStrategies.isEmpty() ? strategy : derivedStrategies.get(0);
+            boolean keyProblem = triedDerived.isEmpty()
+                && (savedUnreadable || identityUnreadable(userId, explained));
+            boolean triedReadable = unreadable < toTry.size();
+            pdf.setResultSummary(truncate(explainFailure(userId, explained, keyProblem, triedReadable)));
             pendingPdfRepo.save(pdf);
         } catch (Exception e) {
             log.warn("Auto-unlock attempt failed for pending {}: {}", pdf.getId(), e.getMessage());
@@ -469,6 +656,176 @@ public class PdfImportService {
                 log.warn("Could not record the unlock failure on pending {}: {}", pdf.getId(), saveFailure.getMessage());
             }
         }
+    }
+
+    /** The password saved for this holder's statements of this kind from this sender (the legacy sender-wide one when no holder is known). */
+    private java.util.Optional<SavedPdfPassword> savedFor(Long userId, String providerKey, String documentType, String holderKey) {
+        return holderKey == null
+            ? savedPasswordRepo.findByUserIdAndProviderKeyAndDocumentType(userId, providerKey, documentType)
+            : savedPasswordRepo.findForHolder(userId, providerKey, documentType, holderKey);
+    }
+
+    /** A password saved for one holder never applies to another's statement; one saved before holders were known applies to any. */
+    static boolean appliesToHolder(SavedPdfPassword sp, PendingPdf pdf) {
+        return sp.getHolderKey() == null || sp.getHolderKey().equals(pdf.getHolderKey());
+    }
+
+    /**
+     * A statement whose email states its password rule. Tried, once per change of the data behind them:
+     * passwords saved for this sender and this holder under the same rule, then — for the user's own
+     * statement only — the password the rule gives from what the app holds exactly (the PAN, the name and
+     * date of birth, an account number stored in full). Nothing wider: no other sender's passwords, no
+     * sweep of formats. When nothing can be tried, the statement waits for the password with the rule
+     * shown, worded for its holder.
+     */
+    private void tryRuleUnlock(Long userId, PendingPdf pdf, com.marketai.identity.service.StatementPasswordRule rule) {
+        GmailToken token = tokenRepo.findByUserId(userId).orElse(null);
+        User user = userRepo.findById(userId).orElse(null);
+        if (token == null || user == null) return;
+        com.marketai.identity.service.StatementPasswordRule alt =
+            com.marketai.identity.service.StatementPasswordRule.parse(pdf.getPasswordRuleAlt());
+        boolean self = com.marketai.gmail.holder.HolderRole.SELF.name().equals(pdf.getHolderRole());
+        LocalDateTime since = pdf.getRuleAttemptedAt();
+
+        List<SavedPdfPassword> saved = new ArrayList<>();
+        for (SavedPdfPassword sp : sameInstitutionPasswords(userId, pdf)) {
+            boolean sameRule = rule.sameRuleAs(sp.getPasswordHint()) || (alt != null && alt.sameRuleAs(sp.getPasswordHint()));
+            boolean sameHolder = pdf.getHolderKey() != null && pdf.getHolderKey().equals(sp.getHolderKey());
+            boolean usable = sameHolder ? (sp.getPasswordHint() == null || sameRule)
+                : sp.getHolderKey() == null && sameRule && rule != com.marketai.identity.service.StatementPasswordRule.MAILBACK_CUSTOM;
+            if (!usable) continue;
+            LocalDateTime changed = sp.getUpdatedAt() != null ? sp.getUpdatedAt() : sp.getCreatedAt();
+            if (since != null && changed != null && !changed.isAfter(since)) continue;
+            saved.add(sp);
+        }
+        List<Object[]> derived = new ArrayList<>();
+        boolean identityChanged = since == null || financialIdentityService.updatedAt(userId).map(u -> u.isAfter(since)).orElse(false);
+        if (self && identityChanged) {
+            for (var r : alt == null ? List.of(rule) : List.of(rule, alt)) {
+                String pw = derivePassword(userId, pdf, r);
+                if (pw != null && derived.stream().noneMatch(d -> d[0].equals(pw))) derived.add(new Object[]{pw, r});
+            }
+        }
+
+        String hint = pdf.getPasswordRuleHint();
+        if (saved.isEmpty() && derived.isEmpty()) {
+            if (since == null) pdf.setStatus("NEEDS_PASSWORD");
+            pdf.setResultSummary(truncate(explainRule(userId, pdf, rule, hint, self, since != null)));
+            pendingPdfRepo.save(pdf);
+            return;
+        }
+        try {
+            Gmail gmail = gmailClient.buildGmailService(token.getAccessToken(), token.getRefreshToken());
+            for (SavedPdfPassword candidate : saved) {
+                String password;
+                try { password = passwordCipher.decrypt(candidate.getEncryptedPassword()); }
+                catch (Exception e) { continue; }
+                if (attemptUnlock(userId, pdf, user, gmail, password, true).unlocked) {
+                    candidate.setLastUsedAt(LocalDateTime.now());
+                    savedPasswordRepo.save(candidate);
+                    rememberForHolder(userId, pdf, candidate.getEncryptedPassword(), rule);
+                    pdf.setResultSummary(truncate("Auto-unlocked using the password saved for this sender and holder — "
+                        + (pdf.getResultSummary() != null ? pdf.getResultSummary() : "")));
+                    pendingPdfRepo.save(pdf);
+                    return;
+                }
+            }
+            for (Object[] d : derived) {
+                if (attemptUnlock(userId, pdf, user, gmail, (String) d[0], true).unlocked) {
+                    financialIdentityService.recordSuccessfulUse(userId);
+                    rememberForHolder(userId, pdf, passwordCipher.encrypt((String) d[0]), (com.marketai.identity.service.StatementPasswordRule) d[1]);
+                    pdf.setResultSummary(truncate("Auto-unlocked using the rule its email states (" + hint + ") — "
+                        + (pdf.getResultSummary() != null ? pdf.getResultSummary() : "")));
+                    pendingPdfRepo.save(pdf);
+                    log.info("Auto-unlocked pending PDF {} for user {} via its email's rule {}", pdf.getId(), userId, d[1]);
+                    return;
+                }
+            }
+            pdf.setStatus("PASSWORD_FAILED");
+            pdf.setRuleAttemptedAt(LocalDateTime.now());
+            pdf.setResultSummary(truncate("Statement locked — the password its email describes (" + hint + ") did not open it with "
+                + "the details on file. Check them, or enter the password once to save it for this sender and holder."));
+            pendingPdfRepo.save(pdf);
+        } catch (Exception e) {
+            log.warn("Auto-unlock attempt failed for pending {}: {}", pdf.getId(), e.getMessage());
+        }
+    }
+
+    /** The password a rule gives for the user's own statement from what the app holds exactly; null when it holds nothing that gives it. */
+    private String derivePassword(Long userId, PendingPdf pdf, com.marketai.identity.service.StatementPasswordRule rule) {
+        PasswordStrategy s = rule.identityStrategy();
+        if (s != null) return financialIdentityService.derivePassword(userId, s).orElse(null);
+        if (holders == null) return null;
+        return switch (rule) {
+            case ACCOUNT_FIRST6 -> holders.fullNumberEnding(userId, pdf.getHolderAccountTail())
+                .map(n -> n.length() > 6 ? n.substring(0, 6) : n).orElse(null);
+            case FOLIO_NUMBER -> holders.fullNumberEnding(userId, pdf.getHolderAccountTail()).orElse(null);
+            default -> null;
+        };
+    }
+
+    private void rememberForHolder(Long userId, PendingPdf pdf, String encrypted, com.marketai.identity.service.StatementPasswordRule rule) {
+        if (pdf.getProviderKey() == null) return;
+        SavedPdfPassword row = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey())
+            .orElseGet(() -> SavedPdfPassword.builder().userId(userId).providerKey(pdf.getProviderKey())
+                .documentType(pdf.getDocumentType()).holderKey(pdf.getHolderKey()).build());
+        row.setEncryptedPassword(encrypted);
+        row.setPasswordHint(rule.name());
+        row.setUpdatedAt(LocalDateTime.now());
+        row.setLastUsedAt(LocalDateTime.now());
+        savedPasswordRepo.save(row);
+    }
+
+    /** Why a statement with a stated rule is still locked — names the rule, never a value. */
+    private String explainRule(Long userId, PendingPdf pdf, com.marketai.identity.service.StatementPasswordRule rule, String hint,
+                               boolean self, boolean alreadyTried) {
+        String lead = PdfLockFailure.RULE_PREFIX + hint + ". ";
+        if (alreadyTried) return lead + "It was tried with the details on file and did not open; enter the password once.";
+        if (!self) return lead + "Not tried automatically: the email does not show this is your statement. Enter the password once.";
+        return lead + switch (rule) {
+            case PAN_UPPER -> financialIdentityService.hasPan(userId) ? "Your PAN could not be read; enter it once."
+                : "Your PAN is not saved yet — add it under Financial Identity, or enter the password once.";
+            case NAME4_DDMM -> "Your name or date of birth is not saved — add them, or enter the password once.";
+            case ACCOUNT_FIRST6 -> "Only the last digits of that account are stored, so the app cannot work it out — enter it once.";
+            case FOLIO_NUMBER -> "The full folio number is not stored, so the app cannot work it out — enter it once.";
+            case NAME4_CUSTOMERID9 -> "The customer ID is not stored, so the app cannot work it out — enter it once.";
+            case MAILBACK_CUSTOM -> "Only you know it — enter it once.";
+        } + " It is saved for this sender and holder only.";
+    }
+
+    /** True when neither a saved password nor the stored PAN/date of birth can be read with the key in use. */
+    private boolean credentialsStillUnreadable(Long userId) {
+        boolean savedReadable = savedPasswordRepo.findByUserIdOrderByUpdatedAtDescCreatedAtDesc(userId).stream()
+            .anyMatch(sp -> passwordCipher.canDecrypt(sp.getEncryptedPassword()));
+        boolean identityReadable = financialIdentityService.canDeriveAnyPassword(userId)
+            && !financialIdentityService.hasUnreadableValue(userId);
+        return !savedReadable && !identityReadable;
+    }
+
+    /** Whether the derived password could not be made because the stored PAN or date of birth cannot be decrypted. */
+    private boolean identityUnreadable(Long userId, PasswordStrategy strategy) {
+        return strategy != null && (strategy.needsPan() || strategy.needsDob())
+            && financialIdentityService.hasUnreadableValue(userId);
+    }
+
+    /**
+     * The user's other saved passwords for this statement's institution: same sender domain with
+     * another document kind, or another domain of the same issuer (or a parent/sub domain of it).
+     */
+    List<SavedPdfPassword> sameInstitutionPasswords(Long userId, PendingPdf pdf) {
+        String provider = pdf.getProviderKey();
+        if (provider == null) return List.of();
+        String issuer = com.marketai.document.classify.IssuerDomainRegistry.issuerFor(provider).orElse(null);
+        List<SavedPdfPassword> out = new ArrayList<>();
+        for (SavedPdfPassword sp : savedPasswordRepo.findByUserIdOrderByUpdatedAtDescCreatedAtDesc(userId)) {
+            String k = sp.getProviderKey();
+            if (k == null || !appliesToHolder(sp, pdf)) continue;
+            boolean sameDomain = k.equalsIgnoreCase(provider) || k.endsWith("." + provider) || provider.endsWith("." + k);
+            boolean sameIssuer = issuer != null
+                && issuer.equals(com.marketai.document.classify.IssuerDomainRegistry.issuerFor(k).orElse(null));
+            if (sameDomain || sameIssuer) out.add(sp);
+        }
+        return out;
     }
 
     /** Whether a scanned document can be read now (an image-capable model is configured). */
@@ -493,6 +850,7 @@ public class PdfImportService {
             log.warn("Could not download pending PDF {} to check for encryption: {}", pdf.getId(), e.getMessage());
             return false;
         }
+        keepOriginal(userId, pdf, bytes);
         if (!com.marketai.document.ocr.ScanTranscriber.isImageFile(pdf.getFilename()) && isEncrypted(bytes)) return false;
         attemptUnlock(userId, pdf, user, gmail, "", true);
         return true;
@@ -521,7 +879,9 @@ public class PdfImportService {
     }
 
     /** What to tell the user when nothing could be resolved — never mentions a value. */
-    private String explainFailure(Long userId, PasswordStrategy strategy) {
+    private String explainFailure(Long userId, PasswordStrategy strategy, boolean credentialsUnreadable, boolean savedPasswordWasTried) {
+        if (credentialsUnreadable) return passwordCipher.isEphemeral() ? PdfLockFailure.KEY_TEMPORARY_MESSAGE : PdfLockFailure.KEY_CHANGED_MESSAGE;
+        if (strategy == null && savedPasswordWasTried) return PdfLockFailure.WRONG_PASSWORD_MESSAGE;
         if (strategy == null) {
             return "Statement locked — the password format could not be determined from the "
                 + "email, or it was identified as one the user chose when requesting the "
@@ -536,6 +896,10 @@ public class PdfImportService {
         if (strategy.needsDob() && !hasDob) {
             return "Statement locked — this statement's password format uses date of birth, which is not "
                 + "saved yet. Add it under Financial Identity, or enter the password once.";
+        }
+        if (strategy.needsName() && userRepo.findById(userId).map(User::getName).filter(n -> !n.isBlank()).isEmpty()) {
+            return "Statement locked — this statement's password format uses the name on your profile, which is "
+                + "empty. Add it in Settings, or enter the password once.";
         }
         return "Statement locked — the saved PAN and date of birth did not open it. Check they are "
             + "correct, or enter the password once to save it for this provider.";
@@ -561,6 +925,10 @@ public class PdfImportService {
     public PdfUnlockResult unlock(Long userId, Long pendingId, String password, Boolean savePassword) {
         PendingPdf pdf = pendingPdfRepo.findByIdAndUserId(pendingId, userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Not found"));
+        if (heldForFamily(userId, pdf)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                "This is a family member's statement; it is not imported into your portfolio.");
+        }
         GmailToken token = tokenRepo.findByUserId(userId)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Gmail not connected"));
         User user = userRepo.findById(userId)
@@ -578,12 +946,11 @@ public class PdfImportService {
 
         if (result.unlocked && pdf.getProviderKey() != null && mayStore) {
             String encrypted = passwordCipher.encrypt(password);
-            SavedPdfPassword saved = savedPasswordRepo
-                .findByUserIdAndProviderKeyAndDocumentType(userId, pdf.getProviderKey(), pdf.getDocumentType())
+            SavedPdfPassword saved = savedFor(userId, pdf.getProviderKey(), pdf.getDocumentType(), pdf.getHolderKey())
                 .orElse(SavedPdfPassword.builder().userId(userId).providerKey(pdf.getProviderKey())
-                    .documentType(pdf.getDocumentType()).build());
+                    .documentType(pdf.getDocumentType()).holderKey(pdf.getHolderKey()).build());
             saved.setEncryptedPassword(encrypted);
-            saved.setPasswordHint(pdf.getPasswordHint());
+            saved.setPasswordHint(pdf.getPasswordRule() != null ? pdf.getPasswordRule() : pdf.getPasswordHint());
             saved.setUpdatedAt(LocalDateTime.now());
             saved.setLastUsedAt(LocalDateTime.now());
             savedPasswordRepo.save(saved);
@@ -594,6 +961,8 @@ public class PdfImportService {
             boolean isPanPassword = usesPanPassword(pdf.getProviderKey());
             for (PendingPdf sibling : allPending) {
                 if (sibling.getId().equals(pdf.getId())) continue;
+                // One holder's password is never tried on another holder's statement.
+                if (heldForFamily(userId, sibling) || !java.util.Objects.equals(pdf.getHolderKey(), sibling.getHolderKey())) continue;
                 // Same provider is no longer sufficient on its own: this institution may use a
                 // different password convention for a different statement kind, so a sibling
                 // only counts as "the same case" when its document type matches too. Two nulls
@@ -609,13 +978,12 @@ public class PdfImportService {
                         autoUnlocked++;
                         // Save password for the sibling's provider too
                         if (!sameProvider && sibling.getProviderKey() != null) {
-                            SavedPdfPassword sibSaved = savedPasswordRepo
-                                .findByUserIdAndProviderKeyAndDocumentType(userId, sibling.getProviderKey(), sibling.getDocumentType())
+                            SavedPdfPassword sibSaved = savedFor(userId, sibling.getProviderKey(), sibling.getDocumentType(), sibling.getHolderKey())
                                 .orElse(null);
                             if (sibSaved == null) {
                                 savedPasswordRepo.save(SavedPdfPassword.builder()
                                     .userId(userId).providerKey(sibling.getProviderKey())
-                                    .documentType(sibling.getDocumentType())
+                                    .documentType(sibling.getDocumentType()).holderKey(sibling.getHolderKey())
                                     .encryptedPassword(encrypted)
                                     .passwordHint(sibling.getPasswordHint() != null ? sibling.getPasswordHint() : pdf.getPasswordHint())
                                     .lastUsedAt(LocalDateTime.now())
@@ -668,10 +1036,14 @@ public class PdfImportService {
     }
 
     private PdfUnlockResult attemptUnlock(Long userId, PendingPdf pdf, User user, Gmail gmail, String password, boolean isAutoAttempt) {
+        if (heldForFamily(userId, pdf)) {
+            return new PdfUnlockResult(false, "A family member's statement — not imported into your portfolio.");
+        }
         try {
             return readAttachment(userId, pdf, user, gmail, password, isAutoAttempt);
         } finally {
             refreshManifest(userId, pdf.getGmailMessageId());
+            if (statementIntake != null) statementIntake.settleGmailOriginal(userId, pdf);
         }
     }
 
@@ -700,6 +1072,7 @@ public class PdfImportService {
         try {
             byte[] bytes = gmailClient.downloadAttachment(gmail, pdf.getGmailMessageId(), pdf.getAttachmentId());
             steps.add(step("pdf_downloaded", "OK", bytes.length + " bytes"));
+            keepOriginal(userId, pdf, bytes);
 
             if (com.marketai.document.ocr.ScanTranscriber.isImageFile(pdf.getFilename())) {
                 // A photographed or scanned page sent as an image: read by the vision model.
@@ -769,7 +1142,7 @@ public class PdfImportService {
             pdf.setPipelineSteps(toJson(steps));
             if (isAutoAttempt) {
                 pdf.setStatus("PASSWORD_FAILED");
-                pdf.setResultSummary("Saved password failed — please update it.");
+                pdf.setResultSummary(PdfLockFailure.WRONG_PASSWORD_MESSAGE);
                 pendingPdfRepo.save(pdf);
             }
             return new PdfUnlockResult(false, "Incorrect password — the statement stays queued, try again.");
@@ -837,7 +1210,8 @@ public class PdfImportService {
             userId, user, pdf.getSender(), pdf.getSubject(), text, pdf.getGmailMessageId(), null,
             EmailLLMParserService.attachmentItemIndexBase(pdf.getFilename()),
             new EmailLLMParserService.SourceDoc(pdf.getAttachmentId(), pdf.getFilename(), pdf.getContentHash(),
-                scanned ? com.marketai.common.ledger.Provenance.OCR_LLM : com.marketai.common.ledger.Provenance.PDF_LLM));
+                scanned ? com.marketai.common.ledger.Provenance.OCR_LLM : com.marketai.common.ledger.Provenance.PDF_LLM,
+                () -> receivedDateOf(pdf)));
 
         pdf.setTradesExtracted(result.getExtracted());
         String readBy = result.getReadBy() != null ? result.getReadBy() : result.getOutcome() == EmailLLMParserService.Outcome.NOT_FINANCIAL ? "rules" : null;
@@ -925,22 +1299,18 @@ public class PdfImportService {
         return s != null && s.length() > max ? s.substring(0, max) : s;
     }
 
+    /**
+     * Puts locked statements whose password failed back in the queue to be tried again. Saved
+     * passwords are kept: deleting them here meant a retry after a changed encryption key (or any
+     * systemic failure) erased every password the user had saved, for a failure that was not theirs.
+     */
     @Transactional
     public void resetFailedPasswords(Long userId) {
         List<PendingPdf> failed = pendingPdfRepo.findByUserIdAndStatusOrderByCreatedAtDesc(userId, "PASSWORD_FAILED");
-        java.util.Set<String> clearedProviders = new java.util.HashSet<>();
         for (PendingPdf pdf : failed) {
             pdf.setStatus("NEEDS_PASSWORD");
             pdf.setResultSummary(null);
             pendingPdfRepo.save(pdf);
-            String provider = pdf.getSender() != null ? providerKeyOf(pdf.getSender()) : null;
-            if (provider != null) clearedProviders.add(provider);
-        }
-        for (String provider : clearedProviders) {
-            savedPasswordRepo.findAllByUserIdAndProviderKeyOrderByUpdatedAtDesc(userId, provider).forEach(sp -> {
-                savedPasswordRepo.delete(sp);
-                log.info("Deleted broken saved password for provider {} (user {})", provider, userId);
-            });
         }
         if (!failed.isEmpty()) log.info("Reset {} PASSWORD_FAILED PDFs back to NEEDS_PASSWORD for user {}", failed.size(), userId);
     }
@@ -962,6 +1332,30 @@ public class PdfImportService {
 
     public List<PendingPdf> listAll(Long userId) {
         return pendingPdfRepo.findByUserIdOrderByCreatedAtDesc(userId);
+    }
+
+    public boolean isSavedPasswordReadable(SavedPdfPassword saved) {
+        return passwordCipher.canDecrypt(saved.getEncryptedPassword());
+    }
+
+    /**
+     * Retries every locked statement off the request thread, under the user's sync lock so it never
+     * races a running sync (which retries locked statements itself when it ends).
+     */
+    public void retryLockedInBackground(Long userId) {
+        if (syncLockService == null) return;
+        Thread t = new Thread(() -> {
+            var lock = syncLockService.tryAcquire(userId);
+            if (lock.isEmpty()) return;
+            try (var held = lock.get()) {
+                int opened = bulkAutoUnlock(userId);
+                log.info("Saved password changed for user {}: retried locked statements, {} opened", userId, opened);
+            } catch (Exception e) {
+                log.warn("Retrying locked statements for user {} failed: {}", userId, e.getMessage());
+            }
+        }, "saved-password-unlock-" + userId);
+        t.setDaemon(true);
+        t.start();
     }
 
     public List<SavedPdfPassword> listSavedPasswords(Long userId) {
@@ -1048,5 +1442,18 @@ public class PdfImportService {
         public final boolean unlocked;
         public final String message;
         public PdfUnlockResult(boolean unlocked, String message) { this.unlocked = unlocked; this.message = message; }
+    }
+
+    /** The day Gmail received the email this PDF came with — fetched only when a read needs it. */
+    private java.time.LocalDate receivedDateOf(PendingPdf pdf) {
+        try {
+            GmailToken token = tokenRepo.findByUserId(pdf.getUserId()).orElse(null);
+            if (token == null) return null;
+            Gmail gmail = gmailClient.buildGmailService(token.getAccessToken(), token.getRefreshToken());
+            var message = gmail.users().messages().get("me", pdf.getGmailMessageId()).setFormat("minimal").execute();
+            return GmailClientService.receivedDate(message);
+        } catch (Exception e) {
+            return null;
+        }
     }
 }

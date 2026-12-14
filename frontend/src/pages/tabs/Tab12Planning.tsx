@@ -1,37 +1,35 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Bell, Target, Receipt, Plus, Trash2, CheckCircle, AlertTriangle, CalendarClock,
-  TrendingUp, Coins, Landmark, Wallet, HelpCircle, Pencil,
+  TrendingUp, Coins, Landmark, Wallet, HelpCircle, Pencil, Pause, Play,
 } from 'lucide-react';
 import { reminderApi, goalApi, taxApi, GOAL_CATEGORIES } from '../../api/planning';
 import type { Reminder, GoalResponse, TaxResponse, GoalWhatIfResponse, GoalLinkOption, GoalLinkOptions } from '../../api/planning';
-import { scheduledInvestmentApi } from '../../api/scheduledInvestment';
-import type { RecurringInvestment } from '../../api/scheduledInvestment';
+import { recurringInvestmentApi } from '../../api/recurringInvestment';
+import type { RecurringInvestmentResponse, RecurringInvestmentType, SipFrequency } from '../../api/recurringInvestment';
 import { StatTile } from '../../components/shared/StatTile';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { LoadFailure } from '../../components/shared/LoadFailure';
 import { formatINR } from '../../utils/currency';
 import { localToday, errorText } from '../../utils/dates';
+import { StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
+import { useConfirm } from '../../components/shared/useConfirm';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 const fmtINR = formatINR;
 
 export function Tab12Planning() {
   return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-neutral/10 border border-neutral/25 flex items-center justify-center text-neutral shrink-0">
-          <Target size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Financial Planning</h2>
-          <p className="text-gray-500 text-xs">Reminders, goals and tax — the forward-looking side of your money</p>
-        </div>
-      </div>
-      <RemindersPanel />
-      <ScheduledInvestmentsSection />
-      <GoalsSection />
-      <TaxSummary />
-    </div>
+    <TabWorkspace className="!space-y-5">
+      <PageHeader art="goals" Icon={Target} title="Financial Planning" subtitle="Goals, reminders and tax-saving progress in one place" />
+      <StickyToolbar title="Financial Planning" below={<SectionNav embedded items={PAGE_ANCHORS[12]} />} />
+      <div id="planning-reminders" className="scroll-mt-anchor"><RemindersPanel /></div>
+      <div id="planning-sips" className="scroll-mt-anchor"><ScheduledInvestmentsSection /></div>
+      <div id="planning-goals" className="scroll-mt-anchor"><GoalsSection /></div>
+      <div id="planning-tax" className="scroll-mt-anchor"><TaxSummary /></div>
+    </TabWorkspace>
   );
 }
 
@@ -42,7 +40,7 @@ const INSTALLMENT_DOT: Record<string, string> = {
 };
 
 /** "3 completed, 1 partial, 1 failed" — only the states that occurred. */
-function installmentCounts(i: RecurringInvestment): string {
+function installmentCounts(i: RecurringInvestmentResponse): string {
   const parts: string[] = [`${i.completedCount} completed`];
   if (i.partialCount) parts.push(`${i.partialCount} partial`);
   if (i.failedCount) parts.push(`${i.failedCount} failed`);
@@ -53,69 +51,118 @@ function installmentCounts(i: RecurringInvestment): string {
 
 function ScheduledInvestmentsSection() {
   const maskText = useMaskedText();
-  const [items, setItems] = useState<RecurringInvestment[]>([]);
+  const [items, setItems] = useState<RecurringInvestmentResponse[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const blank = { type: 'SIP' as const, label: '', linkedSymbol: '', amount: '', startDate: today(), tenureMonths: '' };
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const blank = {
+    type: 'SIP' as RecurringInvestmentType,
+    frequency: 'MONTHLY' as SipFrequency,
+    label: '',
+    linkedSymbol: '',
+    amount: '',
+    startDate: today(),
+    tenureMonths: '',
+  };
   const [f, setF] = useState(blank);
 
   const load = useCallback(async () => {
-    try { setItems((await scheduledInvestmentApi.list()).data); } catch {} finally { setLoading(false); }
+    setLoading(true);
+    try {
+      setItems((await recurringInvestmentApi.list()).data);
+      setFailed(false);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
   }, []);
   useEffect(() => { load(); }, [load]);
 
   const submit = async () => {
     if (!f.label || !f.amount) return;
     setSaving(true);
+    setSaveError(null);
     try {
-      await scheduledInvestmentApi.add({
-        type: f.type, label: f.label, linkedSymbol: f.linkedSymbol || undefined,
-        amount: Number(f.amount), startDate: f.startDate || undefined,
+      await recurringInvestmentApi.add({
+        type: f.type,
+        frequency: f.frequency,
+        label: f.label,
+        linkedSymbol: f.linkedSymbol || undefined,
+        amount: Number(f.amount),
+        startDate: f.startDate || undefined,
         tenureMonths: f.tenureMonths ? Number(f.tenureMonths) : undefined,
       });
       setF(blank); setOpen(false); await load();
-    } catch {} finally { setSaving(false); }
+    } catch (e) {
+      setSaveError(errorText(e, "Couldn't save the schedule. Try again."));
+    } finally { setSaving(false); }
   };
 
-  const monthlyTotal = items.filter(i => i.status === 'ACTIVE').reduce((s, i) => s + (i.amount || 0), 0);
+  const togglePause = async (i: RecurringInvestmentResponse) => {
+    try {
+      await recurringInvestmentApi.update(i.id, { status: i.status === 'PAUSED' ? 'ACTIVE' : 'PAUSED' });
+      await load();
+    } catch {}
+  };
+
+  const monthlyTotal = items.filter(i => i.status === 'ACTIVE').reduce((s, i) => {
+    if (i.frequency === 'WEEKLY') return s + (i.amount || 0) * 4.33;
+    if (i.frequency === 'QUARTERLY') return s + (i.amount || 0) / 3;
+    return s + (i.amount || 0);
+  }, 0);
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-brand"><CalendarClock size={15} /></div>
+          <div className="icon-badge-brand"><CalendarClock size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Scheduled Investments</h3>
           {items.length > 0 && <span className="badge-neutral">{maskText(fmtINR(monthlyTotal))}/mo</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add</button>
       </div>
 
       {open && (
         <div className="bg-surface-hover rounded-lg p-3 mb-3 space-y-2 border border-surface-border">
-          <div className="grid grid-cols-2 gap-2">
-            <select value={f.type} onChange={e => setF(x => ({ ...x, type: e.target.value as any }))} className="input-field text-xs">
-              <option value="SIP">SIP</option><option value="PPF">PPF</option><option value="NPS">NPS</option>
+          <div className="grid grid-cols-3 gap-2">
+            <select value={f.type} onChange={e => setF(x => ({ ...x, type: e.target.value as RecurringInvestmentType }))} className="input-field text-xs">
+              <option value="SIP">MF SIP</option>
+              <option value="STOCK_SIP">Stock SIP</option>
+              <option value="ETF_SIP">ETF SIP</option>
+              <option value="BROKER_RECURRING">Broker Recurring</option>
+              <option value="PPF">PPF</option>
+              <option value="NPS">NPS</option>
+            </select>
+            <select value={f.frequency} onChange={e => setF(x => ({ ...x, frequency: e.target.value as SipFrequency }))} className="input-field text-xs">
+              <option value="MONTHLY">Monthly</option>
+              <option value="WEEKLY">Weekly</option>
+              <option value="QUARTERLY">Quarterly</option>
             </select>
             <input value={f.label} onChange={e => setF(x => ({ ...x, label: e.target.value }))} placeholder="Label (fund/account name)" className="input-field text-xs" />
           </div>
-          {f.type === 'SIP' && (
-            <input value={f.linkedSymbol} onChange={e => setF(x => ({ ...x, linkedSymbol: e.target.value }))} placeholder="Linked MF symbol (e.g. HDFCFLEXICA.MF) — optional, enables completed/missed tracking" className="input-field text-xs w-full" />
+          {(f.type === 'SIP' || f.type === 'STOCK_SIP' || f.type === 'ETF_SIP') && (
+            <input value={f.linkedSymbol} onChange={e => setF(x => ({ ...x, linkedSymbol: e.target.value }))} placeholder="Linked symbol (e.g. HDFCFLEXICA.MF) — optional, enables completed/missed tracking" className="input-field text-xs w-full" />
           )}
           <div className="grid grid-cols-3 gap-2">
-            <input type="number" value={f.amount} onChange={e => setF(x => ({ ...x, amount: e.target.value }))} placeholder="Amount ₹/mo" className="input-field text-xs" />
+            <input type="number" value={f.amount} onChange={e => setF(x => ({ ...x, amount: e.target.value }))} placeholder="Amount ₹" className="input-field text-xs" />
             <input type="date" value={f.startDate} onChange={e => setF(x => ({ ...x, startDate: e.target.value }))} className="input-field text-xs" />
             <input type="number" value={f.tenureMonths} onChange={e => setF(x => ({ ...x, tenureMonths: e.target.value }))} placeholder="Tenure (months, optional)" className="input-field text-xs" />
           </div>
+          {saveError && <p className="text-2xs text-bear">{saveError}</p>}
           <div className="flex gap-2">
             <button onClick={submit} disabled={saving} className="btn-primary text-xs py-1.5 flex-1">{saving ? 'Saving…' : 'Save'}</button>
-            <button onClick={() => { setF(blank); setOpen(false); }} className="btn-ghost text-xs py-1.5 flex-1">Cancel</button>
+            <button onClick={() => { setF(blank); setSaveError(null); setOpen(false); }} className="btn-ghost text-xs py-1.5 flex-1">Cancel</button>
           </div>
         </div>
       )}
 
       {loading ? (
         <div className="h-10 animate-pulse bg-surface-hover rounded" />
+      ) : failed ? (
+        <LoadFailure what="your scheduled investments" onRetry={load} />
       ) : !items.length ? (
         <p className="text-gray-600 text-xs text-center py-4">No recurring investments tracked yet. Add a SIP, PPF, or NPS contribution.</p>
       ) : (
@@ -126,18 +173,28 @@ function ScheduledInvestmentsSection() {
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-2xs bg-brand/15 text-brand px-1.5 py-0.5 rounded">{i.type}</span>
                   <span className="text-ink text-xs font-medium truncate max-w-[160px]">{i.label}</span>
-                  <span className="text-2xs text-gray-500 font-mono">{maskText(fmtINR(i.amount))}/mo</span>
+                  <span className="text-2xs text-gray-500 font-mono">
+                    {maskText(fmtINR(i.amount))}/{i.frequency === 'WEEKLY' ? 'wk' : i.frequency === 'QUARTERLY' ? 'qtr' : 'mo'}
+                  </span>
+                  {i.nextInstallmentDate && i.status === 'ACTIVE' && (
+                    <span className="text-2xs text-gray-600">· next {i.nextInstallmentDate}</span>
+                  )}
                 </div>
-                <button aria-label="Delete" onClick={async () => { await scheduledInvestmentApi.delete(i.id); load(); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                <div className="flex items-center gap-2">
+                  <button aria-label={i.status === 'PAUSED' ? 'Resume' : 'Pause'} onClick={() => togglePause(i)} className="btn-icon text-gray-500 hover:text-ink p-0.5">
+                    {i.status === 'PAUSED' ? <Play size={20} /> : <Pause size={20} />}
+                  </button>
+                  <button aria-label="Delete" onClick={async () => { await recurringInvestmentApi.delete(i.id); load(); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
+                </div>
               </div>
               <div className="flex items-center gap-1.5 flex-wrap">
                 {i.installments.slice(-8).map((inst, idx) => (
                   <span key={idx} title={`${inst.dueDate} — ${inst.status}${inst.expectedAmount != null ? ` · due ${maskText(fmtINR(inst.expectedAmount))}` : ''}${inst.actualAmount != null ? ` · bought ${maskText(fmtINR(inst.actualAmount))}` : ''}${inst.note ? ` · ${inst.note}` : ''}`} className={`w-2 h-2 rounded-full ${INSTALLMENT_DOT[inst.status]}`} />
                 ))}
-                {i.type === 'SIP' && i.linkedSymbol && (
+                {i.linkedSymbol && (
                   <span className="text-2xs text-gray-600 ml-1">{installmentCounts(i)}</span>
                 )}
-                {(i.type !== 'SIP' || !i.linkedSymbol) && i.installments[0] && (
+                {!i.linkedSymbol && i.installments[0] && (
                   <span className="text-2xs text-gray-600 ml-1">next due {i.installments[0].dueDate}</span>
                 )}
               </div>
@@ -174,7 +231,7 @@ export function RemindersPanel() {
   return (
     <div className="card">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-brand"><Bell size={15} /></div>
+        <div className="icon-badge-brand"><Bell size={16} /></div>
         <h3 className="font-bold text-ink text-sm">Reminders</h3>
         {items.length > 0 && <span className="badge-neutral">{items.length}</span>}
       </div>
@@ -290,8 +347,9 @@ function GoalsSection() {
     } finally { setSaving(false); }
   };
 
+  const confirm = useConfirm();
   const remove = async (g: GoalResponse) => {
-    if (!window.confirm(`Delete the goal "${g.name}"? This can't be undone.`)) return;
+    if (!(await confirm({ title: `Delete the goal "${g.name}"?`, description: "This can't be undone.", confirmLabel: 'Delete' }))) return;
     setActionError(null);
     try { await goalApi.delete(g.id); }
     catch (e) { setActionError(errorText(e, `Couldn't delete "${g.name}".`)); }
@@ -303,12 +361,12 @@ function GoalsSection() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-gold"><Target size={15} /></div>
+          <div className="icon-badge-gold"><Target size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Financial Goals</h3>
         </div>
-        <button onClick={() => (open ? close() : openForm())} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add Goal</button>
+        <button onClick={() => (open ? close() : openForm())} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add Goal</button>
       </div>
 
       {open && (
@@ -380,13 +438,13 @@ function GoalsSection() {
                       <span className="text-ink text-xs font-medium">{g.name}</span>
                       <span className="text-2xs text-gray-600">{g.category}</span>
                       <span className={`text-2xs flex items-center gap-1 ${statusColor}`}>
-                        {g.status === 'SHORTFALL' || g.status === 'OVERDUE' ? <AlertTriangle size={10} /> : <CheckCircle size={10} />}
+                        {g.status === 'SHORTFALL' || g.status === 'OVERDUE' ? <AlertTriangle size={16} /> : <CheckCircle size={16} />}
                         {STATUS_LABEL[g.status] ?? g.status}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button aria-label="Edit" onClick={() => openForm(g)} className="btn-icon text-gray-700 hover:text-ink p-0.5"><Pencil size={11} /></button>
-                      <button aria-label="Delete" onClick={() => remove(g)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                    <div className="flex items-center gap-2">
+                      <button aria-label="Edit" onClick={() => openForm(g)} className="btn-icon text-gray-700 hover:text-ink p-0.5"><Pencil size={20} /></button>
+                      <button aria-label="Delete" onClick={() => remove(g)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                     </div>
                   </div>
                   <div className="flex justify-between text-2xs text-gray-500 mb-1">
@@ -483,14 +541,14 @@ function GoalWhatIfPanel({ goal }: { goal: GoalResponse }) {
   if (!open) {
     return (
       <button onClick={() => setOpen(true)} className="text-2xs text-brand flex items-center gap-1 hover:underline">
-        <HelpCircle size={11} /> What if…
+        <HelpCircle size={16} /> What if…
       </button>
     );
   }
 
   return (
     <div className="bg-surface rounded-lg p-2.5 border border-surface-border space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="row-split">
         <span className="text-2xs font-medium text-ink">What if this SIP changes?</span>
         <button onClick={() => { setOpen(false); setResult(null); }} className="text-2xs text-gray-600 hover:text-ink">Close</button>
       </div>
@@ -577,7 +635,7 @@ function TaxSummary() {
   return (
     <div className="card">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-brand"><Receipt size={15} /></div>
+        <div className="icon-badge-brand"><Receipt size={16} /></div>
         <h3 className="font-bold text-ink text-sm">Tax Summary</h3>
         {tax && <span className="text-2xs text-gray-600">{tax.fyLabel}</span>}
         {tax && (

@@ -125,7 +125,7 @@ export function RegisterPage() {
       <div className="hidden lg:flex lg:w-[46%] flex-col justify-between p-12 bg-brand-gradient text-white relative overflow-hidden">
         <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, white 1px, transparent 1px)', backgroundSize: '28px 28px' }} />
         <div className="relative z-10 flex items-center gap-2.5">
-          <TrendingUp size={26} />
+          <TrendingUp size={24} />
           <span className="text-xl font-bold">MarketAI</span>
         </div>
         <div className="relative z-10">
@@ -148,7 +148,7 @@ export function RegisterPage() {
       <div className="flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
           <div className="flex lg:hidden items-center justify-center gap-3 mb-8">
-            <TrendingUp size={28} className="text-brand" />
+            <TrendingUp size={24} className="text-brand" />
             <span className="text-2xl font-bold text-ink">MarketAI</span>
           </div>
 
@@ -213,8 +213,8 @@ export function RegisterPage() {
               </>
             ) : (
               <>
-                <button onClick={() => setStage('details')} className="btn-ghost text-xs mb-3 -ml-2"><ArrowLeft size={13} /> Back</button>
-                <div className="icon-badge-brand w-11 h-11 mb-3"><Mail size={18} /></div>
+                <button onClick={() => setStage('details')} className="btn-ghost text-xs mb-3 -ml-2"><ArrowLeft size={16} /> Back</button>
+                <div className="icon-badge-brand w-11 h-11 mb-3"><Mail size={20} /></div>
                 <h1 className="text-xl font-semibold text-ink mb-1">Check your email</h1>
                 <p className="text-sm text-gray-500 mb-6">
                   We sent a 6-digit code to <span className="text-gray-300 font-medium">{email}</span>. Enter it below to finish creating your account.
@@ -242,7 +242,7 @@ export function RegisterPage() {
 
                   <button type="button" onClick={resendCode} disabled={cooldown > 0 || loading}
                     className="btn-ghost w-full justify-center text-sm disabled:opacity-50">
-                    <RefreshCw size={13} /> {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
+                    <RefreshCw size={16} /> {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
                   </button>
                 </form>
               </>

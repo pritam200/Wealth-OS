@@ -32,6 +32,15 @@ public class IncomeRequest {
     @Size(max = 500)
     private String note;
 
+    /** Optional holding link for dividends. */
+    private Long holdingId;
+
+    @Size(max = 50)
+    private String symbol;
+
+    @Size(max = 20)
+    private String isin;
+
     /** Set when the user has been told an identical transaction is already recorded (usually
      *  from their email) and says this is a separate one. */
     private boolean confirmSeparate;

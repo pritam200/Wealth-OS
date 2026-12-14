@@ -57,7 +57,7 @@ public final class IssuerDomainRegistry {
         // Banks
         // hdfcbank.bank.in is HDFC's domain under RBI's .bank.in TLD — a genuine issuer domain,
         // not a lookalike; it was previously missing and caused real HDFC mail to be blocked.
-        put("HDFC Bank",     "hdfcbank.com", "hdfcbank.net", "hdfcbank.bank.in");
+        put("HDFC Bank",     "hdfcbank.com", "hdfcbank.net", "hdfcbank.bank.in", "hdfc.bank.in");
         // RBI's .bank.in TLD: banks now send alerts from <bank>.bank.in (e.g. alerts.sbi.bank.in).
         put("ICICI Bank",    "icicibank.com", "icici.bank.in", "icicibank.bank.in");
         put("Axis Bank",     "axisbank.com", "axis.bank.in");
@@ -70,6 +70,15 @@ public final class IssuerDomainRegistry {
         put("Yes Bank",      "yesbank.in", "yes.bank.in");
         put("IndusInd Bank", "indusind.com", "indusind.bank.in");
         put("Kotak",         "kotak.bank.in");
+        put("Federal Bank",  "federalbank.co.in", "federal.bank.in");
+        put("Punjab National Bank", "pnb.bank.in", "pnbindia.in");
+        put("Bank of Baroda", "bankofbaroda.in", "bankofbaroda.co.in", "bankofbaroda.bank.in", "bob.bank.in");
+        put("Canara Bank",   "canarabank.com", "canarabank.bank.in", "canara.bank.in");
+        put("Union Bank",    "unionbankofindia.co.in", "unionbank.bank.in");
+        put("IDBI Bank",     "idbibank.in", "idbi.bank.in");
+        put("AU Small Finance Bank", "aubank.in", "au.bank.in");
+        put("RBL Bank",      "rblbank.com", "rbl.bank.in");
+        put("Bandhan Bank",  "bandhanbank.com", "bandhan.bank.in");
 
         // Exchanges
         put("NSE",           "nse.co.in", "nseindia.com");
@@ -78,7 +87,7 @@ public final class IssuerDomainRegistry {
         // Fund houses that write to investors directly (most mail comes through CAMS/KFintech)
         put("SBI Mutual Fund",       "sbimf.com");
         put("HDFC Mutual Fund",      "hdfcfund.com");
-        put("ICICI Prudential AMC",  "icicipruamc.com");
+        put("ICICI Prudential AMC",  "icicipruamc.com", "icicipru.com");
         put("Axis Mutual Fund",      "axismf.com");
         put("Nippon India MF",       "nipponindiaim.com");
     }
@@ -102,7 +111,20 @@ public final class IssuerDomainRegistry {
         for (Map.Entry<String, String> e : DOMAINS.entrySet()) {
             if (d.endsWith("." + e.getKey())) return Optional.of(e.getValue());
         }
-        return Optional.empty();
+        return bankInDomain(d);
+    }
+
+    /**
+     * RBI's {@code .bank.in} domain is open only to banks, so a mail from {@code <name>.bank.in}
+     * (or a subdomain of it) is from a bank even when that bank is not listed above. It is named
+     * after its label; a listed bank keeps the name it has in the table.
+     */
+    private static Optional<String> bankInDomain(String d) {
+        if (!d.endsWith(".bank.in")) return Optional.empty();
+        String[] labels = d.substring(0, d.length() - ".bank.in".length()).split("\\.");
+        String name = labels[labels.length - 1];
+        if (name.isBlank() || !name.matches("[a-z0-9-]+")) return Optional.empty();
+        return Optional.of(Character.toUpperCase(name.charAt(0)) + name.substring(1) + " Bank");
     }
 
     public static boolean isKnown(String senderDomain) {

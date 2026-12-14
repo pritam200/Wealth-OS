@@ -111,6 +111,15 @@ public class EmailReviewItem {
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    /**
+     * Why this item is waiting (DUPLICATE_SUSPECT, MISSING_HISTORY, NEEDS_DETAILS, UNVERIFIED_SENDER,
+     * RETRY_PENDING, OTHER). Computed from the reason, so it is never stale; serialised, not stored.
+     */
+    @com.fasterxml.jackson.annotation.JsonProperty(value = "reviewGroup", access = com.fasterxml.jackson.annotation.JsonProperty.Access.READ_ONLY)
+    public String getReviewGroup() {
+        return ReviewGroup.of(reviewReason).name();
+    }
+
     @PrePersist
     void onCreate() { if (createdAt == null) createdAt = LocalDateTime.now(); }
 }

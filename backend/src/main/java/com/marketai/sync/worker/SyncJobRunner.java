@@ -33,6 +33,8 @@ import java.util.List;
 @Slf4j
 public class SyncJobRunner {
 
+    public static final int MAX_AUTO_RETRIES = 6;
+
     private final SyncJobRepository jobRepo;
     private final SyncJobService jobService;
     private final GmailTokenRepository tokenRepo;
@@ -43,10 +45,18 @@ public class SyncJobRunner {
     private final com.marketai.reconciliation.service.ReconciliationIssueService issueService;
     private final com.marketai.common.jobs.JobHealthRecorder jobHealth;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.sync.service.ShutdownSignal shutdown;
+
     public void run(Long jobId) {
         SyncJob job = jobRepo.findById(jobId).orElse(null);
         if (job == null) {
             log.warn("Sync job {} vanished before it could run", jobId);
+            return;
+        }
+        if (shutdown != null && shutdown.isStopping()) {
+            log.info("Sync job {} not started — application is shutting down", jobId);
+            releaseForShutdown(jobId);
             return;
         }
         Long userId = job.getUser().getId();
@@ -74,12 +84,22 @@ public class SyncJobRunner {
                 jobService.release(jobId);
                 return;
             }
+            if (result != null && GmailSyncService.SYNC_INTERRUPTED.equals(result.getError())) {
+                // Shutdown, not a failure: the job goes back in the queue with its attempt
+                // returned, and the messages not yet reached stay as they were.
+                log.info("Sync job {} interrupted by shutdown — requeued for the next start", jobId);
+                releaseForShutdown(jobId);
+                return;
+            }
             if (result != null && result.getError() != null) {
                 jobService.fail(jobId, result.getError());
                 return;
             }
             int imported = result != null ? result.getImported() : 0;
             jobService.complete(jobId, outcomeOf(result), summarize(result), imported);
+            if (result != null && result.getFailed() > 0 && job.getUser() != null) {
+                scheduleFailedMessageRetry(userId, job.getUser(), job.getType());
+            }
             // What the sync changed is checked straight away, so the Reconciliation Center
             // reflects it without waiting for the nightly sweep.
             jobHealth.record("reconciliation-after-sync", run -> {
@@ -92,8 +112,23 @@ public class SyncJobRunner {
             });
 
         } catch (Exception e) {
+            if (shutdown != null && shutdown.isShutdownFailure(e)) {
+                log.info("Sync job {} stopped by shutdown ({}) — requeued for the next start", jobId, e.getClass().getSimpleName());
+                releaseForShutdown(jobId);
+                return;
+            }
             log.error("Sync job {} threw: {}", jobId, e.getMessage(), e);
             jobService.fail(jobId, e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    /** Best effort: the database may already be closing, in which case the stale-job reclaim requeues it. */
+    private void releaseForShutdown(Long jobId) {
+        try {
+            jobService.release(jobId);
+        } catch (Exception e) {
+            log.info("Sync job {} could not be released during shutdown ({}); stale-job reclaim will requeue it",
+                jobId, e.getMessage());
         }
     }
 
@@ -115,13 +150,39 @@ public class SyncJobRunner {
         return gmailSyncService.syncSpecificMessages(userId, messageIds);
     }
 
+    private void scheduleFailedMessageRetry(Long userId, com.marketai.auth.entity.User user, SyncJobType sourceType) {
+        LocalDateTime now = LocalDateTime.now();
+        List<com.marketai.gmail.entity.ProcessedEmail> failed = processedEmailRepo.findRetryable(userId).stream()
+            .filter(e -> "FAILED".equals(e.getStatus())
+                && (e.getRetryCount() == null || e.getRetryCount() < MAX_AUTO_RETRIES))
+            .toList();
+        if (failed.isEmpty() && sourceType == SyncJobType.GMAIL_RETRY_FAILED) {
+            return;
+        }
+        java.time.Duration delay = failed.stream()
+            .map(com.marketai.gmail.entity.ProcessedEmail::getNextRetryAt)
+            .filter(java.util.Objects::nonNull)
+            .min(LocalDateTime::compareTo)
+            .map(at -> {
+                java.time.Duration d = java.time.Duration.between(now, at);
+                return d.isNegative() || d.isZero() ? java.time.Duration.ofMinutes(1) : d;
+            })
+            .orElse(java.time.Duration.ofMinutes(1));
+        jobService.enqueueWithDelay(user, SyncJobType.GMAIL_RETRY_FAILED, com.marketai.sync.entity.SyncTrigger.SCHEDULED,
+            "Auto-retry " + failed.size() + " failed message(s)", delay, MAX_AUTO_RETRIES);
+    }
+
     /**
      * A free-tier Gemini key reads a limited number of emails a day, so the backlog is ordered
      * by what is worth that budget: mail from a known bank, broker, fund house or RTA first, then
      * other mail that was queued for review, then the rest; newest first within each.
      */
     private List<String> backlogInPriorityOrder(Long userId) {
+        LocalDateTime now = LocalDateTime.now();
         List<com.marketai.gmail.entity.ProcessedEmail> rows = new java.util.ArrayList<>(processedEmailRepo.findRetryable(userId));
+        rows.removeIf(e -> "FAILED".equals(e.getStatus())
+            && ((e.getRetryCount() != null && e.getRetryCount() >= MAX_AUTO_RETRIES)
+                || (e.getNextRetryAt() != null && e.getNextRetryAt().isAfter(now))));
         rows.sort(java.util.Comparator.comparingInt(SyncJobRunner::backlogRank)); // stable: keeps newest first
         return rows.stream().map(com.marketai.gmail.entity.ProcessedEmail::getGmailMessageId).toList();
     }

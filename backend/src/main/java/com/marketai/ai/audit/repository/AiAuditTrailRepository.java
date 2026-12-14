@@ -16,4 +16,7 @@ public interface AiAuditTrailRepository extends JpaRepository<AiAuditTrail, Long
     // by gmailMessageId, and Expense/Income/Rent/CardPayment.sourceEmailId, which stores the
     // same id on the record the extraction produced.
     List<AiAuditTrail> findByUserIdAndReferenceIdOrderByCreatedAtDesc(Long userId, String referenceId);
+
+    /** The latest record of one task for a source — e.g. the email body last shown to the classifier. */
+    java.util.Optional<AiAuditTrail> findFirstByUserIdAndReferenceIdAndTaskOrderByIdDesc(Long userId, String referenceId, String task);
 }

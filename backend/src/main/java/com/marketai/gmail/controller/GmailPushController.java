@@ -68,7 +68,9 @@ public class GmailPushController {
             log.warn("Gmail push rejected: app.gmail.push.verification-token is not configured");
             return ResponseEntity.ok().build();
         }
-        if (!verificationToken.equals(token)) {
+        if (token == null || !java.security.MessageDigest.isEqual(
+                verificationToken.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                token.getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             log.warn("Rejected Gmail push with a bad verification token");
             // 200 anyway: a 4xx makes Pub/Sub retry a request that will never succeed.
             return ResponseEntity.ok().build();

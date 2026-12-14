@@ -4,6 +4,8 @@ spring:
     driver-class-name: org.h2.Driver
     username: sa
     password:
+  flyway:
+    enabled: false
   jpa:
     hibernate:
       ddl-auto: create-drop
@@ -16,6 +18,8 @@ spring:
     type: simple
 
 app:
+  learning:
+    reevaluate-on-change: false
   jwt:
     secret: TestSecretKeyForJwtThatIsLongEnoughToWork12345678901234567890
     expiration-ms: 86400000

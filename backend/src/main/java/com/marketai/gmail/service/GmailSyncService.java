@@ -38,6 +38,9 @@ public class GmailSyncService {
     /** Returned when the user's mailbox is already being synced; the job runner requeues on it
      *  rather than counting it as a failed attempt. */
     public static final String SYNC_IN_PROGRESS = "A sync is already in progress. Please wait for it to complete.";
+    /** Returned when the application began shutting down mid-batch; nothing unprocessed was
+     *  touched, so the job runner requeues it rather than counting a failed attempt. */
+    public static final String SYNC_INTERRUPTED = "Sync interrupted by application shutdown.";
 
     private final GmailTokenRepository tokenRepo;
     private final ProcessedEmailRepository processedRepo;
@@ -57,10 +60,21 @@ public class GmailSyncService {
     private com.marketai.ai.llm.LlmService llmService;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.sync.service.ShutdownSignal shutdown;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     private DepositoryMovementService depositoryMovements;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.holder.LockedStatementHolderService statementHolders;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLlmService(com.marketai.ai.llm.LlmService llmService) { this.llmService = llmService; }
+
+    private ReviewReevaluationService reviewReevaluation;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setReviewReevaluation(ReviewReevaluationService reviewReevaluation) { this.reviewReevaluation = reviewReevaluation; }
 
     private com.marketai.ai.client.GeminiClient geminiClient;
 
@@ -261,6 +275,23 @@ public class GmailSyncService {
 
             // Ids first, bodies later: a message already fully handled is recognised from its id
             // alone and never downloaded again, so a large backfill costs one fetch per new email.
+            // What is already waiting in the review queue is looked at again under today's rules:
+            // what is plainly not a transaction is closed, failed auto-saves are booked again, and
+            // the emails behind what remains are read again below.
+            java.util.Set<String> rereadForReview = new java.util.LinkedHashSet<>();
+            if (reviewReevaluation != null) {
+                try {
+                    ReviewReevaluationService.Report rechecked = reviewReevaluation.reevaluate(user, false);
+                    if (rechecked.resolvedTotal() > 0) {
+                        summaries.add(rechecked.resolvedTotal() + " review item(s) settled automatically ("
+                            + rechecked.autoResolved() + "), " + rechecked.stillOpen() + " still open");
+                    }
+                    if (explicitMessageIds == null) rereadForReview.addAll(reviewReevaluation.pendingRereadIds(userId));
+                } catch (Exception e) {
+                    log.warn("Review re-evaluation failed for user {}: {}", userId, e.getMessage());
+                }
+            }
+
             List<String> messageIds;
             try {
                 if (explicitMessageIds != null) {
@@ -297,12 +328,23 @@ public class GmailSyncService {
                 log.warn("Card statement search skipped for user {}: {}", userId, e.getMessage());
             }
 
+            if (!rereadForReview.isEmpty()) {
+                java.util.LinkedHashSet<String> withReview = new java.util.LinkedHashSet<>(messageIds);
+                withReview.addAll(rereadForReview);
+                messageIds = new ArrayList<>(withReview);
+            }
+
             List<String> excludedPatterns = new ArrayList<>();
             for (ExcludedSender es : excludedSenderRepo.findByUserIdOrderByCreatedAtDesc(userId)) {
                 excludedPatterns.add(es.getPattern());
             }
 
+            boolean interrupted = false;
             for (String msgId : messageIds) {
+                if (shutdownInProgress(null)) {
+                    interrupted = true;
+                    break;
+                }
                 totalEmails++;
                 // Every message below is independent. A bug or unexpected exception on ONE
                 // email (a malformed attachment, an LLM response the router couldn't parse,
@@ -340,12 +382,19 @@ public class GmailSyncService {
                             existing.getSubject())
                         && !depositoryMovements.recorded(userId, msgId);
                     boolean permanentlyResolved = !depositoryUnkept && ("IMPORTED".equals(existing.getStatus())
+                        || "GONE".equals(existing.getStatus())
+                        || "DELETED".equals(existing.getType())
                         || ("EXCLUDED".equals(existing.getType()) && stillExcluded(existing, excludedPatterns))
                         || (NO_TRANSACTION.equals(existing.getType()) && !worthRereading(existing)
                             && !(skippedAsUnknownSender(existing) && financialSenderService.allows(userId, existing.getSender())))
                         || "PendingPdf".equals(existing.getMatchedParser())
                         || ("SKIPPED".equals(existing.getStatus()) && emailReviewService.isFullyResolved(userId, msgId)));
-                    if (permanentlyResolved) {
+                    // An email that booked some lines and queued the rest is complete as far as the
+                    // sync is concerned; one the review queue still asks about is read once more.
+                    boolean readAgainForReview = rereadForReview.contains(msgId) && !"EXCLUDED".equals(existing.getType())
+                        && !"GONE".equals(existing.getStatus()) && !"DELETED".equals(existing.getType())
+                        && !"PendingPdf".equals(existing.getMatchedParser());
+                    if (permanentlyResolved && !readAgainForReview) {
                         skipped++;
                         duplicatesSkipped++;
                         continue;
@@ -370,6 +419,7 @@ public class GmailSyncService {
                 // per-message catch below and is recorded as FAILED, so it is retried next sync
                 // rather than silently skipped as before.
                 Message message = gmailClient.getMessage(gmail, msgId);
+                if (reviewReevaluation != null && rereadForReview.contains(msgId)) reviewReevaluation.markReread(userId, msgId);
                 String from    = gmailClient.getFrom(message);
                 String subject = gmailClient.getSubject(message);
                 String body    = gmailClient.getBodyText(message);
@@ -483,13 +533,18 @@ public class GmailSyncService {
                             .classify(com.marketai.document.classify.ClassificationCandidate.email(from, subject, null))
                             .map(com.marketai.document.classify.DocumentClassification::docType)
                             .orElse(null);
-                        PendingPdf savedPdf = pendingPdfRepo.save(PendingPdf.builder()
+                        PendingPdf queued = PendingPdf.builder()
                             .userId(userId).gmailMessageId(msgId).attachmentId(pdf.attachmentId)
                             .filename(pdf.filename).sender(from).subject(subject)
                             .providerKey(providerKey)
                             .documentType(documentType)
                             .passwordHint(hint)
-                            .build());
+                            .build();
+                        if (statementHolders != null) {
+                            try { statementHolders.annotateNew(userId, queued, body); }
+                            catch (Exception e) { log.debug("Holder detection skipped for {}: {}", pdf.filename, e.getMessage()); }
+                        }
+                        PendingPdf savedPdf = pendingPdfRepo.save(queued);
                         log.info("NEW PendingPdf created: id={}, file={}, provider={}, hint={}", savedPdf.getId(), pdf.filename, providerKey, hint);
                         steps.add("Queued PDF: " + pdf.filename + " (provider: " + providerKey + ", hint: " + (hint != null ? hint : "unknown") + ")");
                         try {
@@ -521,8 +576,9 @@ public class GmailSyncService {
                 if (bodyClassification == null && !emailLlmParserService.readsWithoutModel(userId, user, from, subject, body)) {
                     bodyClassification = emailLlmParserService.classify(userId, msgId, from, subject, body);
                 }
-                EmailLLMParserService.Result result = emailLlmParserService.process(
-                    userId, user, from, subject, body, msgId, bodyClassification);
+                EmailLLMParserService.Result result = emailLlmParserService.processBody(
+                    userId, user, from, subject, body, msgId, bodyClassification,
+                    GmailClientService.receivedDate(message));
 
                 // Every attachment is accounted for: PDFs and images went to the statement queue
                 // above; text attachments are read here like the body; anything else is named in
@@ -555,7 +611,8 @@ public class GmailSyncService {
                                     userId, user, from, subject, text, msgId, bodyClassification,
                                     EmailLLMParserService.attachmentItemIndexBase(att.filename()),
                                     new EmailLLMParserService.SourceDoc(att.attachmentId(), att.filename(),
-                                        EmailLLMParserService.sha256(text), com.marketai.common.ledger.Provenance.ATTACHMENT_LLM));
+                                        EmailLLMParserService.sha256(text), com.marketai.common.ledger.Provenance.ATTACHMENT_LLM,
+                                        () -> GmailClientService.receivedDate(message)));
                                 result = EmailLLMParserService.merge(result, read);
                                 attachmentsRead++;
                                 totalAttachments++;
@@ -649,6 +706,10 @@ public class GmailSyncService {
                     && result.getOutcome() != EmailLLMParserService.Outcome.UNAVAILABLE);
                 manifestService.refresh(userId, msgId, attachments.size(), attachmentsRead, String.join("; ", attachmentNotes));
                 } catch (com.google.api.client.googleapis.json.GoogleJsonResponseException e) {
+                    if (shutdownInProgress(e)) {
+                        interrupted = true;
+                        break;
+                    }
                     if (e.getStatusCode() != 404) {
                         failed++;
                         log.error("Failed to process message {} for user {}: {}", msgId, userId, e.getMessage(), e);
@@ -659,23 +720,29 @@ public class GmailSyncService {
                             .build());
                     } else {
                         // Deleted (or permanently trashed) between the history event and the fetch:
-                        // nothing to import, and retrying can never succeed.
-                        log.warn("Message {} for user {} no longer exists in Gmail — skipping", msgId, userId);
+                        // mark permanently GONE so backlog retries never fetch it again.
+                        log.warn("Message {} for user {} no longer exists in Gmail — marking GONE", msgId, userId);
                         skipped++;
-                        saveProcessed(userId, msgId, "DELETED", "SKIPPED", "Message was deleted from Gmail before it could be read", null, null);
+                        saveProcessed(userId, msgId, "DELETED", "GONE", "Message was deleted from Gmail before it could be read", null, null);
                         logEntries.add(GmailSyncResult.SyncLogEntry.builder()
-                            .gmailMessageId(msgId).status("SKIPPED").detail("Deleted from Gmail before it could be read")
+                            .gmailMessageId(msgId).status("GONE").detail("Deleted from Gmail before it could be read")
                             .build());
                     }
                 } catch (Exception e) {
+                    if (shutdownInProgress(e)) {
+                        // Not this message's fault: it must neither be marked FAILED nor burn a
+                        // retry, and every message after it would hit the same closed resources.
+                        interrupted = true;
+                        break;
+                    }
                     if (isGoneFromGmail(e)) {
-                        // Reached here wrapped rather than as GoogleJsonResponseException, so it was
-                        // recorded as FAILED and retried, and counted as a failure, on every sync.
-                        log.warn("Message {} for user {} no longer exists in Gmail — skipping", msgId, userId);
+                        // Reached here wrapped rather than as GoogleJsonResponseException; mark
+                        // permanently GONE so backlog retries never fetch it again.
+                        log.warn("Message {} for user {} no longer exists in Gmail — marking GONE", msgId, userId);
                         skipped++;
-                        saveProcessed(userId, msgId, "DELETED", "SKIPPED", "Message was deleted from Gmail before it could be read", null, null);
+                        saveProcessed(userId, msgId, "DELETED", "GONE", "Message was deleted from Gmail before it could be read", null, null);
                         logEntries.add(GmailSyncResult.SyncLogEntry.builder()
-                            .gmailMessageId(msgId).status("SKIPPED").detail("Deleted from Gmail before it could be read")
+                            .gmailMessageId(msgId).status("GONE").detail("Deleted from Gmail before it could be read")
                             .build());
                         continue;
                     }
@@ -687,6 +754,12 @@ public class GmailSyncService {
                         .gmailMessageId(msgId).status("FAILED").detail("Sync error: " + firstLine(e))
                         .build());
                 }
+            }
+
+            if (interrupted) {
+                log.warn("Gmail sync for user {} stopped by shutdown after {} of {} message(s); the rest stay queued for the next start",
+                    userId, totalEmails, messageIds.size());
+                return emptyResult(SYNC_INTERRUPTED);
             }
 
             if (deferredRetries > 0) {
@@ -710,6 +783,20 @@ public class GmailSyncService {
                 actionItems.add("Locked statements could not be retried this run: " + e.getMessage());
             }
 
+            // Sales held for a purchase, and own-account credits held for their outgoing leg, are tried
+            // again now that this sync's emails and documents have been read, oldest first.
+            if (reviewReevaluation != null) {
+                try {
+                    var held = reviewReevaluation.retryHeld(user);
+                    if (held.booked() + held.ignored() > 0) {
+                        summaries.add(held.booked() + " held item(s) booked once their missing record arrived, "
+                            + held.ignored() + " closed as books-nothing");
+                    }
+                } catch (Exception e) {
+                    log.warn("Held review items could not be retried for user {}: {}", userId, e.getMessage());
+                }
+            }
+
             // Items of a kind the user has already accepted or rejected are decided the same way,
             // instead of asking the same question about every week's copy of the same email.
             try {
@@ -724,6 +811,10 @@ public class GmailSyncService {
             tokenRepo.save(token);
 
         } catch (Exception e) {
+            if (shutdownInProgress(e)) {
+                log.warn("Gmail sync for user {} aborted by shutdown: {}", userId, e.getMessage());
+                return emptyResult(SYNC_INTERRUPTED);
+            }
             log.error("Gmail sync failed for user {}: {}", userId, e.getMessage(), e);
             syncError = e.getMessage();
         }
@@ -812,6 +903,12 @@ public class GmailSyncService {
                     .queuedForReview(queuedForReview)
                     .build())
                 .build();
+    }
+
+    /** Whether the application is going down (or {@code cause} was caused by it) — see {@link ShutdownSignal}. */
+    private boolean shutdownInProgress(Throwable cause) {
+        if (shutdown != null) return shutdown.isShutdownFailure(cause);
+        return Thread.currentThread().isInterrupted();
     }
 
     private GmailSyncResult emptyResult(String error) {
@@ -922,6 +1019,14 @@ public class GmailSyncService {
             if (readBy != null) row.setReadBy(readBy.length() > 40 ? readBy.substring(0, 40) : readBy);
             if (subject != null) row.setSubject(subject.length() > 500 ? subject.substring(0, 500) : subject);
             if (counts != null) row.setCounts(counts);
+            if ("FAILED".equals(status)) {
+                int nextAttempts = (row.getRetryCount() != null ? row.getRetryCount() : 0) + 1;
+                row.setRetryCount(nextAttempts);
+                row.setNextRetryAt(LocalDateTime.now().plusSeconds(retryBackoffSeconds(nextAttempts)));
+            } else {
+                row.setRetryCount(0);
+                row.setNextRetryAt(null);
+            }
             processedRepo.save(row);
             return true;
         } catch (Exception e) {
@@ -929,6 +1034,16 @@ public class GmailSyncService {
             BOOKKEEPING_FAILURES.get()[0]++;
             return false;
         }
+    }
+
+    /**
+     * Wait before a failed message is retried: 5 minutes after the first failure, 30 after the
+     * second, then 6 hours. A message that fails the same way every time is parked, not hammered.
+     */
+    static long retryBackoffSeconds(int failedAttempts) {
+        if (failedAttempts <= 1) return 5 * 60L;
+        if (failedAttempts == 2) return 30 * 60L;
+        return 6 * 60 * 60L;
     }
 
     /** ProcessedEmail writes that failed during the current run on this thread (a run is one

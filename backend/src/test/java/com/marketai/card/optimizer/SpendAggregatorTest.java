@@ -97,4 +97,18 @@ class SpendAggregatorTest {
         SpendAggregator.SpendProfile p = aggregator.aggregate(1L);
         assertThat(p.getByCategory().get(0).isInferred()).isTrue();
     }
+
+    @Test
+    void atmCashAndRentAreExcludedAsNonCardSpend() {
+        Expense atm = expense("2000", ExpenseCategory.UNCATEGORIZED);
+        atm.setPaymentMethod("ATM");
+        Expense rent = expense("15000", ExpenseCategory.BILLS);
+        rent.setDescription("Monthly house rent");
+        when(repo.findByUserIdAndExpenseDateBetweenOrderByExpenseDateDesc(anyLong(), any(), any()))
+            .thenReturn(Arrays.asList(expense("1000", ExpenseCategory.FOOD), atm, rent));
+
+        SpendAggregator.SpendProfile p = aggregator.aggregate(1L);
+        assertThat(p.getObservedSpend()).isEqualByComparingTo("1000.00");
+        assertThat(p.getCoverage()).isEqualByComparingTo("1.0");
+    }
 }

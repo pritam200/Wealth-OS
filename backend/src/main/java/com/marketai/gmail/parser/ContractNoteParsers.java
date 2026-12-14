@@ -70,6 +70,9 @@ public final class ContractNoteParsers {
         while (im.find()) isinByName.putIfAbsent(nameKey(im.group(2)), im.group(1));
 
         ArrayNode txns = JSON.createArrayNode();
+        ArrayNode equityTxns = JSON.createArrayNode();
+        BigDecimal rowBrokerageSum = BigDecimal.ZERO;
+        BigDecimal equityTurnoverSum = BigDecimal.ZERO;
         Matcher m = MSTOCK_TRADE.matcher(text);
         while (m.find()) {
             String name = m.group(4).trim();
@@ -86,7 +89,13 @@ public final class ContractNoteParsers {
             t.put("quantity", qty);
             t.put("price", rate);
             BigDecimal charges = brokeragePerUnit.multiply(BigDecimal.valueOf(qty));
-            if (charges.signum() > 0) t.put("charges_inr", charges); else t.putNull("charges_inr");
+            if (charges.signum() > 0) {
+                t.put("charges_inr", charges);
+                rowBrokerageSum = rowBrokerageSum.add(charges);
+            } else {
+                t.putNull("charges_inr");
+            }
+            equityTurnoverSum = equityTurnoverSum.add(rate.multiply(BigDecimal.valueOf(qty)));
             t.put("trade_number", m.group(2));
             t.put("amount_inr", total);
             t.put("transaction_date", date.toString());
@@ -94,6 +103,7 @@ public final class ContractNoteParsers {
             t.put("currency", "INR");
             t.put("evidence", m.group().trim());
             txns.add(t);
+            equityTxns.add(t);
         }
         Matcher f = MSTOCK_FNO.matcher(text);
         while (f.find()) {
@@ -111,11 +121,69 @@ public final class ContractNoteParsers {
             txns.add(t);
         }
         if (txns.isEmpty()) return Optional.empty();
+        // Apportion non-STT statutory footer charges (Exchange Txn, SEBI, Stamp Duty, GST, Clearing, IPFT,
+        // and Brokerage when not already stated per fill) proportionally across equity trades.
+        if (!equityTxns.isEmpty() && equityTurnoverSum.signum() > 0) {
+            BigDecimal extraCharges = extractNonSttFooterCharges(text, rowBrokerageSum.signum() == 0);
+            if (extraCharges.signum() > 0) {
+                BigDecimal allocated = BigDecimal.ZERO;
+                for (int i = 0; i < equityTxns.size(); i++) {
+                    ObjectNode t = (ObjectNode) equityTxns.get(i);
+                    BigDecimal share;
+                    if (i == equityTxns.size() - 1) {
+                        share = extraCharges.subtract(allocated);
+                    } else {
+                        BigDecimal gross = t.get("price").decimalValue().multiply(BigDecimal.valueOf(t.get("quantity").asLong()));
+                        share = extraCharges.multiply(gross).divide(equityTurnoverSum, 2, java.math.RoundingMode.HALF_UP);
+                        allocated = allocated.add(share);
+                    }
+                    BigDecimal existing = t.get("charges_inr") != null && !t.get("charges_inr").isNull()
+                        ? t.get("charges_inr").decimalValue() : BigDecimal.ZERO;
+                    BigDecimal combined = existing.add(share);
+                    if (combined.signum() > 0) t.put("charges_inr", combined);
+                }
+            }
+        }
         ObjectNode root = JSON.createObjectNode();
         root.set("transactions", txns);
         root.set("closing_balances", JSON.createArrayNode());
         root.put("confidence", 1.0);
         return Optional.of(new BankAlertParsers.Result(root.toString(), "mstock-contract-note"));
+    }
+
+    private static final Pattern STT_LINE = Pattern.compile("\\b(?:securities\\s+transaction\\s+tax|stt)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NON_STT_BROKERAGE_LINE = Pattern.compile("^\\s*(?:total\\s+)?brokerage\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NON_STT_STATUTORY_LINE = Pattern.compile(
+        "^\\s*(?:exchange\\s+transaction\\s+charges?|transaction\\s+charges?|sebi\\s+(?:turnover\\s+)?(?:fees?|charges?)|stamp\\s+duty|clearing\\s+charges?|ipft(?:\\s+charges?)?|investor\\s+protection\\s+fund(?:\\s+trust)?|(?:c|s|i|u)?gst(?:\\s*\\([^)]*\\))?)\\b",
+        Pattern.CASE_INSENSITIVE);
+    private static final Pattern TRAILING_MONEY = Pattern.compile("(?:₹|Rs\\.?|INR)?\\s*(-?\\d{1,3}(?:,\\d{2,3})*(?:\\.\\d{1,4})?|-?\\d+(?:\\.\\d{1,4})?)\\s*$");
+
+    /**
+     * Sums non-STT statutory charges from the contract note footer (Exchange Transaction Charges,
+     * SEBI Turnover Fees, Stamp Duty, Clearing Charges, IPFT, GST/CGST/SGST/IGST, plus Brokerage
+     * when {@code includeBrokerage} is true). Explicitly ignores Securities Transaction Tax (STT),
+     * which is not an allowable capital-gains deduction under Section 48 of the Income Tax Act.
+     */
+    static BigDecimal extractNonSttFooterCharges(String text, boolean includeBrokerage) {
+        if (text == null || text.isBlank()) return BigDecimal.ZERO;
+        BigDecimal total = BigDecimal.ZERO;
+        for (String rawLine : text.split("\\r?\\n")) {
+            String line = rawLine.trim();
+            if (line.isEmpty() || STT_LINE.matcher(line).find()) continue;
+            // Ignore table header lines like "Order No. ... Brokerage ..."
+            if (line.toLowerCase(Locale.ROOT).contains("order no") || line.toLowerCase(Locale.ROOT).contains("gross rate")) continue;
+            boolean match = NON_STT_STATUTORY_LINE.matcher(line).find()
+                || (includeBrokerage && NON_STT_BROKERAGE_LINE.matcher(line).find());
+            if (!match) continue;
+            Matcher num = TRAILING_MONEY.matcher(line);
+            if (num.find()) {
+                try {
+                    BigDecimal val = new BigDecimal(num.group(1).replace(",", "")).abs();
+                    total = total.add(val);
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return total;
     }
 
     /** "LARSEN & TOUBRO LTD." and "LARSEN & TOUBRO LTD" are the same security. */

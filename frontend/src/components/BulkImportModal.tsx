@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { X, Download, Upload, CheckCircle, AlertCircle, Loader } from 'lucide-react';
 import { trackingApi } from '../api/tracking';
 import { portfolioApi } from '../api/portfolio';
+import { ModalShell } from './shared/Dialog';
 
 type Tab = 'fd' | 'rd' | 'loan' | 'other' | 'stocks';
 
@@ -224,15 +225,15 @@ export function BulkImportModal({ onClose, onDone }: Props) {
   const err = results?.filter(r => !r.ok).length ?? 0;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-surface rounded-xl border border-surface-border shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col">
+    <ModalShell onClose={onClose} ariaLabel="Bulk import" size="lg">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-surface-border">
+        <div className="row-split p-4 border-b border-surface-border">
           <div>
             <h2 className="font-bold text-ink">Bulk Import</h2>
             <p className="text-xs text-gray-500 mt-0.5">Paste CSV data to import multiple entries at once</p>
           </div>
-          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon"><X size={20} /></button>
         </div>
 
         {/* Tabs */}
@@ -258,10 +259,10 @@ export function BulkImportModal({ onClose, onDone }: Props) {
 
           {/* Textarea */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="row-split mb-1.5">
               <label className="text-xs text-gray-400">Paste your data below (CSV, one row per entry)</label>
               <button onClick={() => downloadTemplate(tab)} className="flex items-center gap-1 text-2xs text-brand hover:text-brand/80">
-                <Download size={11} /> Download template
+                <Download size={16} /> Download template
               </button>
             </div>
             <textarea
@@ -277,13 +278,13 @@ export function BulkImportModal({ onClose, onDone }: Props) {
           {results && (
             <div className="space-y-2">
               <div className="flex items-center gap-3 text-sm">
-                {ok > 0 && <span className="flex items-center gap-1 text-bull"><CheckCircle size={14} />{ok} imported</span>}
-                {err > 0 && <span className="flex items-center gap-1 text-bear"><AlertCircle size={14} />{err} failed</span>}
+                {ok > 0 && <span className="flex items-center gap-1 text-bull"><CheckCircle size={16} />{ok} imported</span>}
+                {err > 0 && <span className="flex items-center gap-1 text-bear"><AlertCircle size={16} />{err} failed</span>}
               </div>
               <div className="max-h-40 overflow-y-auto space-y-1">
                 {results.map((r, i) => (
                   <div key={i} className={`flex items-center gap-2 text-xs rounded px-2 py-1 ${r.ok ? 'bg-bull/10 text-bull' : 'bg-bear/10 text-bear'}`}>
-                    {r.ok ? <CheckCircle size={11} /> : <AlertCircle size={11} />}
+                    {r.ok ? <CheckCircle size={16} /> : <AlertCircle size={16} />}
                     <span className="flex-1 truncate">{r.row}</span>
                     {r.error && <span className="text-2xs opacity-70">{r.error}</span>}
                   </div>
@@ -301,10 +302,10 @@ export function BulkImportModal({ onClose, onDone }: Props) {
             disabled={!text.trim() || importing}
             className="btn-primary text-sm flex-1 flex items-center justify-center gap-2"
           >
-            {importing ? <><Loader size={14} className="animate-spin" /> Importing…</> : <><Upload size={14} /> Import {tab.toUpperCase()}</>}
+            {importing ? <><Loader size={20} className="animate-spin" /> Importing…</> : <><Upload size={20} /> Import {tab.toUpperCase()}</>}
           </button>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

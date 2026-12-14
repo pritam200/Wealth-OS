@@ -78,6 +78,18 @@ public class ProcessedEmail {
     @Column(name = "manifest_status", length = 30)
     private String manifestStatus;
 
+    /** Number of consecutive FAILED sync attempts; reset to 0 on IMPORTED/SKIPPED. */
+    @Column(name = "retry_count")
+    @Builder.Default
+    private Integer retryCount = 0;
+
+    /** Earliest time an automated retry sweep should re-attempt this FAILED email. */
+    @Column(name = "next_retry_at")
+    private LocalDateTime nextRetryAt;
+
     @PrePersist
-    void onCreate() { if (processedAt == null) processedAt = LocalDateTime.now(); }
+    void onCreate() {
+        if (processedAt == null) processedAt = LocalDateTime.now();
+        if (retryCount == null) retryCount = 0;
+    }
 }

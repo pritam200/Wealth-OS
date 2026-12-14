@@ -12,6 +12,7 @@ import {
   CATEGORIES, OTHER_CATEGORIES, validateAll, initialValues, todayIso,
   type CategoryDef, type CategoryId, type FieldDef,
 } from './onboardingConfig';
+import { ModalShell } from '../shared/Dialog';
 
 type Screen = 'welcome' | 'hub' | CategoryId | 'done';
 
@@ -42,8 +43,8 @@ export function OnboardingModal({ userName, onFinish }: Props) {
   const def = CATEGORIES.find(c => c.id === screen);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="relative bg-surface rounded-2xl border border-surface-border shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto">
+    <ModalShell onClose={() => {}} ariaLabel="Welcome setup" size="lg" dismissible={false}>
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
         <div className="p-6">
           {screen === 'welcome' && (
             <div className="text-center">
@@ -57,7 +58,7 @@ export function OnboardingModal({ userName, onFinish }: Props) {
                 <li>Add fixed deposits, recurring deposits and cards if you have them.</li>
                 <li>Everything is optional and takes about five minutes. You can stop and come back any time.</li>
               </ol>
-              <button onClick={() => onFinish(24)} className="btn-primary w-full py-2.5">Start guided setup <ArrowRight size={15} /></button>
+              <button onClick={() => onFinish(24)} className="btn-primary w-full py-2.5">Start guided setup <ArrowRight size={20} /></button>
               <button onClick={() => setScreen('hub')} className="btn-secondary w-full mt-2 justify-center text-sm">I'd rather type my holdings in</button>
               <button onClick={() => onFinish()} className="btn-ghost w-full mt-2 justify-center text-sm">Skip, I'll do this later</button>
             </div>
@@ -79,12 +80,12 @@ export function OnboardingModal({ userName, onFinish }: Props) {
 
           {screen === 'done' && (
             <div className="text-center">
-              <div className="icon-badge-bull w-14 h-14 mx-auto mb-4"><PartyPopper size={22} /></div>
+              <div className="icon-badge-bull w-14 h-14 mx-auto mb-4"><PartyPopper size={24} /></div>
               <h2 className="text-xl font-bold text-ink mb-2">{totalAdded > 0 ? "You're all set" : 'Nothing added yet, and that is fine'}</h2>
               {totalAdded > 0 ? (
                 <div className="text-left bg-surface-hover rounded-lg p-3 mb-5 space-y-1">
                   {CATEGORIES.flatMap(c => added[c.id].map((a, i) => (
-                    <div key={`${c.id}${i}`} className="text-sm text-gray-300 flex gap-2"><CheckCircle2 size={14} className="text-bull mt-0.5 shrink-0" /><span><b>{c.title}:</b> {a}</span></div>
+                    <div key={`${c.id}${i}`} className="text-sm text-gray-300 flex gap-2"><CheckCircle2 size={16} className="text-bull mt-0.5 shrink-0" /><span><b>{c.title}:</b> {a}</span></div>
                   )))}
                 </div>
               ) : (
@@ -103,10 +104,10 @@ export function OnboardingModal({ userName, onFinish }: Props) {
         </div>
 
         {screen !== 'welcome' && screen !== 'done' && (
-          <button aria-label="Close setup" onClick={() => onFinish()} className="absolute top-4 right-4 btn-icon"><X size={16} /></button>
+          <button aria-label="Close setup" onClick={() => onFinish()} className="absolute top-4 right-4 btn-icon"><X size={20} /></button>
         )}
       </div>
-    </div>
+    </ModalShell>
   );
 }
 
@@ -122,7 +123,7 @@ function Hub({ added, totalAdded, onPick, onImport, onDone }: {
       <p className="text-sm text-gray-500 mb-4">Open each category you have. Skip the ones you don't. Each takes about a minute.</p>
 
       <button onClick={onImport} className="w-full text-left rounded-xl border border-brand/40 bg-surface-hover p-3 mb-3 hover:border-brand">
-        <div className="flex items-center gap-2 text-sm font-semibold text-ink"><FileSpreadsheet size={15} /> Have many holdings? Import a statement instead</div>
+        <div className="flex items-center gap-2 text-sm font-semibold text-ink"><FileSpreadsheet size={16} /> Have many holdings? Import a statement instead</div>
         <p className="text-xs text-gray-500 mt-1">
           Upload a CSV or Excel file from your broker or fund house. It needs at least a <b>Date</b> column and a <b>Type</b> column
           (BUY, SELL, SIP...), plus the fund or stock name, units and amount, one transaction per row. Imported data is marked verified.
@@ -137,7 +138,7 @@ function Hub({ added, totalAdded, onPick, onImport, onDone }: {
             <button key={c.id} onClick={() => onPick(c.id)}
               className="text-left rounded-xl border border-surface-border bg-surface-hover p-3 hover:border-brand/50">
               <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2 text-sm font-semibold text-ink"><Icon size={15} /> {c.title}</span>
+                <span className="flex items-center gap-2 text-sm font-semibold text-ink"><Icon size={16} /> {c.title}</span>
                 {n > 0 && <span className="text-2xs text-bull font-semibold">{n} added</span>}
               </div>
               <p className="text-xs text-gray-500 mt-1">{c.blurb}</p>
@@ -186,17 +187,17 @@ function CategoryScreen({ def, onBack, onSaved }: {
 
   return (
     <div>
-      <button onClick={onBack} className="text-xs text-gray-500 hover:text-ink flex items-center gap-1 mb-3"><ArrowLeft size={13} /> All categories</button>
-      <h2 className="text-lg font-semibold text-ink mb-3 flex items-center gap-2"><Icon size={17} /> {def.title}</h2>
+      <button onClick={onBack} className="text-xs text-gray-500 hover:text-ink flex items-center gap-1 mb-3"><ArrowLeft size={16} /> All categories</button>
+      <h2 className="text-lg font-semibold text-ink mb-3 flex items-center gap-2"><Icon size={20} /> {def.title}</h2>
 
       <div className="grid sm:grid-cols-2 gap-3 mb-4">
         <Panel icon={ListChecks} title="What you need" items={def.needs} />
         <Panel icon={MapPin} title="Where to find it" items={def.whereToFind} />
       </div>
 
-      <div className="flex items-center justify-between mb-2">
+      <div className="row-split mb-2">
         <p className="text-xs text-gray-500"><span className="text-bear">*</span> required · others are optional</p>
-        <button type="button" onClick={fillExample} className="text-xs text-brand-light hover:underline flex items-center gap-1"><Sparkles size={12} /> Fill with an example</button>
+        <button type="button" onClick={fillExample} className="text-xs text-brand-light hover:underline flex items-center gap-1"><Sparkles size={16} /> Fill with an example</button>
       </div>
 
       {formError && <p className="text-xs text-bear bg-bear/10 rounded px-3 py-2 mb-3" role="alert">{formError}</p>}
@@ -211,7 +212,7 @@ function CategoryScreen({ def, onBack, onSaved }: {
         <button onClick={onBack} disabled={saving} className="btn-ghost text-sm sm:flex-1 justify-center disabled:opacity-50">Skip this category</button>
         <button onClick={() => submit(true)} disabled={saving} className="btn-ghost text-sm sm:flex-1 justify-center disabled:opacity-50">Save and add another</button>
         <button onClick={() => submit(false)} disabled={saving} className="btn-primary text-sm sm:flex-1 disabled:opacity-50">
-          {saving ? <><Loader size={14} className="animate-spin" /> Saving...</> : 'Save and continue'}
+          {saving ? <><Loader size={20} className="animate-spin" /> Saving...</> : 'Save and continue'}
         </button>
       </div>
     </div>
@@ -221,7 +222,7 @@ function CategoryScreen({ def, onBack, onSaved }: {
 function Panel({ icon: Icon, title, items, className = '' }: { icon: typeof Wallet; title: string; items: string[]; className?: string }) {
   return (
     <div className={`rounded-lg bg-surface-hover border border-surface-border p-3 ${className}`}>
-      <h3 className="text-xs font-semibold text-ink flex items-center gap-1.5 mb-1.5"><Icon size={13} /> {title}</h3>
+      <h3 className="text-xs font-semibold text-ink flex items-center gap-1.5 mb-1.5"><Icon size={16} /> {title}</h3>
       <ul className="text-xs text-gray-500 space-y-1 list-disc list-inside">{items.map((t, i) => <li key={i}>{t}</li>)}</ul>
     </div>
   );

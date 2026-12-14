@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { Landmark, Plus, ArrowRightLeft, Trash2, Info } from 'lucide-react';
 import { ledgerApi } from '../../api/ledger';
 import type { CashAccount, LedgerTransfer, TransferDestination } from '../../api/ledger';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -97,15 +97,15 @@ export function CashAccountsSection() {
   return (
     <div className="card">
       <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
-        <h3 className="section-title mb-0"><Landmark size={15} className="text-brand-light" /> Bank &amp; Cash</h3>
+        <h3 className="section-title mb-0"><Landmark size={16} className="text-brand-light" /> Bank &amp; Cash</h3>
         <div className="flex items-center gap-1.5">
           {accounts.length > 0 && (
             <button onClick={() => { setShowTransfer(s => !s); setShowAdd(false); }} className="btn-secondary text-2xs py-1 px-2">
-              <ArrowRightLeft size={11} /> Transfer
+              <ArrowRightLeft size={16} /> Transfer
             </button>
           )}
           <button onClick={() => { setShowAdd(s => !s); setShowTransfer(false); }} className="btn-secondary text-2xs py-1 px-2">
-            <Plus size={11} /> Account
+            <Plus size={16} /> Account
           </button>
         </div>
       </div>
@@ -132,7 +132,7 @@ export function CashAccountsSection() {
       {showTransfer && (
         <div className="rounded-xl border border-surface-border bg-surface-hover/40 p-3 mb-3 space-y-2">
           <p className="text-2xs text-gray-500 flex items-start gap-1.5">
-            <Info size={11} className="mt-0.5 shrink-0 text-brand-light" />
+            <Info size={16} className="mt-0.5 shrink-0 text-brand-light" />
             A transfer moves money between things you already own — it changes your allocation,
             never your net worth.
           </p>
@@ -195,7 +195,7 @@ export function CashAccountsSection() {
                   <button onClick={() => removeTransfer(t.id)}
                           className="btn-icon opacity-0 group-hover:opacity-100 transition-opacity"
                           title="Remove and restore balances">
-                    <Trash2 size={11} />
+                    <Trash2 size={20} />
                   </button>
                 </span>
               </div>

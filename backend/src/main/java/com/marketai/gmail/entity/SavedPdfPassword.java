@@ -27,7 +27,10 @@ import java.time.LocalDateTime;
        // Widening (user_id, provider_key) to include document_type can only relax the
        // constraint, never violate it against existing data — every pre-existing row was
        // already unique on the first two columns alone.
-       uniqueConstraints = @UniqueConstraint(columnNames = {"user_id", "provider_key", "document_type"}),
+       // One sender can mail several people's statements (a parent's folio and the user's): the holder
+       // is part of the key, so one person's password never overwrites another's.
+       uniqueConstraints = @UniqueConstraint(name = "uk_spp_user_provider_type_holder",
+           columnNames = {"user_id", "provider_key", "document_type", "holder_key"}),
        indexes = @Index(name = "idx_spp_user", columnList = "user_id"))
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class SavedPdfPassword {
@@ -45,6 +48,13 @@ public class SavedPdfPassword {
     // column or couldn't be classified from its subject line.
     @Column(name = "document_type", length = 40)
     private String documentType;
+
+    /**
+     * Whose statements this password opens (see PendingPdf#holderKey). Null for passwords saved before
+     * holders were told apart: those apply only to statements not known to be a family member's.
+     */
+    @Column(name = "holder_key", length = 80)
+    private String holderKey;
 
     @Column(name = "encrypted_password", nullable = false, length = 500)
     private String encryptedPassword;

@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
-import { ShoppingCart, Plus, Edit2, Trash2, ChevronLeft, ChevronRight, Search, X } from 'lucide-react';
+import { ShoppingCart, Plus, Edit2, Trash2, ChevronLeft, ChevronRight, Search, X, Download } from 'lucide-react';
 import { expenseApi, EXPENSE_CATEGORIES, NOT_SPENDING, categoryLabel } from '../../api/expense';
 import type { ExpenseResponse, ExpenseSummary } from '../../api/expense';
 import { ledgerApi } from '../../api/ledger';
 import type { CashAccount } from '../../api/ledger';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { TransactionDetail } from '../shared/TransactionDetail';
 import { AiProvenanceButton } from '../shared/AiProvenanceButton';
 import { LoadFailure } from '../shared/LoadFailure';
 import { categoryColor, categoryIcon } from '../../theme/chartTheme';
 import { localToday, errorText } from '../../utils/dates';
+import { downloadCsv } from '../../utils/csv';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -48,6 +50,10 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const filtering = !!filterCategory || !!appliedQuery;
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 25;
+
+  useEffect(() => { setPage(0); }, [year, month, filterCategory, appliedQuery]);
 
   const monthStart = `${year}-${String(month).padStart(2, '0')}-01`;
   const monthEnd = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
@@ -132,10 +138,11 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
       cashAccountId: e.cashAccountId ? String(e.cashAccountId) : '', note: e.note || '', rememberForMerchant: true });
   };
 
+  const confirm = useConfirm();
   const del = async (e: ExpenseResponse) => {
     const name = e.merchant || e.description;
     const warn = isRefund(e) ? '' : ' Any refund recorded against it is removed too.';
-    if (!window.confirm(`Delete "${name}" (${fmtINR(Math.abs(e.amount))})?${warn}`)) return;
+    if (!(await confirm({ title: `Delete "${name}"?`, description: `${fmtINR(Math.abs(e.amount))}.${warn}`, confirmLabel: 'Delete' }))) return;
     setActionError(null);
     try { await expenseApi.delete(e.id); onChanged(); }
     catch (err) { setActionError(errorText(err, `Couldn't delete "${name}".`)); }
@@ -149,20 +156,44 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
   const categoryOptions = editing && !EXPENSE_CATEGORIES.includes(editing.category)
     ? [...EXPENSE_CATEGORIES, editing.category] : EXPENSE_CATEGORIES;
   const categoryChanged = editing != null && editing.category !== f.category;
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const visibleItems = items.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+  const exportCsv = () => {
+    if (!items.length) return;
+    downloadCsv(
+      `expenses-${year}-${String(month).padStart(2, '0')}.csv`,
+      ['Date', 'Merchant / Description', 'Category', 'Payment Method', 'Amount (INR)', 'Note'],
+      items.map(e => [
+        e.expenseDate,
+        e.merchant || e.description,
+        categoryLabel(e.category),
+        e.paymentMethod ?? '',
+        e.amount,
+        e.note ?? '',
+      ])
+    );
+  };
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bear"><ShoppingCart size={15} /></div>
+          <div className="icon-badge-bear"><ShoppingCart size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Expenses</h3>
           {items.length > 0 && <span className="badge-bear">{items.length}</span>}
         </div>
-        <div className="flex items-center gap-2">
-          <button aria-label="Previous" onClick={onPrev} className="btn-icon"><ChevronLeft size={12} /></button>
-          <span className="text-xs text-gray-400 w-28 text-center">{monthLabel}</span>
-          <button aria-label="Next" onClick={onNext} className="btn-icon"><ChevronRight size={12} /></button>
-          <button onClick={() => (open && !editId ? close() : openAdd())} className="btn-secondary text-xs flex items-center gap-1 ml-1"><Plus size={11} /> Add</button>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button aria-label="Previous" onClick={onPrev} className="btn-icon"><ChevronLeft size={20} /></button>
+          <span className="text-xs text-gray-400 min-w-[6.5rem] sm:w-28 text-center">{monthLabel}</span>
+          <button aria-label="Next" onClick={onNext} className="btn-icon"><ChevronRight size={20} /></button>
+          {items.length > 0 && (
+            <button onClick={exportCsv} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1" title="Export expenses to CSV">
+              <Download size={16} /> CSV
+            </button>
+          )}
+          <button onClick={() => (open && !editId ? close() : openAdd())} className="btn-secondary text-xs flex items-center gap-1 sm:ml-1"><Plus size={16} /> Add</button>
         </div>
       </div>
 
@@ -239,7 +270,7 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
       {notice && (
         <div className="text-2xs text-gray-400 mb-2 flex items-center justify-between gap-2">
           <span>{notice}</span>
-          <button aria-label="Dismiss" onClick={() => setNotice(null)} className="btn-icon p-0.5"><X size={10} /></button>
+          <button aria-label="Dismiss" onClick={() => setNotice(null)} className="btn-icon p-0.5"><X size={20} /></button>
         </div>
       )}
       {actionError && <p className="text-2xs text-bear mb-2">{actionError}</p>}
@@ -285,11 +316,11 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
           <option value="">All categories</option>
           {[...EXPENSE_CATEGORIES, 'Investment'].map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}
         </select>
-        <form className="flex-1 flex items-center gap-1" onSubmit={e => { e.preventDefault(); setAppliedQuery(query.trim()); }}>
+        <form className="flex-1 flex items-center gap-2" onSubmit={e => { e.preventDefault(); setAppliedQuery(query.trim()); }}>
           <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search merchant, note…" className="input-field text-2xs py-1 flex-1" />
-          <button type="submit" aria-label="Search" className="btn-icon p-1"><Search size={11} /></button>
+          <button type="submit" aria-label="Search" className="btn-icon p-1"><Search size={20} /></button>
           {filtering && (
-            <button type="button" aria-label="Clear filters" onClick={() => { setFilterCategory(''); setQuery(''); setAppliedQuery(''); }} className="btn-icon p-1"><X size={11} /></button>
+            <button type="button" aria-label="Clear filters" onClick={() => { setFilterCategory(''); setQuery(''); setAppliedQuery(''); }} className="btn-icon p-1"><X size={20} /></button>
           )}
         </form>
       </div>
@@ -301,8 +332,8 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
         : !items.length
         ? <p className="text-gray-600 text-xs text-center py-4">{filtering ? `No expenses in ${monthLabel} match.` : `No expenses recorded for ${monthLabel}.`}</p>
         : (
-          <div className="max-h-64 overflow-y-auto space-y-0 divide-y divide-surface-border/30">
-            {items.map(e => {
+          <div className="max-h-72 overflow-y-auto space-y-0 divide-y divide-surface-border/30">
+            {visibleItems.map(e => {
               const displayName = e.merchant || e.description;
               const refund = isRefund(e);
               const notSpending = e.spending === false || NOT_SPENDING.has(e.category);
@@ -316,7 +347,7 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
                      onClick={() => setDetail(e)}>
                   <div className="min-w-0 flex-1 flex items-center gap-2">
                     <span className="w-6 h-6 rounded-full flex items-center justify-center shrink-0" style={{ backgroundColor: `${catColor}1A` }}>
-                      <CatIcon size={12} style={{ color: catColor }} />
+                      <CatIcon size={16} style={{ color: catColor }} />
                     </span>
                     <div className="min-w-0 flex-1">
                       <span className="text-ink text-xs font-medium truncate block">
@@ -329,12 +360,22 @@ export function ExpenseSection({ year, month, onPrev, onNext, refreshKey, onChan
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     <span className={`${amountClass} text-xs font-mono font-semibold`}>{refund ? '−' : ''}{maskText(fmtINR(Math.abs(e.amount)))}</span>
                     <AiProvenanceButton referenceId={e.sourceEmailId} record={{ kind: 'expense', id: e.id }} />
-                    <button onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit expense"><Edit2 size={11} /></button>
-                    <button aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); del(e); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                    <button onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit expense"><Edit2 size={20} /></button>
+                    <button aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); del(e); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                   </div>
                 </div>
               );
             })}
+            {totalPages > 1 && (
+              <div className="row-split pt-2 text-2xs text-gray-400">
+                <span>Showing {safePage * PAGE_SIZE + 1}–{Math.min((safePage + 1) * PAGE_SIZE, items.length)} of {items.length}</span>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0} className="btn-ghost px-2 py-0.5 disabled:opacity-40">Prev</button>
+                  <span className="px-1.5 font-mono">{safePage + 1}/{totalPages}</span>
+                  <button onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={safePage >= totalPages - 1} className="btn-ghost px-2 py-0.5 disabled:opacity-40">Next</button>
+                </div>
+              </div>
+            )}
           </div>
         )
       }
@@ -386,7 +427,7 @@ function MerchantRules({ refreshKey, onChanged }: { refreshKey: number; onChange
       {show && (
         <div className="mt-1 space-y-0.5">
           {rules.map(r => (
-            <div key={r.id} className="flex items-center justify-between text-2xs">
+            <div key={r.id} className="row-split text-2xs">
               <span className="text-gray-400 truncate">{r.merchant} → {categoryLabel(r.category)}</span>
               <button onClick={() => forget(r.id)} className="text-gray-600 hover:text-bear shrink-0 ml-2" title="New expenses from this merchant go back to the automatic category; existing ones keep theirs">Stop</button>
             </div>

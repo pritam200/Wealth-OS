@@ -29,7 +29,8 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "ledger_transfers", indexes = {
     @Index(name = "idx_lt_user_date", columnList = "user_id, transfer_date"),
-    @Index(name = "idx_lt_source", columnList = "source_account_id")
+    @Index(name = "idx_lt_source", columnList = "source_account_id"),
+    @Index(name = "idx_lt_dest", columnList = "destination_account_id")
 })
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class LedgerTransfer {

@@ -93,4 +93,29 @@ class ReviewRuleServiceTest {
         assertThat(service.apply(user)).isEqualTo(1);
         verify(reviewService).decide(any(), eq(2L), any());
     }
+
+    @Test
+    @DisplayName("the stable key ignores how a reason is worded, so a rule survives rewording; a different reason code is a different kind")
+    void stableKeySurvivesRewording() {
+        EmailReviewItem a = item(1, "alerts@bank.in", "Statement for Oct 2026", "The amount ₹1,200 could not be found in the line: 'x'.");
+        EmailReviewItem b = item(2, "alerts@bank.in", "Statement for Nov 2026", "The amount ₹3,450 could not be found in the line: 'y'.");
+        EmailReviewItem c = item(3, "alerts@bank.in", "Statement for Nov 2026", "No transaction date could be read for this transaction.");
+
+        assertThat(ReviewRuleService.stableKey(a)).isEqualTo(ReviewRuleService.stableKey(b));
+        assertThat(ReviewRuleService.stableKey(a)).isNotEqualTo(ReviewRuleService.stableKey(c));
+        assertThat(ReviewRuleService.kindKey(a)).as("the old key moved with the wording").isNotEqualTo(ReviewRuleService.kindKey(b));
+    }
+
+    @Test
+    @DisplayName("a rule stored under the stable key applies to a reworded item of its kind")
+    void stableKeyRuleApplies() {
+        EmailReviewItem decided = item(1, "alerts@bank.in", "Statement for Oct 2026", "The amount ₹1,200 could not be found in the line: 'x'.");
+        EmailReviewItem later = item(2, "alerts@bank.in", "Statement for Nov 2026", "The amount ₹3,450 could not be found in the line: 'y'.");
+        when(itemRepo.findByUserIdAndStatusOrderByCreatedAtDesc(USER_ID, ReviewStatus.PENDING)).thenReturn(List.of(later));
+        when(ruleRepo.findByUserIdOrderByCreatedAtDesc(USER_ID)).thenReturn(List.of(ReviewRule.builder()
+            .userId(USER_ID).kindKey(ReviewRuleService.stableKey(decided)).decision("REJECT").build()));
+
+        assertThat(service.apply(user)).isEqualTo(1);
+        verify(reviewService).decide(any(), eq(2L), any());
+    }
 }

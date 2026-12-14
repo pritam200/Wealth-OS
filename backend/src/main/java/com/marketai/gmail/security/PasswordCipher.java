@@ -34,6 +34,8 @@ public class PasswordCipher {
     private String configuredKeyB64;
 
     private SecretKey key;
+    /** True when no key was configured or found and this process made up its own. */
+    private boolean ephemeral;
 
     @PostConstruct
     void init() {
@@ -55,17 +57,55 @@ public class PasswordCipher {
             kg.init(256);
             key = kg.generateKey();
             String b64 = Base64.getEncoder().encodeToString(key.getEncoded());
-            persistKeyToEnvFile(b64);
-            log.info("Generated and saved PDF_PASSWORD_ENC_KEY to gmail.env — passwords will survive restarts.");
+            ephemeral = !persistKeyToEnvFile(b64);
+            if (ephemeral) {
+                log.error("PDF_PASSWORD_ENC_KEY is not set and no gmail.env was found (looked in {}). This process is using a "
+                    + "TEMPORARY key: everything encrypted with it (saved statement passwords, PAN, date of birth) becomes "
+                    + "unreadable after a restart. Set PDF_PASSWORD_ENC_KEY or start the backend from the backend directory.",
+                    envFileCandidates());
+            } else {
+                log.info("Generated and saved PDF_PASSWORD_ENC_KEY to gmail.env — passwords will survive restarts.");
+            }
         } catch (Exception e) {
             throw new IllegalStateException("Failed to generate AES key", e);
         }
     }
 
+    /**
+     * Where gmail.env may be. The working directory alone was not enough: start.sh runs the jar
+     * from wherever it was invoked, and from any other directory the file was not found, so the
+     * backend quietly made up a new key and every saved password stopped opening.
+     */
+    static java.util.List<java.io.File> envFileCandidates() {
+        java.util.List<java.io.File> out = new java.util.ArrayList<>();
+        out.add(new java.io.File("gmail.env"));
+        out.add(new java.io.File("backend/gmail.env"));
+        try {
+            var source = PasswordCipher.class.getProtectionDomain().getCodeSource();
+            if (source != null && source.getLocation() != null) {
+                String path = source.getLocation().getPath();
+                int bang = path.indexOf(".jar");
+                java.io.File location = new java.io.File(bang >= 0 ? path.substring(0, bang + 4) : path);
+                // backend/.run/app.jar and backend/target/app.jar -> backend/gmail.env; target/classes -> backend/gmail.env
+                java.io.File dir = location.getParentFile();
+                for (int i = 0; i < 3 && dir != null; i++, dir = dir.getParentFile()) {
+                    out.add(new java.io.File(dir, "gmail.env"));
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // the working-directory candidates above still apply
+        }
+        return out;
+    }
+
+    private static java.io.File findEnvFile() {
+        for (java.io.File f : envFileCandidates()) if (f.isFile()) return f;
+        return null;
+    }
+
     private String loadFromEnvFile(String key) {
-        java.io.File envFile = new java.io.File("gmail.env");
-        if (!envFile.exists()) envFile = new java.io.File("backend/gmail.env");
-        if (!envFile.exists()) return null;
+        java.io.File envFile = findEnvFile();
+        if (envFile == null) return null;
         try {
             for (String line : java.nio.file.Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8)) {
                 String trimmed = line.trim();
@@ -78,13 +118,12 @@ public class PasswordCipher {
         return null;
     }
 
-    private void persistKeyToEnvFile(String keyB64) {
-        java.io.File envFile = new java.io.File("gmail.env");
-        if (!envFile.exists()) envFile = new java.io.File("backend/gmail.env");
-        if (!envFile.exists()) {
+    private boolean persistKeyToEnvFile(String keyB64) {
+        java.io.File envFile = findEnvFile();
+        if (envFile == null) {
             log.warn("No gmail.env found — PDF_PASSWORD_ENC_KEY generated but not persisted. " +
                      "Saved passwords will not survive a restart.");
-            return;
+            return false;
         }
         try {
             java.util.List<String> lines = java.nio.file.Files.readAllLines(envFile.toPath(), StandardCharsets.UTF_8);
@@ -98,8 +137,26 @@ public class PasswordCipher {
             }
             if (!found) lines.add("PDF_PASSWORD_ENC_KEY=" + keyB64);
             com.marketai.common.util.SecretFile.writeLines(envFile.toPath(), lines);
+            return true;
         } catch (Exception e) {
             log.warn("Could not write PDF_PASSWORD_ENC_KEY to {}: {}", envFile.getPath(), e.getMessage());
+            return false;
+        }
+    }
+
+    /** True when this process is running on a key it made up and could not save. */
+    public boolean isEphemeral() {
+        return ephemeral;
+    }
+
+    /** Whether {@code encoded} was encrypted with the key in use now. Never throws. */
+    public boolean canDecrypt(String encoded) {
+        if (encoded == null || encoded.isBlank()) return false;
+        try {
+            decrypt(encoded);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

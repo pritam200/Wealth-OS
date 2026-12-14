@@ -6,7 +6,11 @@ import com.marketai.portfolio.entity.Transaction;
 import com.marketai.portfolio.repository.HoldingRepository;
 import com.marketai.portfolio.repository.PortfolioRepository;
 import com.marketai.portfolio.repository.TransactionRepository;
+import com.marketai.ledger.repository.CashAccountRepository;
 import com.marketai.redemption.dto.DeploymentPlan;
+import com.marketai.redemption.dto.PurchaseFunding;
+import com.marketai.redemption.entity.ReinvestmentFundingLink;
+import com.marketai.redemption.repository.ReinvestmentFundingLinkRepository;
 import com.marketai.redemption.entity.MfRedemption;
 import com.marketai.redemption.entity.Reinvestment;
 import com.marketai.redemption.repository.MfRedemptionRepository;
@@ -27,7 +31,9 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -41,23 +47,29 @@ public class RedemptionService {
     private final HoldingRepository holdingRepository;
     private final TransactionRepository transactionRepository;
     private final TechnicalIndicatorService technicalIndicatorService;
+    private final CashAccountRepository cashAccountRepository;
+    private final ReinvestmentFundingLinkRepository fundingLinkRepo;
 
-    /**
-     * Called from PortfolioService.sellHolding when the sold symbol is a mutual fund. This is
-     * the one realized-gain record for a redemption.
-     *
-     * <p>Tax classification and cost come from a FIFO replay of the holding's ledger — the same
-     * statutory matching equity sales use — not from the position's weighted-average cost and a
-     * single first-buy date. A SIP redeemed in one go therefore splits correctly into short-term
-     * and long-term parcels. {@code costBasisFallback} is used only when the ledger cannot explain
-     * the sale (no purchase rows, or unmatched units).
-     *
-     * @param saleTransactionId the SELL row just written; its FIFO disposals are what this books
-     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.tax.lot.LotConsumptionRepository lotConsumptionRepo;
+
     @Transactional
     public MfRedemption recordRedemption(Long userId, Holding holding, BigDecimal unitsRedeemed, BigDecimal nav,
                                          BigDecimal costBasisFallback, LocalDate redemptionDate,
                                          Long saleTransactionId) {
+        return recordRedemption(userId, holding, unitsRedeemed, nav, costBasisFallback, redemptionDate,
+            saleTransactionId, "REDEMPTION", null, null);
+    }
+
+    @Transactional
+    public MfRedemption recordRedemption(Long userId, Holding holding, BigDecimal unitsRedeemed, BigDecimal nav,
+                                         BigDecimal costBasisFallback, LocalDate redemptionDate,
+                                         Long saleTransactionId, String redemptionType, String switchGroup,
+                                         Long payoutBankAccountId) {
+        if (payoutBankAccountId != null && cashAccountRepository.findByIdAndUser_Id(payoutBankAccountId, userId).isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "The payout bank account was not found on your profile");
+        }
         LocalDate today = redemptionDate;
         BigDecimal redeemedAmount = nav.multiply(unitsRedeemed).setScale(2, RoundingMode.HALF_UP);
 
@@ -68,6 +80,11 @@ public class RedemptionService {
 
         MfRedemption redemption = MfRedemption.builder()
             .userId(userId).symbol(holding.getSymbol()).fundName(holding.getName())
+            .saleTransactionId(saleTransactionId)
+            .folio(holding.getFolio()).isin(holding.getIsin())
+            .redemptionType(redemptionType != null && !redemptionType.isBlank() ? redemptionType : "REDEMPTION")
+            .switchGroup(switchGroup)
+            .payoutBankAccountId(payoutBankAccountId)
             .unitsRedeemed(unitsRedeemed).navAtRedemption(nav).redeemedAmount(redeemedAmount)
             .investedValueAtRedemption(split.cost).redemptionDate(today)
             .holdingPeriodDays(split.holdingPeriodDays).gainType(gainType)
@@ -75,7 +92,15 @@ public class RedemptionService {
             .estimatedTax(tax)
             .reinvestedAmount(BigDecimal.ZERO).status("ACTIVE")
             .build();
-        return redemptionRepo.save(redemption);
+        MfRedemption saved = redemptionRepo.save(redemption);
+        if (lotConsumptionRepo != null && saleTransactionId != null && saved.getId() != null) {
+            List<com.marketai.tax.lot.LotConsumption> rows = lotConsumptionRepo.findBySaleTransactionIdOrderByIdAsc(saleTransactionId);
+            if (!rows.isEmpty()) {
+                for (var row : rows) row.setRedemptionId(saved.getId());
+                lotConsumptionRepo.saveAll(rows);
+            }
+        }
+        return saved;
     }
 
     /** Compatibility for callers/tests that do not have a sale transaction id. */
@@ -83,6 +108,123 @@ public class RedemptionService {
     public MfRedemption recordRedemption(Long userId, Holding holding, BigDecimal unitsRedeemed, BigDecimal nav,
                                          BigDecimal costBasis, LocalDate redemptionDate) {
         return recordRedemption(userId, holding, unitsRedeemed, nav, costBasis, redemptionDate, null);
+    }
+
+    /**
+     * Marks a newly booked redemption as {@code IN_PROGRESS} (units left the fund on the AMC/RTA
+     * request date, bank settlement credit not yet arrived) so its estimated proceeds stay in
+     * net worth as a receivable until settled.
+     */
+    @Transactional
+    public MfRedemption markProceedsInProgress(Long saleTransactionId, Long requestEventId, BigDecimal estimatedProceeds) {
+        if (saleTransactionId == null) return null;
+        MfRedemption r = redemptionRepo.findBySaleTransactionId(saleTransactionId).orElse(null);
+        if (r == null) return null;
+        r.setProceedsStatus("IN_PROGRESS");
+        r.setRequestEventId(requestEventId);
+        r.setEstimatedProceeds(estimatedProceeds != null
+            ? estimatedProceeds.setScale(2, RoundingMode.HALF_UP) : r.getRedeemedAmount());
+        return redemptionRepo.save(r);
+    }
+
+    /**
+     * Recomputes an {@link MfRedemption} row from its holding's current FIFO ledger — used both
+     * when a settlement bank credit trues up an {@code IN_PROGRESS} redemption's actual proceeds
+     * and when back-dated SIP purchases are inserted before an existing whole-holding redemption.
+     */
+    @Transactional
+    public MfRedemption recomputeFromLedger(Holding holding, Transaction saleTxn) {
+        if (holding == null || saleTxn == null || saleTxn.getId() == null) return null;
+        MfRedemption r = redemptionRepo.findBySaleTransactionId(saleTxn.getId()).orElse(null);
+        if (r == null) return null;
+        BigDecimal units = saleTxn.getQuantity();
+        BigDecimal nav = saleTxn.getPrice();
+        if (units == null || units.signum() <= 0 || nav == null || nav.signum() <= 0) return r;
+        LocalDate date = saleTxn.getTransactionDate() != null ? saleTxn.getTransactionDate() : r.getRedemptionDate();
+        BigDecimal redeemedAmount = nav.multiply(units).setScale(2, RoundingMode.HALF_UP);
+        FifoSplit split = fifoSplit(holding, saleTxn.getId(), units, nav, r.getInvestedValueAtRedemption(), date);
+        BigDecimal gain = split.stGain.add(split.ltGain);
+        r.setUnitsRedeemed(units);
+        r.setNavAtRedemption(nav);
+        r.setRedeemedAmount(redeemedAmount);
+        r.setInvestedValueAtRedemption(split.cost);
+        r.setHoldingPeriodDays(split.holdingPeriodDays);
+        r.setGainType(split.gainType());
+        r.setCapitalGain(gain);
+        r.setShortTermGain(split.stGain);
+        r.setLongTermGain(split.ltGain);
+        r.setEstimatedTax(estimateTax(r.getUserId(), split.stGain, split.ltGain, date));
+        MfRedemption saved = redemptionRepo.save(r);
+        if (lotConsumptionRepo != null && saved.getId() != null) {
+            List<com.marketai.tax.lot.LotConsumption> rows =
+                lotConsumptionRepo.findBySaleTransactionIdOrderByIdAsc(saleTxn.getId());
+            if (!rows.isEmpty()) {
+                for (var row : rows) row.setRedemptionId(saved.getId());
+                lotConsumptionRepo.saveAll(rows);
+            }
+        }
+        return saved;
+    }
+
+    /**
+     * Settles an {@code IN_PROGRESS} redemption receivable when the bank credit arrives: trues up
+     * the actual amount, updates the underlying SELL transaction's effective NAV, replays FIFO
+     * lots/gains, and marks {@code proceedsStatus = SETTLED}. Idempotent when already settled.
+     */
+    @Transactional
+    public MfRedemption settleProceeds(MfRedemption pending, BigDecimal actualAmount,
+                                       LocalDate settlementDate, Long settlementEventId) {
+        if (pending == null || actualAmount == null || actualAmount.signum() <= 0) return pending;
+        if (!pending.isProceedsPending()) return pending;
+        BigDecimal settledAmt = actualAmount.setScale(2, RoundingMode.HALF_UP);
+        Transaction saleTxn = pending.getSaleTransactionId() != null
+            ? transactionRepository.findById(pending.getSaleTransactionId()).orElse(null)
+            : null;
+        if (saleTxn != null && saleTxn.getQuantity() != null && saleTxn.getQuantity().signum() > 0) {
+            BigDecimal actualNav = settledAmt.divide(saleTxn.getQuantity(), 4, RoundingMode.HALF_UP);
+            saleTxn.setPrice(actualNav);
+            String note = saleTxn.getNotes() == null ? "" : saleTxn.getNotes();
+            if (!note.contains("Settled on ")) {
+                saleTxn.setNotes((note.isBlank() ? "" : note + " ")
+                    + "Settled on " + (settlementDate != null ? settlementDate : LocalDate.now())
+                    + " at actual proceeds ₹" + settledAmt.toPlainString() + ".");
+            }
+            transactionRepository.save(saleTxn);
+            Holding h = saleTxn.getHolding();
+            if (h != null && h.getId() != null) {
+                recomputeFromLedger(h, saleTxn);
+                // Re-fetch after recompute
+                pending = redemptionRepo.findById(pending.getId()).orElse(pending);
+            }
+            // Pin redeemedAmount to exact credited rupees (avoid 1-paisa rounding from 4-dp NAV)
+            BigDecimal cost = pending.getInvestedValueAtRedemption() != null
+                ? pending.getInvestedValueAtRedemption() : BigDecimal.ZERO;
+            BigDecimal exactGain = settledAmt.subtract(cost).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal diff = exactGain.subtract(pending.getCapitalGain() != null ? pending.getCapitalGain() : BigDecimal.ZERO);
+            pending.setRedeemedAmount(settledAmt);
+            pending.setCapitalGain(exactGain);
+            if ("LTCG".equals(pending.getGainType()) && pending.getLongTermGain() != null) {
+                pending.setLongTermGain(pending.getLongTermGain().add(diff));
+            } else if (pending.getShortTermGain() != null) {
+                pending.setShortTermGain(pending.getShortTermGain().add(diff));
+            }
+        } else {
+            BigDecimal cost = pending.getInvestedValueAtRedemption() != null
+                ? pending.getInvestedValueAtRedemption() : BigDecimal.ZERO;
+            pending.setRedeemedAmount(settledAmt);
+            pending.setCapitalGain(settledAmt.subtract(cost).setScale(2, RoundingMode.HALF_UP));
+        }
+        pending.setProceedsStatus("SETTLED");
+        pending.setSettlementDate(settlementDate != null ? settlementDate : LocalDate.now());
+        pending.setSettlementEventId(settlementEventId);
+        return redemptionRepo.save(pending);
+    }
+
+    /** Total estimated proceeds receivable for redemptions whose units left the fund before bank credit arrived. */
+    public BigDecimal totalPendingProceeds(Long userId) {
+        if (userId == null) return BigDecimal.ZERO;
+        BigDecimal sum = redemptionRepo.sumPendingProceedsByUser(userId);
+        return sum != null ? sum : BigDecimal.ZERO;
     }
 
     private record FifoSplit(BigDecimal cost, BigDecimal stGain, BigDecimal ltGain, Long holdingPeriodDays) {
@@ -141,7 +283,10 @@ public class RedemptionService {
             cost = cost.add(d.cost());
             if (d.longTerm()) lt = lt.add(d.gain());
             else st = st.add(d.gain());
-            if (earliest == null || d.acquiredOn().isBefore(earliest)) earliest = d.acquiredOn();
+            if (!d.acquisitionDateUnknown() && d.acquiredOn() != null
+                    && (earliest == null || d.acquiredOn().isBefore(earliest))) {
+                earliest = d.acquiredOn();
+            }
         }
         Long days = earliest != null ? ChronoUnit.DAYS.between(earliest, redemptionDate) : null;
         return new FifoSplit(cost.setScale(2, RoundingMode.HALF_UP),
@@ -208,17 +353,107 @@ public class RedemptionService {
 
     @Transactional
     public MfRedemption recordReinvestment(Long userId, Long redemptionId, BigDecimal amount, LocalDate date, String targetFund, String note) {
+        return recordReinvestment(userId, redemptionId, amount, date, targetFund, note, null);
+    }
+
+    @Transactional
+    public MfRedemption recordReinvestment(Long userId, Long redemptionId, BigDecimal amount, LocalDate date,
+                                           String targetFund, String note, Long transactionId) {
+        if (amount == null || amount.signum() <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reinvestment amount must be positive");
+        }
         MfRedemption r = redemptionRepo.findById(redemptionId)
             .filter(x -> x.getUserId().equals(userId))
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Redemption not found"));
+        LocalDate effectiveDate = date != null ? date : LocalDate.now();
+        if (r.getRedemptionDate() != null && effectiveDate.isBefore(r.getRedemptionDate())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Reinvestment date cannot precede redemption date");
+        }
+        if (transactionId != null && r.getReinvestments().stream().anyMatch(x -> transactionId.equals(x.getTransactionId()))) {
+            return r;
+        }
 
         Reinvestment tranche = Reinvestment.builder()
-            .redemption(r).amount(amount).date(date != null ? date : LocalDate.now())
-            .targetFund(targetFund).note(note).build();
+            .redemption(r).amount(amount).date(effectiveDate)
+            .targetFund(targetFund).transactionId(transactionId).note(note).build();
         r.getReinvestments().add(tranche);
         r.setReinvestedAmount(r.getReinvestedAmount().add(amount));
         if (r.getReinvestedAmount().compareTo(r.getRedeemedAmount()) >= 0) r.setStatus("COMPLETED");
+        recordFunding(userId, r.getId(), transactionId, amount);
         return redemptionRepo.save(r);
+    }
+
+    /** Adds the redemption's share of a purchase to the funding record; a second tranche for the same pair adds up. */
+    private void recordFunding(Long userId, Long redemptionId, Long transactionId, BigDecimal amount) {
+        if (transactionId == null || redemptionId == null) return;
+        ReinvestmentFundingLink link = fundingLinkRepo.findByRedemptionIdAndTransactionId(redemptionId, transactionId)
+            .orElseGet(() -> ReinvestmentFundingLink.builder()
+                .userId(userId).redemptionId(redemptionId).transactionId(transactionId).amount(BigDecimal.ZERO).build());
+        link.setAmount(link.getAmount().add(amount));
+        fundingLinkRepo.save(link);
+    }
+
+    /** Every redemption that paid for one purchase, and how much each paid. Empty when none is recorded. */
+    public List<PurchaseFunding> fundingForPurchase(Long userId, Long transactionId) {
+        List<ReinvestmentFundingLink> links = fundingLinkRepo.findByUserIdAndTransactionId(userId, transactionId);
+        if (links.isEmpty()) return List.of();
+        Map<Long, MfRedemption> byId = new HashMap<>();
+        for (MfRedemption r : redemptionRepo.findAllById(links.stream().map(ReinvestmentFundingLink::getRedemptionId).toList())) {
+            byId.put(r.getId(), r);
+        }
+        return links.stream()
+            .filter(l -> byId.containsKey(l.getRedemptionId()))
+            .map(l -> {
+                MfRedemption r = byId.get(l.getRedemptionId());
+                return new PurchaseFunding(r.getId(), r.getSymbol(), r.getFundName(), r.getRedemptionType(),
+                    r.getRedemptionDate(), l.getAmount());
+            })
+            .sorted(Comparator.comparing(PurchaseFunding::redemptionDate, Comparator.nullsLast(Comparator.naturalOrder())))
+            .toList();
+    }
+
+    /**
+     * Pairs an incoming MF SWITCH_IN purchase with the corresponding open SWITCH_OUT redemption so
+     * switched capital is marked COMPLETED (never double-counted as cash awaiting redeployment).
+     */
+    @Transactional
+    public void linkSwitchIn(Long userId, String switchGroup, LocalDate switchInDate, BigDecimal amount,
+                             String targetFund, String targetSymbol, Long buyTransactionId) {
+        if (userId == null || amount == null || amount.signum() <= 0 || switchInDate == null) return;
+        List<MfRedemption> candidates = redemptionRepo.findByUserIdAndStatusAndRedemptionType(userId, "ACTIVE", "SWITCH_OUT");
+        if (candidates.isEmpty()) return;
+
+        MfRedemption match = candidates.stream()
+            .filter(r -> r.getRedemptionDate() != null
+                && Math.abs(ChronoUnit.DAYS.between(r.getRedemptionDate(), switchInDate)) <= 3)
+            .filter(r -> r.getCashRemaining().subtract(amount).abs().compareTo(new BigDecimal("10.00")) <= 0)
+            .findFirst()
+            .orElse(null);
+        if (match == null && switchGroup != null && !switchGroup.isBlank()) {
+            match = candidates.stream()
+                .filter(r -> switchGroup.equalsIgnoreCase(r.getSwitchGroup()))
+                .findFirst().orElse(null);
+        }
+        if (match == null) return;
+        if (buyTransactionId != null && match.getReinvestments().stream().anyMatch(x -> buyTransactionId.equals(x.getTransactionId()))) {
+            return;
+        }
+        if (targetSymbol != null && match.getTargetSymbol() == null) {
+            match.setTargetSymbol(targetSymbol);
+        }
+        LocalDate effDate = match.getRedemptionDate() != null && switchInDate.isBefore(match.getRedemptionDate())
+            ? match.getRedemptionDate() : switchInDate;
+        Reinvestment tranche = Reinvestment.builder()
+            .redemption(match).amount(amount).date(effDate)
+            .targetFund(targetFund).transactionId(buyTransactionId).note("Switch in").build();
+        match.getReinvestments().add(tranche);
+        match.setReinvestedAmount(match.getReinvestedAmount().add(amount));
+        if (match.getReinvestedAmount().compareTo(match.getRedeemedAmount()) >= 0
+                || match.getCashRemaining().compareTo(new BigDecimal("10.00")) <= 0) {
+            match.setStatus("COMPLETED");
+        }
+        recordFunding(userId, match.getId(), buyTransactionId, amount);
+        redemptionRepo.save(match);
     }
 
     /**

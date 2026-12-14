@@ -3,8 +3,9 @@ import { Repeat, Plus, Pause, Play, Trash2 } from 'lucide-react';
 import { scheduledInvestmentsApi } from '../../api/scheduledInvestments';
 import type { ScheduledInvestmentSummary } from '../../api/scheduledInvestments';
 import { recurringInvestmentApi } from '../../api/recurringInvestment';
-import type { RecurringInvestmentRequest, RecurringInvestmentType } from '../../api/recurringInvestment';
-import { useMaskedText } from '../shared/Amount';
+import type { RecurringInvestmentRequest, RecurringInvestmentType, SipFrequency } from '../../api/recurringInvestment';
+import { useMaskedText } from '../../hooks/useMasked';
+import { LoadFailure } from '../shared/LoadFailure';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -27,12 +28,14 @@ export function ScheduledInvestmentsCard() {
   const [items, setItems] = useState<ScheduledInvestmentSummary[]>([]);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  const blank = { type: 'SIP' as RecurringInvestmentType, label: '', linkedSymbol: '', amount: '', dueDayOfMonth: '' };
+  const blank = { type: 'SIP' as RecurringInvestmentType, frequency: 'MONTHLY' as SipFrequency, label: '', linkedSymbol: '', amount: '', dueDayOfMonth: '' };
   const [f, setF] = useState(blank);
 
   const load = useCallback(async () => {
-    try { const { data } = await scheduledInvestmentsApi.listAll(); setItems(data); } catch {}
+    try { const { data } = await scheduledInvestmentsApi.listAll(); setItems(data); setFailed(false); }
+    catch { setFailed(true); }
   }, []);
 
   useEffect(() => { load(); }, [load]);
@@ -45,7 +48,7 @@ export function ScheduledInvestmentsCard() {
       const startDate = new Date();
       startDate.setDate(Math.min(day, 28));
       const req: RecurringInvestmentRequest = {
-        type: f.type, label: f.label, linkedSymbol: f.linkedSymbol || undefined,
+        type: f.type, frequency: f.frequency, label: f.label, linkedSymbol: f.linkedSymbol || undefined,
         amount: Number(f.amount), startDate: startDate.toISOString().slice(0, 10),
       };
       await recurringInvestmentApi.add(req);
@@ -69,13 +72,13 @@ export function ScheduledInvestmentsCard() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bull"><Repeat size={15} /></div>
+          <div className="icon-badge-bull"><Repeat size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Scheduled Investments</h3>
           {items.length > 0 && <span className="badge-bull">{items.length}</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add</button>
       </div>
 
       {open && (
@@ -93,11 +96,19 @@ export function ScheduledInvestmentsCard() {
               </select>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="stat-label block mb-1 text-2xs">Amount (₹) *</label>
               <input type="number" value={f.amount} onChange={e => setF(x => ({ ...x, amount: e.target.value }))}
                 placeholder="5000" className="input-field text-xs" />
+            </div>
+            <div>
+              <label className="stat-label block mb-1 text-2xs">Cadence</label>
+              <select value={f.frequency} onChange={e => setF(x => ({ ...x, frequency: e.target.value as SipFrequency }))} className="input-field text-xs">
+                <option value="MONTHLY">Monthly</option>
+                <option value="WEEKLY">Weekly</option>
+                <option value="QUARTERLY">Quarterly</option>
+              </select>
             </div>
             <div>
               <label className="stat-label block mb-1 text-2xs">Due day of month</label>
@@ -116,7 +127,9 @@ export function ScheduledInvestmentsCard() {
         </div>
       )}
 
-      {!items.length
+      {failed ? (
+        <LoadFailure what="your scheduled investments" onRetry={load} />
+      ) : !items.length
         ? <p className="text-gray-600 text-xs text-center py-4">No scheduled investments yet.</p>
         : (
           <div className="space-y-0 divide-y divide-surface-border/30">
@@ -127,6 +140,7 @@ export function ScheduledInvestmentsCard() {
                   <div className="text-2xs text-gray-600 truncate">
                     {item.investmentType.replace('_', ' ')} · {item.frequency}
                     {item.dueDayOfMonth ? ` · ${item.dueDayOfMonth}th` : ''}
+                    {item.nextInstallmentDate ? ` · next ${item.nextInstallmentDate}` : ''}
                     {item.destination ? ` · ${item.destination}` : ''}
                   </div>
                 </div>
@@ -139,9 +153,9 @@ export function ScheduledInvestmentsCard() {
                     <>
                       <button aria-label={item.status === 'PAUSED' ? 'Resume' : 'Pause'} onClick={() => pauseResume(item)}
                         className="btn-icon text-gray-500 hover:text-ink p-0.5">
-                        {item.status === 'PAUSED' ? <Play size={11} /> : <Pause size={11} />}
+                        {item.status === 'PAUSED' ? <Play size={20} /> : <Pause size={20} />}
                       </button>
-                      <button aria-label="Delete" onClick={() => del(item)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                      <button aria-label="Delete" onClick={() => del(item)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                     </>
                   )}
                 </div>

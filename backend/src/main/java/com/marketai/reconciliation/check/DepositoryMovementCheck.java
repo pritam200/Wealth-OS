@@ -41,6 +41,9 @@ public class DepositoryMovementCheck implements ReconciliationCheck {
     private final HoldingRepository holdingRepository;
     private final TransactionRepository transactionRepository;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.ledger.EmailFinancialEventRepository eventRepository;
+
     @Override public String id() { return "DEPOSITORY_MOVEMENT_UNBOOKED"; }
     @Override public String domain() { return "PORTFOLIO"; }
     @Override public String description() {
@@ -80,6 +83,7 @@ public class DepositoryMovementCheck implements ReconciliationCheck {
         for (Day d : days) {
             List<Holding> matched = bySecurity.getOrDefault(d.isin(), List.of());
             if (reflectedInStatement(d, matched, sharesAsOf, latestAsOf)) continue;
+            if (settledFromPreStatementTrade(userId, d, matched, sharesAsOf, latestAsOf)) continue;
             BigDecimal booked = BigDecimal.ZERO;
             for (Holding h : matched) {
                 for (Transaction t : txns.getOrDefault(h.getId(), List.of())) {
@@ -149,7 +153,82 @@ public class DepositoryMovementCheck implements ReconciliationCheck {
         return new ArrayList<>(out.values());
     }
 
-    /** The holdings that are each moved security: by ISIN, else by company name when only one security has it. */
+    /**
+     * T+1/T+2 depository settlement of a trade executed on or before a broker holdings statement
+     * reset date ({@code sharesAsOf}): the contract note was already reflected in the reset
+     * snapshot (so its event was skipped as {@code DUPLICATE_OF_EXISTING}), while the depository
+     * debit/credit arrived 1–2 days after {@code sharesAsOf}.
+     */
+    private boolean settledFromPreStatementTrade(Long userId, Day d, List<Holding> matched,
+                                                 Map<Long, LocalDate> sharesAsOf, LocalDate latestAsOf) {
+        if (eventRepository == null) return false;
+        LocalDate asOf = effectiveAsOf(matched, sharesAsOf, latestAsOf);
+        if (asOf == null || !d.date().isAfter(asOf) || d.date().isAfter(asOf.plusDays(2))) return false;
+        String wantType = d.credit() ? "EQUITY/BUY" : "EQUITY/SELL";
+        LocalDate windowStart = d.date().minusDays(DAYS_BEFORE);
+        if (windowStart.isAfter(asOf)) return false;
+        List<com.marketai.gmail.ledger.EmailFinancialEvent> evs = eventRepository
+            .findByUserIdAndEventTypeInAndEventDateBetweenOrderByEventDateAscIdAsc(
+                userId, List.of(wantType), windowStart, asOf);
+        BigDecimal total = BigDecimal.ZERO;
+        String dayKey = StatementPositions.companyKey(d.name());
+        for (var e : evs) {
+            if (!matchesMovementSecurity(e.getInstrument(), dayKey, matched)) continue;
+            BigDecimal qty = parseEventQty(e.getEvidence(), d.credit());
+            if (qty != null) total = total.add(qty);
+        }
+        return total.add(TOLERANCE).compareTo(d.quantity()) >= 0;
+    }
+
+    private static LocalDate effectiveAsOf(List<Holding> matched, Map<Long, LocalDate> sharesAsOf, LocalDate latestAsOf) {
+        if (matched.isEmpty()) return latestAsOf;
+        LocalDate earliest = null;
+        for (Holding h : matched) {
+            LocalDate asOf = h.getPortfolio() == null ? null : sharesAsOf.get(h.getPortfolio().getId());
+            if (asOf == null) return null;
+            if (earliest == null || asOf.isBefore(earliest)) earliest = asOf;
+        }
+        return earliest;
+    }
+
+    private static boolean matchesMovementSecurity(String instrument, String dayKey, List<Holding> matched) {
+        if (instrument == null || instrument.isBlank()) return false;
+        String ek = StatementPositions.companyKey(instrument);
+        if (dayKey != null && ek != null && (ek.equals(dayKey) || ek.startsWith(dayKey) || dayKey.startsWith(ek))) {
+            return true;
+        }
+        String lower = instrument.toLowerCase(Locale.ROOT);
+        for (Holding h : matched) {
+            String sym = baseSymbol(h.getSymbol());
+            if (sym.length() >= 3 && lower.contains(sym)) return true;
+            String hk = StatementPositions.companyKey(h.getName());
+            if (hk != null && ek != null && (ek.equals(hk) || ek.startsWith(hk) || hk.startsWith(ek))) return true;
+        }
+        return false;
+    }
+
+    private static final java.util.regex.Pattern EV_QTY = java.util.regex.Pattern.compile(
+        "(?i)\\b(BUY|SELL)\\s+(\\d+(?:\\.\\d+)?)\\s+\\d");
+
+    private static BigDecimal parseEventQty(String evidence, boolean credit) {
+        if (evidence == null) return null;
+        var m = EV_QTY.matcher(evidence);
+        while (m.find()) {
+            boolean buy = "BUY".equalsIgnoreCase(m.group(1));
+            if (buy == credit) return new BigDecimal(m.group(2));
+        }
+        return null;
+    }
+
+    private static String baseSymbol(String symbol) {
+        if (symbol == null) return "";
+        String s = symbol.trim().toLowerCase(Locale.ROOT);
+        if (s.endsWith(".ns") || s.endsWith(".bo")) s = s.substring(0, s.length() - 3);
+        int dash = s.indexOf('-');
+        return dash > 0 ? s.substring(0, dash) : s;
+    }
+
+    /** The holdings that are each moved security: by ISIN, else by company name (or unique prefix / base symbol). */
     static Map<String, List<Holding>> bySecurity(List<Day> days, List<Holding> holdings) {
         Map<String, List<String>> byName = new HashMap<>();
         days.stream().collect(Collectors.toMap(Day::isin, Day::name, (a, b) -> a))
@@ -157,12 +236,39 @@ public class DepositoryMovementCheck implements ReconciliationCheck {
                 String k = StatementPositions.companyKey(name);
                 if (k != null) byName.computeIfAbsent(k, x -> new ArrayList<>()).add(isin);
             });
+        // Base symbol -> ISIN from holdings that DO carry an ISIN (links e.g. GROWW -> GROWW-BL.NS).
+        Map<String, Set<String>> isinByBaseSymbol = new HashMap<>();
+        for (Holding h : holdings) {
+            if (h.getIsin() != null && !h.getIsin().isBlank()) {
+                String base = baseSymbol(h.getSymbol());
+                if (base.length() >= 3) {
+                    isinByBaseSymbol.computeIfAbsent(base, x -> new HashSet<>())
+                        .add(h.getIsin().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
         Map<String, List<Holding>> out = new HashMap<>();
         for (Holding h : holdings) {
             String isin = h.getIsin() != null && !h.getIsin().isBlank() ? h.getIsin().trim().toUpperCase(Locale.ROOT) : null;
             if (isin == null) {
-                List<String> n = byName.get(StatementPositions.companyKey(h.getName()));
-                if (n != null && n.size() == 1) isin = n.get(0);
+                String hk = StatementPositions.companyKey(h.getName());
+                List<String> n = byName.get(hk);
+                if (n != null && n.size() == 1) {
+                    isin = n.get(0);
+                } else if (hk != null && hk.length() >= 6) {
+                    // Unique company-key prefix match (e.g. "bharatpetroleum" -> "bharatpetroleumcorporation").
+                    Set<String> prefixHits = new HashSet<>();
+                    for (var entry : byName.entrySet()) {
+                        if (entry.getKey().startsWith(hk) || hk.startsWith(entry.getKey())) {
+                            prefixHits.addAll(entry.getValue());
+                        }
+                    }
+                    if (prefixHits.size() == 1) isin = prefixHits.iterator().next();
+                }
+                if (isin == null) {
+                    Set<String> symHits = isinByBaseSymbol.get(baseSymbol(h.getSymbol()));
+                    if (symHits != null && symHits.size() == 1) isin = symHits.iterator().next();
+                }
             }
             if (isin != null) out.computeIfAbsent(isin, k -> new ArrayList<>()).add(h);
         }

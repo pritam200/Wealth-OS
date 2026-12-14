@@ -5,6 +5,7 @@ import com.marketai.scheduled.dto.RecurringInvestmentRequest;
 import com.marketai.scheduled.dto.RecurringInvestmentResponse;
 import com.marketai.scheduled.dto.RecurringInvestmentUpdateRequest;
 import com.marketai.scheduled.service.RecurringInvestmentService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -27,14 +28,14 @@ public class RecurringInvestmentController {
 
     @PostMapping
     public ResponseEntity<RecurringInvestmentResponse> add(
-            @AuthenticationPrincipal User user, @RequestBody RecurringInvestmentRequest req) {
+            @AuthenticationPrincipal User user, @Valid @RequestBody RecurringInvestmentRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(service.add(user.getId(), req));
     }
 
     @PatchMapping("/{id}")
     public ResponseEntity<RecurringInvestmentResponse> update(
             @AuthenticationPrincipal User user, @PathVariable Long id,
-            @RequestBody RecurringInvestmentUpdateRequest req) {
+            @Valid @RequestBody RecurringInvestmentUpdateRequest req) {
         return ResponseEntity.ok(service.update(user.getId(), id, req));
     }
 

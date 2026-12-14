@@ -46,7 +46,7 @@ public class Transaction {
     private Holding holding;
 
     @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 10)
+    @Column(nullable = false, length = 16)
     private TransactionType type;
 
     @Column(nullable = false, precision = 18, scale = 4)
@@ -73,23 +73,29 @@ public class Transaction {
     @Column(length = 500)
     private String notes;
 
+    @Column(name = "acquisition_date_unknown", nullable = false, columnDefinition = "boolean not null default false")
+    @Builder.Default
+    private boolean acquisitionDateUnknown = false;
+
     @Column(nullable = false, updatable = false)
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
 
     @Transient
     public BigDecimal getTotalAmount() {
-        if (type == TransactionType.SPLIT || type == TransactionType.BONUS) return BigDecimal.ZERO;
+        if (type == TransactionType.SPLIT || type == TransactionType.BONUS || type == TransactionType.DEMERGER) {
+            return BigDecimal.ZERO;
+        }
         BigDecimal base = price.multiply(quantity);
-        return type == TransactionType.BUY
+        return (type == TransactionType.BUY || type == TransactionType.TRANSFER_IN)
                 ? base.add(charges == null ? BigDecimal.ZERO : charges)
                 : base.subtract(charges == null ? BigDecimal.ZERO : charges);
     }
 
-    /** Whether this row adds units that are then held as a lot: a purchase, or bonus shares. */
+    /** Whether this row adds units that are then held as a lot: a purchase, bonus shares, or transfer in. */
     @Transient
     public boolean addsUnits() {
-        return type == TransactionType.BUY || type == TransactionType.BONUS;
+        return type == TransactionType.BUY || type == TransactionType.BONUS || type == TransactionType.TRANSFER_IN;
     }
 
     /** The split multiplier (to / from), or null when this is not a usable split row. */
@@ -100,13 +106,23 @@ public class Transaction {
         return ratioTo.divide(ratioFrom, 10, java.math.RoundingMode.HALF_UP);
     }
 
+    /** For DEMERGER rows: retained cost-basis fraction (to / from) applied to existing parent lots. */
+    @Transient
+    public BigDecimal costMultiplier() {
+        if (type != TransactionType.DEMERGER || ratioFrom == null || ratioTo == null
+                || ratioFrom.signum() <= 0 || ratioTo.signum() <= 0) return null;
+        return ratioTo.divide(ratioFrom, 10, java.math.RoundingMode.HALF_UP);
+    }
+
     /**
      * BUY and SELL move money. BONUS adds shares at nil cost, acquired on the allotment date —
      * how the Act treats them. SPLIT changes the share count of every lot held on the
      * record date, keeping each lot's purchase date and total cost; its quantity and price
      * are zero and the ratio is carried in {@link #ratioFrom}/{@link #ratioTo}.
+     * TRANSFER_IN / TRANSFER_OUT move units between own demat/portfolio accounts without
+     * triggering a capital-gains disposal. DEMERGER apportions cost via {@link #costMultiplier()}.
      */
     public enum TransactionType {
-        BUY, SELL, BONUS, SPLIT
+        BUY, SELL, BONUS, SPLIT, TRANSFER_IN, TRANSFER_OUT, DEMERGER
     }
 }

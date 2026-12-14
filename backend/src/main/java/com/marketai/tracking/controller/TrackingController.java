@@ -120,12 +120,12 @@ public class TrackingController {
     }
 
     @PostMapping("/epf")
-    public ResponseEntity<EpfResponse> addEpf(@AuthenticationPrincipal User user, @RequestBody EpfRequest req) {
+    public ResponseEntity<EpfResponse> addEpf(@AuthenticationPrincipal User user, @Valid @RequestBody EpfRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(trackingService.addEpf(user.getId(), req, user));
     }
 
     @PutMapping("/epf/{id}")
-    public ResponseEntity<EpfResponse> updateEpf(@AuthenticationPrincipal User user, @PathVariable Long id, @RequestBody EpfRequest req) {
+    public ResponseEntity<EpfResponse> updateEpf(@AuthenticationPrincipal User user, @PathVariable Long id, @Valid @RequestBody EpfRequest req) {
         return ResponseEntity.ok(trackingService.updateEpf(id, user.getId(), req));
     }
 

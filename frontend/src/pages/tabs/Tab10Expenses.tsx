@@ -1,5 +1,9 @@
-import { useState, useEffect, useCallback } from 'react';
-import { AlertTriangle, Trash2, Loader2, Receipt } from 'lucide-react';
+import { useState, useCallback } from 'react';
+import { AlertTriangle, ChevronLeft, ChevronRight, Trash2, Loader2, Receipt } from 'lucide-react';
+import { useCachedQuery } from '../../data/useCachedQuery';
+import { IconButton } from '../../components/shared/Button';
+import { StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
+import { MONTH_NAMES } from '../../components/charges/chargeFormat';
 import { ExpenseSection } from '../../components/wealth/ExpenseSection';
 import { IncomeSection, SavingsRatioCard } from '../../components/wealth/IncomeSection';
 import { MerchantSpendSection } from '../../components/wealth/MerchantSpendSection';
@@ -7,8 +11,11 @@ import { RentCard } from '../../components/wealth/RentCard';
 import { MonthlyInvestmentPlanCard } from '../../components/wealth/MonthlyInvestmentPlanCard';
 import { ScheduledInvestmentsCard } from '../../components/wealth/ScheduledInvestmentsCard';
 import { expenseApi } from '../../api/expense';
-import type { ExpenseResponse } from '../../api/expense';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { useConfirm } from '../../components/shared/useConfirm';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -16,18 +23,16 @@ const fmtINR = (n: number) =>
 // Surfaces + one-click removes stray Expense rows imported before the Gmail parser fix
 // that stops SIP/mutual-fund/broker debits from ever being booked as an Expense.
 function MiscategorizedInvestmentsBanner() {
-  const [rows, setRows] = useState<ExpenseResponse[] | null>(null);
+  const q = useCachedQuery('expense:miscategorized', () => expenseApi.listMiscategorizedInvestments().then(r => r.data));
+  const rows = q.data;
   const [purging, setPurging] = useState(false);
   const [purgeError, setPurgeError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try { const { data } = await expenseApi.listMiscategorizedInvestments(); setRows(data); } catch {}
-  }, []);
+  const load = q.reload;
 
-  useEffect(() => { load(); }, [load]);
-
+  const confirm = useConfirm();
   const purge = async () => {
-    if (!window.confirm(`Remove ${rows?.length ?? 0} investment entries from Expenses?`)) return;
+    if (!(await confirm({ title: `Remove ${rows?.length ?? 0} investment entries from Expenses?`, confirmLabel: 'Remove' }))) return;
     setPurging(true); setPurgeError(null);
     try { await expenseApi.purgeMiscategorizedInvestments(); await load(); }
     catch { setPurgeError("Couldn't remove them. Try again."); }
@@ -54,7 +59,7 @@ function MiscategorizedInvestmentsBanner() {
         </div>
         <button onClick={purge} disabled={purging}
           className="btn-ghost text-xs border border-neutral/40 text-neutral hover:bg-neutral/10 flex items-center gap-1.5 px-3 py-1.5 shrink-0">
-          {purging ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
+          {purging ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
           {purging ? 'Removing…' : `Remove all ${rows.length}`}
         </button>
       </div>
@@ -73,34 +78,43 @@ export function Tab10Expenses() {
   const onNext = () => { if (month === 12) { setYear(y => y + 1); setMonth(1); } else setMonth(m => m + 1); };
   const shared = { year, month, onPrev, onNext, refreshKey, onChanged };
   return (
-    <div className="space-y-5">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Receipt size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Income &amp; Expenses</h2>
-          <p className="text-gray-500 text-xs">Your monthly cash flow — what comes in, what goes out, and how much you save</p>
-        </div>
-      </div>
+    <TabWorkspace className="!space-y-5">
+      <PageHeader art="cashflow" Icon={Receipt} title="Income &amp; Expenses" subtitle="Where the month's money came from, where it went, and how much you saved" />
+      <StickyToolbar
+        title="Income & Expenses"
+        filters={(
+          <div className="flex items-center gap-1" role="group" aria-label="Month">
+            <IconButton Icon={ChevronLeft} label="Previous month" onClick={onPrev} />
+            <span className="min-w-[5.5rem] text-center text-sm font-semibold text-ink tabular-nums">{MONTH_NAMES[month - 1]} {year}</span>
+            <IconButton Icon={ChevronRight} label="Next month" onClick={onNext} />
+          </div>
+        )}
+        below={<SectionNav embedded items={PAGE_ANCHORS[10]} />}
+      />
 
       <MiscategorizedInvestmentsBanner />
 
-      <SavingsRatioCard year={year} month={month} refreshKey={refreshKey} />
+      <div id="cashflow-savings" className="scroll-mt-anchor">
+        <SavingsRatioCard year={year} month={month} refreshKey={refreshKey} />
+      </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div id="cashflow-money" className="scroll-mt-anchor grid grid-cols-1 lg:grid-cols-2 gap-4">
         <IncomeSection {...shared} />
         <ExpenseSection {...shared} />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div id="cashflow-plan" className="scroll-mt-anchor grid grid-cols-1 lg:grid-cols-2 gap-4">
         <MonthlyInvestmentPlanCard />
         <ScheduledInvestmentsCard />
       </div>
 
-      <RentCard />
+      <div id="cashflow-rent" className="scroll-mt-anchor">
+        <RentCard />
+      </div>
 
-      <MerchantSpendSection year={year} month={month} refreshKey={refreshKey} />
-    </div>
+      <div id="cashflow-merchants" className="scroll-mt-anchor">
+        <MerchantSpendSection year={year} month={month} refreshKey={refreshKey} />
+      </div>
+    </TabWorkspace>
   );
 }

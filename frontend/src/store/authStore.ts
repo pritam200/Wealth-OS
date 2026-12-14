@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { AuthResponse } from '../types';
+import { clearQueryCache } from '../data/queryCache';
 
 interface AuthState {
   user: Pick<AuthResponse, 'userId' | 'name' | 'email' | 'roles'> | null;
@@ -16,6 +17,7 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
 
       login: (response) => {
+        clearQueryCache();
         localStorage.setItem('access_token', response.accessToken);
         localStorage.setItem('refresh_token', response.refreshToken);
         set({
@@ -30,6 +32,7 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
+        clearQueryCache();
         localStorage.removeItem('access_token');
         localStorage.removeItem('refresh_token');
         set({ user: null, isAuthenticated: false });

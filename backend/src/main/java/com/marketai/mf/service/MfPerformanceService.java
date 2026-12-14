@@ -31,6 +31,9 @@ public class MfPerformanceService {
     /** Indian MF trading days per year, the standard annualisation factor for daily vol. */
     private static final double TRADING_DAYS_PER_YEAR = 252d;
 
+    /** Risk-free annual rate proxy (India 91-day T-bill yield ~6.5%). */
+    private static final double RISK_FREE_ANNUAL_PCT = 6.5d;
+
     /**
      * How far before the requested window start we'll accept the base observation. NAV is not
      * published on weekends/holidays, so the exact anniversary is usually missing and the
@@ -111,13 +114,50 @@ public class MfPerformanceService {
             quality = MfPerformanceMetrics.DataQuality.INSUFFICIENT;
         }
 
+        BigDecimal r1 = trailingReturn(asc, endNav, last, 1, false);
+        BigDecimal r3 = trailingReturn(asc, endNav, last, 3, true);
+        BigDecimal r5 = trailingReturn(asc, endNav, last, 5, true);
+        BigDecimal vol = annualisedVolatility(asc);
+        BigDecimal downsideVol = annualisedDownsideDeviation(asc);
+        BigDecimal basisReturn = r3 != null ? r3 : r1;
+
+        BigDecimal sharpe = null;
+        if (basisReturn != null && vol != null && vol.signum() > 0) {
+            double s = (basisReturn.doubleValue() - RISK_FREE_ANNUAL_PCT) / vol.doubleValue();
+            if (!Double.isNaN(s) && !Double.isInfinite(s)) {
+                sharpe = BigDecimal.valueOf(s).setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        BigDecimal sortino = null;
+        if (basisReturn != null && downsideVol != null && downsideVol.signum() > 0) {
+            double s = (basisReturn.doubleValue() - RISK_FREE_ANNUAL_PCT) / downsideVol.doubleValue();
+            if (!Double.isNaN(s) && !Double.isInfinite(s)) {
+                sortino = BigDecimal.valueOf(s).setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+
+        RollingStats roll1 = rollingStats(asc, 1, false);
+        RollingStats roll3 = rollingStats(asc, 3, true);
+        RollingStats roll5 = rollingStats(asc, 5, true);
+
         return MfPerformanceMetrics.builder()
                 .schemeCode(schemeCode)
-                .return1Y(trailingReturn(asc, endNav, last, 1, false))
-                .return3YCagr(trailingReturn(asc, endNav, last, 3, true))
-                .return5YCagr(trailingReturn(asc, endNav, last, 5, true))
-                .annualisedVolatility(annualisedVolatility(asc))
+                .return1Y(r1)
+                .return3YCagr(r3)
+                .return5YCagr(r5)
+                .annualisedVolatility(vol)
                 .maxDrawdownPercent(maxDrawdown(asc))
+                .sharpeRatio(sharpe)
+                .sortinoRatio(sortino)
+                .rolling1YAvg(roll1 != null ? roll1.avg : null)
+                .rolling1YMin(roll1 != null ? roll1.min : null)
+                .rolling1YMax(roll1 != null ? roll1.max : null)
+                .rolling3YAvg(roll3 != null ? roll3.avg : null)
+                .rolling3YMin(roll3 != null ? roll3.min : null)
+                .rolling3YMax(roll3 != null ? roll3.max : null)
+                .rolling5YAvg(roll5 != null ? roll5.avg : null)
+                .rolling5YMin(roll5 != null ? roll5.min : null)
+                .rolling5YMax(roll5 != null ? roll5.max : null)
                 .firstNavDate(first)
                 .lastNavDate(last)
                 .observationCount(n)
@@ -194,6 +234,81 @@ public class MfPerformanceService {
         double vol = sd * Math.sqrt(TRADING_DAYS_PER_YEAR) * 100d;
         if (Double.isNaN(vol) || Double.isInfinite(vol)) return null;
         return BigDecimal.valueOf(vol).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** Annualised downside deviation of daily returns below the daily risk-free threshold, as a %. */
+    private BigDecimal annualisedDownsideDeviation(List<MfNavHistory> asc) {
+        if (asc.size() < MIN_OBSERVATIONS_FOR_VOLATILITY) return null;
+        double dailyTarget = Math.pow(1d + RISK_FREE_ANNUAL_PCT / 100d, 1d / TRADING_DAYS_PER_YEAR) - 1d;
+        List<Double> downSq = new ArrayList<>();
+        int count = 0;
+        for (int i = 1; i < asc.size(); i++) {
+            MfNavHistory prev = asc.get(i - 1);
+            MfNavHistory cur = asc.get(i);
+            if (prev.getNav() == null || cur.getNav() == null) continue;
+            double p = prev.getNav().doubleValue();
+            if (p <= 0) continue;
+            long gap = java.time.temporal.ChronoUnit.DAYS.between(prev.getDate(), cur.getDate());
+            if (gap <= 0 || gap > MAX_DAILY_GAP_DAYS) continue;
+            count++;
+            double r = cur.getNav().doubleValue() / p - 1d;
+            if (r < dailyTarget) {
+                double diff = r - dailyTarget;
+                downSq.add(diff * diff);
+            }
+        }
+        if (count < 2 || downSq.isEmpty()) return null;
+        double sumDown = 0d;
+        for (double sq : downSq) sumDown += sq;
+        double dd = Math.sqrt(sumDown / count) * Math.sqrt(TRADING_DAYS_PER_YEAR) * 100d;
+        if (Double.isNaN(dd) || Double.isInfinite(dd)) return null;
+        return BigDecimal.valueOf(dd).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private record RollingStats(BigDecimal avg, BigDecimal min, BigDecimal max) {}
+
+    /** O(N) two-pointer rolling return stats across every valid window in the stored NAV series. */
+    private RollingStats rollingStats(List<MfNavHistory> asc, int years, boolean annualise) {
+        if (asc.size() < 2) return null;
+        LocalDate firstDate = asc.get(0).getDate();
+        LocalDate lastDate = asc.get(asc.size() - 1).getDate();
+        if (firstDate.isAfter(lastDate.minusYears(years))) return null;
+
+        int baseIdx = 0;
+        double sum = 0d;
+        double min = Double.POSITIVE_INFINITY;
+        double max = Double.NEGATIVE_INFINITY;
+        int count = 0;
+
+        for (int i = 0; i < asc.size(); i++) {
+            MfNavHistory end = asc.get(i);
+            if (end.getNav() == null || end.getNav().compareTo(BigDecimal.ZERO) <= 0) continue;
+            LocalDate target = end.getDate().minusYears(years);
+            if (firstDate.isAfter(target)) continue;
+
+            while (baseIdx + 1 < i && !asc.get(baseIdx + 1).getDate().isAfter(target)) {
+                baseIdx++;
+            }
+            MfNavHistory base = asc.get(baseIdx);
+            if (base.getDate().isAfter(target) || base.getDate().isBefore(target.minusDays(MAX_BASE_GAP_DAYS))) {
+                continue;
+            }
+            if (base.getNav() == null || base.getNav().compareTo(BigDecimal.ZERO) <= 0) continue;
+
+            double ratio = end.getNav().doubleValue() / base.getNav().doubleValue();
+            double pct = annualise ? (Math.pow(ratio, 1d / years) - 1d) * 100d : (ratio - 1d) * 100d;
+            if (Double.isNaN(pct) || Double.isInfinite(pct)) continue;
+
+            sum += pct;
+            if (pct < min) min = pct;
+            if (pct > max) max = pct;
+            count++;
+        }
+        if (count == 0) return null;
+        return new RollingStats(
+            BigDecimal.valueOf(sum / count).setScale(2, RoundingMode.HALF_UP),
+            BigDecimal.valueOf(min).setScale(2, RoundingMode.HALF_UP),
+            BigDecimal.valueOf(max).setScale(2, RoundingMode.HALF_UP));
     }
 
     /** Largest peak-to-trough decline over the whole stored series, as a positive %. */

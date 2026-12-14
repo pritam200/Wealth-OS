@@ -4,6 +4,7 @@ import { subscriptionsApi } from '../api/subscriptions';
 import type { Subscription } from '../api/subscriptions';
 import { Amount } from '../components/shared/Amount';
 import { LoadFailure } from '../components/shared/LoadFailure';
+import { PageHeader } from '../components/shared/PageHeader';
 
 const CADENCE_LABEL: Record<Subscription['cadence'], string> = {
   WEEKLY: '/week',
@@ -24,7 +25,7 @@ function SubscriptionRow({ sub }: { sub: Subscription }) {
           <span className="text-sm font-semibold text-ink truncate">{sub.merchant}</span>
           {sub.priceIncreased && (
             <span className="inline-flex items-center gap-1 rounded-full bg-neutral/15 px-2 py-0.5 text-2xs font-semibold text-neutral">
-              <TrendingUp size={10} /> Price increased
+              <TrendingUp size={16} /> Price increased
             </span>
           )}
         </div>
@@ -73,20 +74,12 @@ export function SubscriptionsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Repeat size={20} />
-        </div>
-        <div>
-          <h2 className="text-xl font-bold text-ink mb-0.5">Subscriptions</h2>
-          <p className="text-gray-500 text-xs">Recurring charges found in your expense history</p>
-        </div>
-      </div>
+      <PageHeader art="subscriptions" Icon={Repeat} title="Subscriptions" subtitle="Recurring charges found in your expense history" />
 
       <div className="card-elevated">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="section-title mb-0"><Repeat size={15} className="text-brand-light" /> Detected Subscriptions</h3>
-          <button onClick={load} className="btn-icon" title="Refresh"><RefreshCw size={12} /></button>
+        <div className="row-split mb-3">
+          <h3 className="section-title mb-0"><Repeat size={16} className="text-brand-light" /> Detected Subscriptions</h3>
+          <button onClick={load} className="btn-icon" title="Refresh"><RefreshCw size={20} /></button>
         </div>
 
         {loading ? (

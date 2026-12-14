@@ -20,6 +20,9 @@ public class IncomeService {
 
     private final IncomeRepository repo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.portfolio.repository.HoldingRepository holdingRepo;
+
     public IncomeResponse add(Long userId, IncomeRequest req) {
         LocalDate date = req.getIncomeDate() != null ? req.getIncomeDate() : LocalDate.now();
         if (!req.isConfirmSeparate()) {
@@ -31,12 +34,25 @@ public class IncomeService {
                 return existing;
             }
         }
+        Long holdingId = req.getHoldingId();
+        String symbol = trimUpper(req.getSymbol());
+        String isin = trimUpper(req.getIsin());
+        if (holdingId != null && holdingRepo != null) {
+            var h = holdingRepo.findById(holdingId)
+                .filter(x -> x.getPortfolio() != null && x.getPortfolio().getUser() != null && x.getPortfolio().getUser().getId().equals(userId))
+                .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Holding not found"));
+            if (symbol == null) symbol = trimUpper(h.getSymbol());
+            if (isin == null) isin = trimUpper(h.getIsin());
+        }
         Income i = Income.builder()
             .userId(userId)
             .description(req.getDescription())
             .amount(req.getAmount())
             .source(IncomeSource.fromLabel(req.getSource()))
             .incomeDate(date)
+            .holdingId(holdingId)
+            .symbol(symbol)
+            .isin(isin)
             .note(req.getNote())
             .build();
         return toDto(repo.save(i));
@@ -77,6 +93,20 @@ public class IncomeService {
         if (req.getAmount() != null) i.setAmount(negative ? req.getAmount().abs().negate() : req.getAmount());
         if (req.getSource() != null) i.setSource(IncomeSource.fromLabel(req.getSource()));
         if (req.getIncomeDate() != null) i.setIncomeDate(req.getIncomeDate());
+        if (req.getHoldingId() != null) {
+            if (holdingRepo != null) {
+                var h = holdingRepo.findById(req.getHoldingId())
+                    .filter(x -> x.getPortfolio() != null && x.getPortfolio().getUser() != null && x.getPortfolio().getUser().getId().equals(userId))
+                    .orElseThrow(() -> new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.NOT_FOUND, "Holding not found"));
+                i.setHoldingId(h.getId());
+                if (req.getSymbol() == null && i.getSymbol() == null) i.setSymbol(trimUpper(h.getSymbol()));
+                if (req.getIsin() == null && i.getIsin() == null) i.setIsin(trimUpper(h.getIsin()));
+            } else {
+                i.setHoldingId(req.getHoldingId());
+            }
+        }
+        if (req.getSymbol() != null) i.setSymbol(trimUpper(req.getSymbol()));
+        if (req.getIsin() != null) i.setIsin(trimUpper(req.getIsin()));
         i.setNote(req.getNote());
         return toDto(repo.save(i));
     }
@@ -113,6 +143,11 @@ public class IncomeService {
             .source(i.getSource() != null ? i.getSource().getLabel() : null).incomeDate(i.getIncomeDate())
             .payer(i.getPayer()).paymentMethod(i.getPaymentMethod())
             .sourceEmailId(i.getSourceEmailId())
+            .holdingId(i.getHoldingId()).symbol(i.getSymbol()).isin(i.getIsin())
             .note(i.getNote()).createdAt(i.getCreatedAt()).build();
+    }
+
+    private static String trimUpper(String s) {
+        return s == null || s.trim().isEmpty() ? null : s.trim().toUpperCase(java.util.Locale.ROOT);
     }
 }

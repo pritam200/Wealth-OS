@@ -48,7 +48,9 @@ class RedemptionTaxEstimateTest {
             mock(PortfolioRepository.class),
             mock(HoldingRepository.class),
             transactionRepo,
-            mock(TechnicalIndicatorService.class));
+            mock(TechnicalIndicatorService.class),
+            mock(com.marketai.ledger.repository.CashAccountRepository.class),
+            mock(com.marketai.redemption.repository.ReinvestmentFundingLinkRepository.class));
 
         when(redemptionRepo.save(any())).thenAnswer(i -> i.getArgument(0));
         when(redemptionRepo.sumLongTermGainsInFy(anyLong(), any(), any())).thenReturn(null);

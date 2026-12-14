@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Coins, Plus, Trash2, ChevronLeft, ChevronRight, Mail } from 'lucide-react';
 import { incomeApi } from '../../api/income';
 import type { IncomeResponse } from '../../api/income';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -50,22 +50,22 @@ export function DividendSection() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2">
-          <Coins size={14} className="text-neutral" />
+          <Coins size={16} className="text-neutral" />
           <h3 className="font-semibold text-ink text-sm">Dividends</h3>
           {items.length > 0 && <span className="text-2xs bg-neutral/20 text-neutral px-1.5 py-0.5 rounded-full">{items.length}</span>}
         </div>
         <div className="flex items-center gap-2">
-          <button aria-label="Previous" onClick={() => setYear(y => y - 1)} className="btn-icon"><ChevronLeft size={12} /></button>
+          <button aria-label="Previous" onClick={() => setYear(y => y - 1)} className="btn-icon"><ChevronLeft size={20} /></button>
           <span className="text-xs text-gray-400 w-12 text-center">{year}</span>
-          <button aria-label="Next" onClick={() => setYear(y => y + 1)} className="btn-icon"><ChevronRight size={12} /></button>
-          <button onClick={() => setOpen(o => !o)} className="btn-ghost text-xs flex items-center gap-1 ml-1"><Plus size={11} /> Add</button>
+          <button aria-label="Next" onClick={() => setYear(y => y + 1)} className="btn-icon"><ChevronRight size={20} /></button>
+          <button onClick={() => setOpen(o => !o)} className="btn-ghost text-xs flex items-center gap-1 ml-1"><Plus size={16} /> Add</button>
         </div>
       </div>
 
       <div className="flex items-center gap-1.5 mb-3 text-2xs text-gray-600">
-        <Mail size={10} /> Connect Gmail above to auto-import dividend credits from registrars &amp; companies.
+        <Mail size={16} /> Connect Gmail above to auto-import dividend credits from registrars &amp; companies.
       </div>
 
       {open && (
@@ -107,14 +107,14 @@ export function DividendSection() {
         : (
           <div className="max-h-56 overflow-y-auto divide-y divide-surface-border/30">
             {items.map(d => (
-              <div key={d.id} className="flex items-center justify-between py-1.5">
+              <div key={d.id} className="row-split py-1.5">
                 <div className="min-w-0 flex-1">
                   <span className="text-ink text-xs font-medium truncate">{d.description.replace(/^Dividend\s*[—-]\s*/, '')}</span>
                   <div className="text-2xs text-gray-600">{d.incomeDate}</div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 ml-2">
                   <span className="text-neutral text-xs font-mono font-semibold">{maskText(fmtINR(d.amount))}</span>
-                  <button aria-label="Delete" onClick={() => del(d.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                  <button aria-label="Delete" onClick={() => del(d.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                 </div>
               </div>
             ))}

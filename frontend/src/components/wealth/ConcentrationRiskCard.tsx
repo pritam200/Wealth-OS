@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from 'react';
 import { ShieldAlert, ChevronDown, ChevronUp, Scissors } from 'lucide-react';
 import { rebalancingApi } from '../../api/rebalancing';
 import type { RebalancingSuggestionsResponse, TrimSuggestion } from '../../api/rebalancing';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -23,7 +23,7 @@ function TrimSuggestionRow({ s }: { s: TrimSuggestion }) {
     <div className="border border-surface-border/40 rounded-lg p-2.5">
       <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between gap-2 text-left">
         <div className="flex items-center gap-2 min-w-0">
-          <Scissors size={12} className="text-gold shrink-0" />
+          <Scissors size={16} className="text-gold shrink-0" />
           <div className="min-w-0">
             <span className="text-ink text-xs font-semibold">{s.symbol}</span>
             <span className="text-gray-500 text-2xs ml-1.5">
@@ -31,7 +31,7 @@ function TrimSuggestionRow({ s }: { s: TrimSuggestion }) {
             </span>
           </div>
         </div>
-        {open ? <ChevronUp size={12} className="text-gray-500 shrink-0" /> : <ChevronDown size={12} className="text-gray-500 shrink-0" />}
+        {open ? <ChevronUp size={16} className="text-gray-500 shrink-0" /> : <ChevronDown size={16} className="text-gray-500 shrink-0" />}
       </button>
 
       {open && (
@@ -78,7 +78,7 @@ export function ConcentrationRiskCard() {
   return (
     <div className="card">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-gold"><ShieldAlert size={15} /></div>
+        <div className="icon-badge-gold"><ShieldAlert size={16} /></div>
         <div>
           <h3 className="font-bold text-ink text-sm">Concentration Risk</h3>
           <p className="text-gray-500 text-2xs">Your current allocation, flagged against portfolio-construction guidelines — not a target rebalance</p>

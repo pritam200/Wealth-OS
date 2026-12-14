@@ -54,14 +54,15 @@ public class SpendAggregator {
     private final ExpenseRepository expenseRepository;
 
     private static final java.util.regex.Pattern NOT_CARD_SPEND = java.util.regex.Pattern.compile(
-        "(?i)\\b(atm|cash\\s+withdrawal|rent|uncategorized spend)\\b");
+        "(?i)\\b(atm|cash\\s+withdrawal|rent)\\b");
 
-    /** Whether a card could have been used for this spend; cash, rent and payee-less rows could not. */
+    /** Whether a card could have been used for this spend; cash withdrawals and rent cannot earn card rewards. */
     static boolean cardAddressable(Expense e) {
         String merchant = e.getMerchant() == null ? "" : e.getMerchant().trim();
+        String method = e.getPaymentMethod() == null ? "" : e.getPaymentMethod().trim();
+        if ("ATM".equalsIgnoreCase(method) || "CASH".equalsIgnoreCase(method)) return false;
         String text = merchant + " " + (e.getDescription() == null ? "" : e.getDescription());
-        if (NOT_CARD_SPEND.matcher(text).find()) return false;
-        return !(merchant.isEmpty() && e.getCategory() == ExpenseCategory.UNCATEGORIZED);
+        return !NOT_CARD_SPEND.matcher(text).find();
     }
 
     public SpendProfile aggregate(Long userId) {

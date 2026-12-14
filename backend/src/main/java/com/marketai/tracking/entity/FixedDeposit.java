@@ -8,7 +8,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "fixed_deposits")
+@Table(name = "fixed_deposits", indexes = {
+    @Index(name = "idx_fixed_dep_user_status", columnList = "user_id, status")
+})
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class FixedDeposit {
 

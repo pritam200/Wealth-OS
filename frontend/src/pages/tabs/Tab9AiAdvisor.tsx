@@ -8,14 +8,18 @@ import { AnalystPanel } from '../../components/market/AnalystPanel';
 import { RedeemedInvestments } from '../../components/wealth/RedeemedInvestments';
 import { AdvisorChat } from '../../components/advisor/AdvisorChat';
 import { StatTile } from '../../components/shared/StatTile';
-import { useMaskedText } from '../../components/shared/Amount';
+import { LoadFailure } from '../../components/shared/LoadFailure';
+import { useMaskedText } from '../../hooks/useMasked';
 import { portfolioApi } from '../../api/portfolio';
 import { recommendationApi, recommendationMfApi, isInsufficient, modelCallRecord, type ModelExecution } from '../../api/analyst';
 import type { NextAction, MfNextAction } from '../../api/analyst';
 import { aiApi } from '../../api/ai';
+import { AiProvenance } from '../../components/ai/AiProvenance';
 import { ResearchSection } from '../../components/research/ResearchPanel';
 import { marketApi } from '../../api/market';
 import type { PortfolioSummary, HoldingDto, AiResponse, MarketOverview } from '../../types';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { clickable } from '../../components/shared/clickable';
 
 const fmtPrice = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
@@ -135,8 +139,10 @@ export function Tab9AiAdvisor() {
   const [summary, setSummary] = useState<PortfolioSummary | null>(null);
   const [actions, setActions] = useState<Action[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [aiReview, setAiReview] = useState<AiResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
   const [market, setMarket] = useState<MarketOverview | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   // Bumped per symbol when its research completes, so the analyst panel above it reloads.
@@ -144,6 +150,7 @@ export function Tab9AiAdvisor() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadFailed(false);
     try {
       // Every portfolio, not just the largest — a holding in a second portfolio row still needs advice.
       const { data: sum } = await portfolioApi.getCombinedSummary();
@@ -166,7 +173,7 @@ export function Tab9AiAdvisor() {
       };
       acts.sort((a, b) => rank[a.kind] - rank[b.kind]);
       setActions(acts);
-    } catch {} finally { setLoading(false); }
+    } catch { setLoadFailed(true); } finally { setLoading(false); }
     marketApi.getOverview().then(r => setMarket(r.data)).catch(() => {});
   }, []);
 
@@ -175,8 +182,11 @@ export function Tab9AiAdvisor() {
   const runAiReview = async () => {
     if (!summary) return;
     setAiLoading(true);
+    setAiError(null);
     try { const { data } = await aiApi.portfolioReview(summary.portfolioId); setAiReview(data); }
-    catch {} finally { setAiLoading(false); }
+    catch (err: any) {
+      setAiError(err?.response?.data?.message || 'AI review service is currently unavailable. Please verify your configured AI provider and try again.');
+    } finally { setAiLoading(false); }
   };
 
   const counts = actions.reduce((m, a) => { m[a.kind] = (m[a.kind] ?? 0) + 1; return m; }, {} as Record<string, number>);
@@ -191,17 +201,9 @@ export function Tab9AiAdvisor() {
   return (
     <div className="space-y-5">
       <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-            <Brain size={20} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">AI Advisor</h2>
-            <p className="text-gray-500 text-xs">Research each holding — the verdict, the full analysis behind it, and an AI review of the portfolio</p>
-          </div>
-        </div>
+        <PageHeader art="ai" Icon={Brain} title="AI Advisor" subtitle="Research each holding — the verdict, the full analysis behind it, and an AI review of the portfolio" />
         <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-sm">
-          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Refresh
+          <RefreshCw size={20} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
       </div>
 
@@ -224,9 +226,11 @@ export function Tab9AiAdvisor() {
 
       {loading ? (
         <div className="card h-40 flex items-center justify-center text-gray-500"><Loader2 className="animate-spin mr-2" size={16} /> Analysing your portfolio…</div>
+      ) : loadFailed ? (
+        <LoadFailure what="your portfolio analysis" onRetry={load} />
       ) : !summary || !actions.length ? (
         <div className="card text-center py-12 text-gray-500">
-          <Brain size={28} className="mx-auto mb-3 opacity-20" />
+          <Brain size={24} className="mx-auto mb-3 opacity-20" />
           <p className="text-sm">No holdings to analyse yet.</p>
           <p className="text-xs mt-1">Add stocks &amp; mutual funds, then come back for daily actions.</p>
         </div>
@@ -245,14 +249,14 @@ export function Tab9AiAdvisor() {
 
           {/* AI review */}
           <div className="card-elevated">
-            <div className="flex items-center justify-between mb-3">
+            <div className="row-split mb-3">
               <div className="flex items-center gap-2.5">
-                <div className="icon-badge-brand"><Sparkles size={15} /></div>
+                <div className="icon-badge-brand"><Sparkles size={16} /></div>
                 <h3 className="font-bold text-ink text-sm">AI Portfolio Review</h3>
               </div>
               {!aiReview && (
                 <button onClick={runAiReview} disabled={aiLoading} className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5">
-                  {aiLoading ? <><Loader2 size={12} className="animate-spin" /> Thinking…</> : <><Brain size={12} /> Generate</>}
+                  {aiLoading ? <><Loader2 size={16} className="animate-spin" /> Thinking…</> : <><Brain size={16} /> Generate</>}
                 </button>
               )}
             </div>
@@ -271,7 +275,10 @@ export function Tab9AiAdvisor() {
                     <ul className="space-y-1">{aiReview.opportunities.map((r, i) => <li key={i} className="text-xs text-gray-400 flex gap-1.5"><span className="text-bull">▸</span>{r}</li>)}</ul>
                   </div>
                 )}
+                <AiProvenance data={aiReview} />
               </div>
+            ) : aiError ? (
+              <div className="rounded-lg border border-bear/30 bg-bear/5 p-3 text-xs text-bear">{aiError}</div>
             ) : (
               <p className="text-xs text-gray-600">Generate an AI-written review of your whole portfolio — strengths, risks and opportunities.</p>
             )}
@@ -279,7 +286,7 @@ export function Tab9AiAdvisor() {
 
           {/* Per-holding actions */}
           <div>
-            <h3 className="section-title"><div className="icon-badge-bull"><ShieldCheck size={15} /></div> Verdict for each holding</h3>
+            <h3 className="section-title"><div className="icon-badge-bull"><ShieldCheck size={16} /></div> Verdict for each holding</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {actions.map(a => {
                 const meta = ACTION_META[a.kind] ?? ACTION_META.HOLD;
@@ -288,14 +295,14 @@ export function Tab9AiAdvisor() {
                 const open = expanded === a.holding.id;
                 return (
                   <div key={a.holding.id} className={`card py-3 ${open ? 'md:col-span-2' : ''}`}>
-                    <div className="cursor-pointer" onClick={() => setExpanded(open ? null : a.holding.id)}>
+                    <div className="cursor-pointer" {...clickable(() => setExpanded(open ? null : a.holding.id), open)}>
                       <div className="flex items-start justify-between mb-1.5">
                         <div className="min-w-0">
                           <div className="font-mono text-ink text-sm font-semibold">{a.holding.symbol.replace('.NS', '').replace('.MF', '')}</div>
                           <div className="text-2xs text-gray-600 truncate max-w-[180px]">{a.holding.name}</div>
                         </div>
                         <span className={`text-2xs font-semibold px-2 py-0.5 rounded border flex items-center gap-1 shrink-0 ${meta.cls}`}>
-                          <Icon size={11} /> {meta.label}
+                          <Icon size={16} /> {meta.label}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 mb-1.5 text-2xs flex-wrap">
@@ -328,7 +335,7 @@ export function Tab9AiAdvisor() {
                       <p className="text-xs text-gray-400 leading-snug"><span className="text-ink font-medium">{a.headline}.</span> {a.reason}</p>
                       {a.taxImpact && <p className="text-2xs text-neutral/90 mt-1">{a.taxImpact}</p>}
                       <div className="text-2xs text-brand mt-1.5 flex items-center gap-1">
-                        {open ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+                        {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                         {open ? 'Hide full analysis' : isStock ? 'Why? Full analysis and research' : 'Fund research'}
                       </div>
                     </div>

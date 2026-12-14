@@ -1,22 +1,43 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { Amount, MaskedSentence } from '../components/shared/Amount';
-import { TrendingUp, PieChart, ArrowRight, Wallet, Landmark, ShieldCheck, Target, Receipt, CreditCard, Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import { TrendingUp, PieChart, ArrowRight, Wallet, Landmark, ShieldCheck, Target, Receipt, CreditCard, Eye, EyeOff, AlertTriangle, RefreshCw, LayoutDashboard } from 'lucide-react';
 import { portfolioApi } from '../api/portfolio';
 import type { IntegrityReport } from '../api/portfolio';
 import { trackingApi } from '../api/tracking';
 import type { TrackingSummary } from '../api/tracking';
 import { wealthApi } from '../api/wealth';
 import type { PortfolioContext } from '../api/wealth';
-import { reconciliationApi } from '../api/reconciliation';
 import type { ReconciliationIssue } from '../api/reconciliation';
 import type { PortfolioSummary } from '../types';
 import { NetWorthBar } from './tabs/Tab7RiskMatrix';
 import { usePrivacyStore } from '../store/privacyStore';
 import { LoadFailure } from '../components/shared/LoadFailure';
+import { PageHeader } from '../components/shared/PageHeader';
+import { SectionHeader } from '../components/shared/SectionHeader';
+import { Skeleton } from '../components/shared/Skeleton';
+import { SectionNav } from '../components/shared/SectionNav';
+import { PAGE_ANCHORS } from '../navigation/anchors';
+import { Button } from '../components/shared/Button';
+import { StatGrid, StatTile } from '../components/shared/StatTile';
+import { cx } from '../components/shared/cx';
+import type { Tone } from '../components/shared/cx';
 import { formatINR } from '../utils/currency';
 import { cardApi } from '../api/card';
-import type { CardResponse } from '../api/card';
 import { DetectedCardsPrompt } from '../components/wealth/DetectedCardsPrompt';
+import { expenseApi } from '../api/expense';
+import { incomeApi } from '../api/income';
+import { netWorthApi } from '../api/planning';
+import { scheduledInvestmentsApi } from '../api/scheduledInvestments';
+import { chargesApi } from '../api/charges';
+import { useLoad } from './dashboard/useLoad';
+import { useCachedQuery } from '../data/useCachedQuery';
+import { Q } from '../data/queries';
+import { cardDues, readChargesSummary } from './dashboard/dashboardData';
+import {
+  AlertsCard, BankingChargesCard, CardBenefitsCard, CashFlowCard, InsightsCard, KpiRow, PerformanceCard,
+  RecentTransactionsCard, UpcomingSipsCard,
+} from './dashboard/widgets';
+import type { CashFlowData, RecentData } from './dashboard/widgets';
 
 const ISSUE_LABELS: Record<string, string> = {
   UNVERIFIABLE_NAME: 'Unverified name',
@@ -56,7 +77,7 @@ function IntegrityBanner({ report, onMerged }: { report: IntegrityReport; onMerg
   return (
     <div className="card border border-bear/30 bg-bear/5">
       <div className="flex items-start gap-3">
-        <AlertTriangle size={18} className="text-bear shrink-0 mt-0.5" />
+        <AlertTriangle size={20} className="text-bear shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-3 flex-wrap mb-1">
             <p className="text-sm font-semibold text-bear">
@@ -93,10 +114,9 @@ function IntegrityBanner({ report, onMerged }: { report: IntegrityReport; onMerg
 /* Cards found in statement or payment emails but not saved yet — the same prompt as on Cards &
    Rewards, here so a new card is noticed without opening that tab. */
 function NewCardsBanner() {
-  const [cards, setCards] = useState<CardResponse[]>([]);
-  const [key, setKey] = useState(0);
-  useEffect(() => { cardApi.list().then(r => setCards(r.data)).catch(() => setCards([])); }, [key]);
-  return <DetectedCardsPrompt cards={cards} onChanged={() => setKey(k => k + 1)} />;
+  const cards = useCachedQuery('/api/cards', () => cardApi.list().then(r => r.data));
+  if (cards.error !== null) return <LoadFailure what="credit card suggestions" onRetry={() => { void cards.reload(); }} />;
+  return <DetectedCardsPrompt cards={cards.data ?? []} onChanged={() => { void cards.reload(); }} />;
 }
 
 /* FD/RD/net-worth issues from the generalized reconciliation layer — same "flag it, never
@@ -108,7 +128,7 @@ function ReconciliationBanner({ issues, onOpen }: { issues: ReconciliationIssue[
   return (
     <div className="card border border-neutral/30 bg-neutral/5">
       <div className="flex items-start gap-3">
-        <AlertTriangle size={18} className="text-neutral shrink-0 mt-0.5" />
+        <AlertTriangle size={20} className="text-neutral shrink-0 mt-0.5" />
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-neutral mb-1.5">
             {issues.length} reconciliation issue{issues.length !== 1 ? 's' : ''} found
@@ -139,100 +159,138 @@ function ReconciliationBanner({ issues, onOpen }: { issues: ReconciliationIssue[
 // screen as two different-looking numbers. Both now use the shared whole-rupee formatter.
 const fmtINR = formatINR;
 
-interface LinkCard { id: number; label: string; desc: string; Icon: typeof TrendingUp; tone: string }
+interface LinkCard { id: number; label: string; desc: string; Icon: typeof TrendingUp; tone: Tone }
 
+// Each tile wears its module's hue, matching the sidebar and that page's own hero.
 const LINK_CARDS: LinkCard[] = [
-  { id: 13, label: 'Stocks',         desc: 'Holdings, BUY/SELL/HOLD signals & technicals', Icon: TrendingUp,  tone: 'bg-brand/10 border border-brand/25 text-brand-light' },
-  { id: 6,  label: 'Mutual Funds',   desc: 'SIP guidance, redemptions & benchmarks',       Icon: PieChart,    tone: 'bg-bull/10 border border-bull/25 text-bull' },
-  { id: 7,  label: 'Wealth Tools',   desc: 'FDs, loans, other assets & calculators',       Icon: Landmark,    tone: 'bg-bull/10 border border-bull/25 text-bull' },
-  { id: 12, label: 'Planning',       desc: 'Goals, reminders & tax view',                  Icon: Target,      tone: 'bg-neutral/10 border border-neutral/25 text-neutral' },
-  { id: 10, label: 'Income & Expenses', desc: 'Cash flow and monthly spend',               Icon: Receipt,     tone: 'bg-brand/10 border border-brand/25 text-brand-light' },
-  { id: 11, label: 'Cards & Rewards',   desc: 'Credit cards and benefit tracking',         Icon: CreditCard,  tone: 'bg-neutral/10 border border-neutral/25 text-neutral' },
+  { id: 13, label: 'Stocks',            desc: 'Holdings, BUY/SELL/HOLD signals & technicals', Icon: TrendingUp, tone: 'blue' },
+  { id: 6,  label: 'Mutual Funds',      desc: 'SIP guidance, redemptions & benchmarks',       Icon: PieChart,   tone: 'violet' },
+  { id: 8,  label: 'Wealth Tools',      desc: 'FDs, loans, other assets & calculators',       Icon: Landmark,   tone: 'teal' },
+  { id: 12, label: 'Planning',          desc: 'Goals, reminders & tax view',                  Icon: Target,     tone: 'orange' },
+  { id: 10, label: 'Income & Expenses', desc: 'Cash flow and monthly spend',                  Icon: Receipt,    tone: 'green' },
+  { id: 11, label: 'Cards & Rewards',   desc: 'Credit cards and benefit tracking',            Icon: CreditCard, tone: 'amber' },
 ];
+
+/** First-ever load only: the same shape as the page (hero + KPI row + two cards), so nothing jumps when data lands. */
+function DashboardSkeleton() {
+  return (
+    <div className="space-y-6" role="status" aria-busy="true" aria-label="Loading dashboard">
+      <div className="flex items-center gap-3">
+        <Skeleton className="w-11 h-11 rounded-xl2" />
+        <div className="space-y-2"><Skeleton className="h-5 w-40" /><Skeleton className="h-3 w-64 max-w-full" /></div>
+      </div>
+      <Skeleton className="h-40 rounded-card" />
+      <div className="flex gap-3 overflow-hidden">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-[88px] flex-1 min-w-[11rem] rounded-card" />)}</div>
+      <div className="grid gap-4 md:grid-cols-2"><Skeleton className="h-64 rounded-card" /><Skeleton className="h-64 rounded-card" /></div>
+    </div>
+  );
+}
 
 // Landing page — net worth + allocation + quick links only, no recommendations of its own.
 // Tab switching in this app is local state (see App.tsx AppShell), not routed — so navigation
 // out of this page goes through the same onNavigate(tabId) callback the sidebar uses.
 export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => void }) {
-  const [summary, setSummary] = useState<TrackingSummary | null>(null);
-  const [wealth, setWealth] = useState<PortfolioContext | null>(null);
-  const [holdingCount, setHoldingCount] = useState(0);
-  const [integrityReport, setIntegrityReport] = useState<IntegrityReport | null>(null);
-  const [allIssues, setAllIssues] = useState<ReconciliationIssue[]>([]);
-  const [integrityFailed, setIntegrityFailed] = useState(false);
-  const [reconFailed, setReconFailed] = useState(false);
+  // Headline numbers: one cached query, so a revisit paints the last figures at once and refreshes behind them.
+  const core = useCachedQuery('dashboard:core', async () => {
+    const [{ data: summary }, { data: portfolios }, { data: wealth }] = await Promise.all([
+      trackingApi.getSummary(), portfolioApi.list(), wealthApi.getSummary(),
+    ]);
+    let partial = false;
+    let summaries: PortfolioSummary[] = [];
+    if (portfolios.length) {
+      summaries = (await Promise.all(
+        portfolios.map(p => portfolioApi.getSummary(p.id).then(r => r.data).catch(() => { partial = true; return null; }))
+      )).filter(Boolean) as PortfolioSummary[];
+    }
+    return { summary, wealth, summaries, partial };
+  });
+  // A failed check is reported as such, never as "no issues".
+  const integrity = useCachedQuery(Q.integrity.key, Q.integrity.fetch);
+  const recon = useCachedQuery(Q.reconciliation.key, Q.reconciliation.fetch);
+  const summary: TrackingSummary | null = core.data?.summary ?? null;
+  const wealth: PortfolioContext | null = core.data?.wealth ?? null;
+  const summaries = core.data?.summaries ?? [];
+  const holdingCount = summaries.flatMap(s => s.holdings ?? []).length;
+  const partialHoldingsFailed = core.data?.partial ?? false;
+  const integrityReport: IntegrityReport | null = integrity.data;
+  const integrityFailed = integrity.error !== null;
+  const reconFailed = recon.error !== null;
+  const allIssues: ReconciliationIssue[] = recon.data?.issues ?? [];
+  // Portfolio-domain issues surface via the integrity banner (with its own merge action) when it
+  // loaded; if it didn't, they are shown with the rest instead of being dropped.
   const otherIssues = integrityFailed ? allIssues : allIssues.filter(i => i.domain !== 'PORTFOLIO');
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  // Shared with the Topbar's eye toggle — one privacy switch controls every screen,
-  // not a page-local one that resets when you navigate away.
+  // Without this the hero rendered ₹0 as a statement of fact, under copy inviting the user to
+  // "add holdings" — when the real situation is that we could not reach the server.
+  const failed = core.error !== null;
+  const loading = core.isLoading;
+  // Shared with the Topbar's eye toggle — one privacy switch controls every screen.
   const masked = usePrivacyStore(s => s.masked);
   const toggleMasked = usePrivacyStore(s => s.toggle);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [{ data: trackingSummary }, { data: portfolios }, { data: wealthSummary }] = await Promise.all([
-        trackingApi.getSummary(),
-        portfolioApi.list(),
-        wealthApi.getSummary(),
-      ]);
-      setSummary(trackingSummary);
-      setWealth(wealthSummary);
-      setFailed(false);
-      // A failed check is reported as such — never as "no issues".
-      portfolioApi.integrityCheck().then(r => { setIntegrityReport(r.data); setIntegrityFailed(false); })
-        .catch(() => setIntegrityFailed(true));
-      // Portfolio-domain issues surface via the integrity banner above (with its own merge
-      // action) when it loaded; if it didn't, they are shown here instead of being dropped.
-      reconciliationApi.getReport()
-        .then(r => { setReconFailed(false); setAllIssues(r.data.issues); })
-        .catch(() => setReconFailed(true));
-      if (portfolios.length) {
-        const summaries = (await Promise.all(
-          portfolios.map(p => portfolioApi.getSummary(p.id).then(r => r.data).catch(() => null))
-        )).filter(Boolean) as PortfolioSummary[];
-        setHoldingCount(summaries.flatMap(s => s.holdings ?? []).length);
-      }
-    } catch {
-      // Without this the hero rendered ₹0 as a statement of fact, under copy inviting the user to
-      // "add holdings" — when the real situation is that we could not reach the server.
-      setFailed(true);
-    } finally { setLoading(false); }
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
+  const reloadCore = core.reload;
+  const reloadIntegrity = integrity.reload;
+  const reloadRecon = recon.reload;
+  const load = useCallback(() => { void Promise.all([reloadCore(), reloadIntegrity(), reloadRecon()]); }, [reloadCore, reloadIntegrity, reloadRecon]);
 
   const netWorth = wealth?.netWorth ?? 0;
 
-  if (loading) return (
-    <div className="space-y-4">
-      <div className="h-32 animate-pulse bg-surface-hover rounded-2xl" />
-      <div className="grid grid-cols-3 gap-4">{[0, 1, 2].map(i => <div key={i} className="h-24 animate-pulse bg-surface-hover rounded-2xl" />)}</div>
-    </div>
-  );
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const prev = month === 1 ? { y: year - 1, m: 12 } : { y: year, m: month - 1 };
+  const stamp = `${year}-${month}`;
+  const cashFlow = useLoad<CashFlowData>(`dashboard:cashflow:${stamp}`, async () => {
+    const [income, expenses] = await Promise.all([incomeApi.summary(year, month), expenseApi.summary(year, month)]);
+    return { income: income.data, expenses: expenses.data };
+  });
+  const series = useLoad('dashboard:networth-series', () => netWorthApi.series().then(r => r.data));
+  const sips = useLoad('dashboard:sips', () => scheduledInvestmentsApi.listAll().then(r => r.data));
+  const recent = useLoad<RecentData>(`dashboard:recent:${stamp}`, async () => {
+    const [e1, e2, i1, i2] = await Promise.all([
+      expenseApi.list(year, month), expenseApi.list(prev.y, prev.m), incomeApi.list(year, month), incomeApi.list(prev.y, prev.m),
+    ]);
+    return { expenses: [...e1.data, ...e2.data], incomes: [...i1.data, ...i2.data] };
+  });
+  const charges = useLoad<unknown>(`dashboard:charges:${year}`, () => chargesApi.summary(year).then(r => r.data));
+  const cards = useLoad('/api/cards', () => cardApi.list().then(r => r.data));
+  const insights = useLoad(Q.todaysActions.key, Q.todaysActions.fetch);
+  const monthLabel = now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
+  const flaggedCharges = readChargesSummary(charges.data)?.flagged ?? 0;
+
+  if (loading) return <DashboardSkeleton />;
 
   return (
     <div className="space-y-6">
+      <PageHeader art="dashboard"
+        Icon={LayoutDashboard}
+        title="Dashboard"
+        subtitle="Your net worth, what needs attention, and a shortcut to every module"
+        actions={<Button size="sm" Icon={RefreshCw} onClick={load}>Refresh</Button>}
+      />
       {integrityReport && <IntegrityBanner report={integrityReport} onMerged={load} />}
       <NewCardsBanner />
       {reconFailed
         ? <LoadFailure what="the data-integrity checks" onRetry={load} />
         : <ReconciliationBanner issues={otherIssues} onOpen={onNavigate ? () => onNavigate(22) : undefined} />}
+      {partialHoldingsFailed && <LoadFailure what="some of your portfolio holdings" onRetry={load} />}
+      <SectionNav items={PAGE_ANCHORS[0]} />
       {/* ── Hero ── */}
-      <div className="card-elevated flex flex-wrap items-center justify-between gap-6">
+      <div id="dash-networth" className="scroll-mt-anchor card-hero grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center">
         <div>
-          <div className="flex items-center gap-2 text-2xs text-gray-500 uppercase tracking-widest font-semibold mb-2">
-            <ShieldCheck size={13} className="text-bull" /> Your net worth today
+          <div className="flex items-center gap-2 stat-label mb-2">
+            <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/20" aria-hidden><ShieldCheck size={16} /></span>
+            Your net worth today
           </div>
           <div className="flex items-center gap-3">
             <div className="stat-value-hero">{failed ? '—' : masked ? '••••••' : fmtINR(netWorth)}</div>
-            <button onClick={toggleMasked} title={masked ? 'Show net worth' : 'Hide net worth'}
+            <button onClick={toggleMasked}
+              aria-label={masked ? 'Show net worth' : 'Hide net worth'}
+              title={masked ? 'Show net worth' : 'Hide net worth'}
               className="btn-icon shrink-0">
-              {masked ? <Eye size={16} /> : <EyeOff size={16} />}
+              {masked ? <Eye size={20} aria-hidden /> : <EyeOff size={20} aria-hidden />}
             </button>
           </div>
-          <p className="text-xs text-gray-500 mt-1.5">
+          <p className="text-xs text-white/90 mt-2">
             {failed
               ? 'Your figures could not be loaded — this is a connection problem, not an empty portfolio.'
               : holdingCount > 0
@@ -240,33 +298,69 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
               : 'Add holdings under My Wealth to see your full picture here.'}
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="icon-badge-brand w-11 h-11 rounded-2xl"><Wallet size={20} /></div>
-        </div>
+        {!failed && wealth && (
+          <StatGrid cols={3} className="!grid-cols-1 min-[520px]:!grid-cols-3">
+            <StatTile label="Total assets" value={fmtINR(wealth.totalAssets)} Icon={Wallet} tone="teal" />
+            <StatTile label="Liabilities" value={fmtINR(wealth.totalLiabilities ?? wealth.loansOutstanding)} Icon={CreditCard} tone="rose" />
+            <StatTile label="Holdings tracked" value={String(holdingCount)} Icon={TrendingUp} tone="green" sensitive={false} />
+          </StatGrid>
+        )}
+      </div>
+
+      {failed || !wealth ? null : <KpiRow wealth={wealth} summaries={summaries} onNavigate={onNavigate} />}
+
+      <div id="dash-cashflow" className="scroll-mt-anchor grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        <CashFlowCard state={cashFlow} monthLabel={monthLabel} onNavigate={onNavigate} />
+        <PerformanceCard state={series} onNavigate={onNavigate} />
       </div>
 
       {failed
         ? <LoadFailure what="your net worth and holdings" onRetry={load} />
         : <NetWorthBar wealth={wealth} emi={summary?.totalMonthlyEmi ?? 0} />}
 
+      <div id="dash-upcoming" className="scroll-mt-anchor grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        <UpcomingSipsCard state={sips} onNavigate={onNavigate} />
+        <RecentTransactionsCard state={recent} onNavigate={onNavigate} />
+      </div>
+
+      <div id="dash-charges" className="scroll-mt-anchor grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        <BankingChargesCard state={charges} onNavigate={onNavigate} />
+        <CardBenefitsCard state={cards} onNavigate={onNavigate} />
+      </div>
+
+      <div id="dash-alerts" className="scroll-mt-anchor grid gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,24rem),1fr))]">
+        <AlertsCard
+          dues={cardDues(cards.data ?? [], now)}
+          flaggedCharges={flaggedCharges}
+          reconciliationIssues={otherIssues.length}
+          integrityIssues={integrityReport?.issueCount ?? 0}
+          stalePrices={wealth?.holdingsStale ?? 0}
+          loading={cards.loading}
+          unchecked={[
+            ...(cards.error !== null ? [{ label: 'card due dates', retry: cards.reload }] : []),
+            ...(charges.error !== null && charges.error !== 404 ? [{ label: 'banking charge flags', retry: charges.reload }] : []),
+          ]}
+          onNavigate={onNavigate}
+        />
+        <InsightsCard state={insights} onNavigate={onNavigate} />
+      </div>
+
       {/* ── Quick links — every module one tap away, no recommendation content duplicated here ── */}
-      <div>
-        <h3 className="text-ink font-semibold text-sm mb-3">Jump to</h3>
+      <section id="dash-modules" aria-labelledby="jump-to" className="scroll-mt-anchor">
+        <SectionHeader title={<span id="jump-to">Jump to</span>} description="Every module is one click away" />
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {LINK_CARDS.map(({ id, label, desc, Icon, tone }) => (
-            <button key={id} onClick={() => onNavigate(id)} className="card text-left group">
+            <button key={id} onClick={() => onNavigate(id)} className={cx('card card-interactive card-accent text-left group', `tone-${tone}`)}>
               <div className="flex items-center justify-between mb-3">
-                <div className={`w-9 h-9 rounded-xl ${tone} flex items-center justify-center shrink-0`}>
-                  <Icon size={16} />
-                </div>
-                <ArrowRight size={14} className="text-gray-600 group-hover:text-brand-light group-hover:translate-x-0.5 transition-all" />
+                <span className="chip-icon chip-icon-lg transition-transform duration-200 group-hover:scale-105" aria-hidden><Icon size={20} /></span>
+                <ArrowRight size={16} aria-hidden className="text-gray-600 group-hover:text-tone-ink group-hover:translate-x-0.5 transition-all" />
               </div>
               <div className="font-semibold text-ink text-sm mb-0.5">{label}</div>
               <p className="text-xs text-gray-500">{desc}</p>
             </button>
           ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

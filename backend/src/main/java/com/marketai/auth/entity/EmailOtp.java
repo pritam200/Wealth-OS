@@ -16,7 +16,9 @@ import java.time.Instant;
  * {@code verify-otp} — POSTing straight to {@code /register} is not a bypass.
  */
 @Entity
-@Table(name = "email_otps")
+@Table(name = "email_otps", indexes = {
+    @Index(name = "idx_email_otp_email", columnList = "email")
+})
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class EmailOtp {
 

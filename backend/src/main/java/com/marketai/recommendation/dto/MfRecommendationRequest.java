@@ -23,4 +23,19 @@ public class MfRecommendationRequest {
     // ACTIVE | PAUSED (a recorded SIP), INFERRED (monthly purchases in the ledger), NONE (lump sum).
     private String sipStatus;
     private BigDecimal sipAmount;
+
+    /** Set on the server when evaluating per-lot tax/exit-load eligibility. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Long userId;
+    private java.util.List<LotSummary> lots;
+
+    @Data
+    @lombok.NoArgsConstructor
+    @lombok.AllArgsConstructor
+    public static class LotSummary {
+        private LocalDate purchaseDate;
+        private boolean acquisitionDateUnknown;
+        private BigDecimal remainingUnits;
+        private BigDecimal costPerUnit;
+    }
 }

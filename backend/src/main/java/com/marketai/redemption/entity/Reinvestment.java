@@ -8,7 +8,9 @@ import java.time.LocalDate;
 
 /** One tranche of redeployed cash from an MfRedemption — e.g. "invested ₹40,000 now". */
 @Entity
-@Table(name = "reinvestments")
+@Table(name = "reinvestments", indexes = {
+    @Index(name = "idx_reinv_redemption", columnList = "redemption_id")
+})
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
 public class Reinvestment {
 
@@ -27,6 +29,10 @@ public class Reinvestment {
 
     private LocalDate date;
     private String targetFund;
+
+    /** Links this tranche to the BUY transaction in the portfolio ledger so switches/redeployments never double count. */
+    @Column(name = "transaction_id")
+    private Long transactionId;
 
     @Column(length = 500)
     private String note;

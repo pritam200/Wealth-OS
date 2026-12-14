@@ -186,9 +186,14 @@ public class LegacyApplyService {
         if (gross == null || gross.signum() <= 0) return Result.no("The amount is not known, so it was not added to your income.");
         boolean dividend = t.getTransactionType() == TransactionType.DIVIDEND;
         IncomeSource source = dividend ? IncomeSource.DIVIDEND : IncomeSource.INTEREST;
+        FinancialAsset divAsset = dividend && t.getAssetId() != null ? assets.findById(t.getAssetId()).orElse(null) : null;
         String who = dividend
-            ? t.getAssetId() == null ? null : assets.findById(t.getAssetId()).map(a -> a.getName() != null ? a.getName() : a.getSymbol()).orElse(null)
+            ? (divAsset != null ? (divAsset.getName() != null ? divAsset.getName() : divAsset.getSymbol()) : null)
             : institutionOf(t);
+        PortfolioService ps = portfolioService.getIfAvailable();
+        Holding divHolding = (dividend && ps != null)
+            ? ps.findDividendTarget(t.getUserId(), divAsset != null ? (divAsset.getSymbol() != null ? divAsset.getSymbol() : divAsset.getName()) : null, divAsset != null ? divAsset.getIsin() : null).orElse(null)
+            : null;
         String description = (dividend ? "Dividend" : "Interest") + (who == null ? "" : " — " + who);
         if (description.length() > 200) description = description.substring(0, 200);
         // The same credit may already have come in by email; link to that instead of booking it twice.
@@ -198,8 +203,12 @@ public class LegacyApplyService {
                 return record(t, "income:" + i.getId(), "This is already in your income records (from email), so it was linked instead of added again.");
         }
         final String desc = description;
+        final Long hId = divHolding != null ? divHolding.getId() : null;
+        final String sym = divHolding != null ? divHolding.getSymbol() : (divAsset != null ? divAsset.getSymbol() : null);
+        final String isin = divHolding != null && divHolding.getIsin() != null ? divHolding.getIsin() : (divAsset != null ? divAsset.getIsin() : null);
         Long id = isolated().execute(st -> repo.save(Income.builder().userId(t.getUserId()).description(desc).amount(gross)
             .source(source).incomeDate(t.getTransactionDate()).tds(tds)
+            .holdingId(hId).symbol(sym).isin(isin)
             .sourceFingerprint("canonical-" + t.getId())
             .note("Added from the verified ledger after you confirmed it").build()).getId());
         return record(t, "income:" + id, "Added to your income.");

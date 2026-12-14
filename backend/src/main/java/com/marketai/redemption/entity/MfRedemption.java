@@ -23,6 +23,11 @@ public class MfRedemption {
     @EqualsAndHashCode.Include
     @ToString.Include    private Long id;
 
+    @Version
+    @Column(name = "version")
+    @EqualsAndHashCode.Exclude
+    private Long version;
+
     @Column(name = "user_id", nullable = false)
     private Long userId;
 
@@ -30,6 +35,28 @@ public class MfRedemption {
     private String symbol;
 
     private String fundName;
+
+    @Column(name = "sale_transaction_id")
+    private Long saleTransactionId;
+
+    @Column(length = 60)
+    private String folio;
+
+    @Column(length = 20)
+    private String isin;
+
+    @Builder.Default
+    @Column(name = "redemption_type", length = 20)
+    private String redemptionType = "REDEMPTION"; // REDEMPTION | SWITCH_OUT
+
+    @Column(name = "switch_group", length = 120)
+    private String switchGroup;
+
+    @Column(name = "target_symbol", length = 50)
+    private String targetSymbol;
+
+    @Column(name = "payout_bank_account_id")
+    private Long payoutBankAccountId;
 
     @Column(precision = 18, scale = 4)
     private BigDecimal unitsRedeemed;
@@ -73,12 +100,48 @@ public class MfRedemption {
     @Column(length = 12)
     private String status = "ACTIVE"; // ACTIVE | COMPLETED
 
+    /**
+     * Settlement status of redemption proceeds:
+     * {@code IN_PROGRESS} while units have left the fund on the AMC/RTA request date and bank
+     * proceeds are receivable; {@code SETTLED} once the bank credit arrives (and for historical
+     * rows booked directly from bank credits or CAS).
+     */
+    @Builder.Default
+    @Column(name = "proceeds_status", nullable = false, length = 20, columnDefinition = "varchar(20) default 'SETTLED' not null")
+    private String proceedsStatus = "SETTLED"; // IN_PROGRESS | SETTLED
+
+    /** {@code email_financial_events.id} of the AMC/RTA redemption confirmation that booked this receivable. */
+    @Column(name = "request_event_id")
+    private Long requestEventId;
+
+    /** Estimated proceeds at request-date applicable NAV while {@code proceedsStatus = IN_PROGRESS}. */
+    @Column(name = "estimated_proceeds", precision = 18, scale = 2)
+    private BigDecimal estimatedProceeds;
+
+    /** Date the settlement bank credit landed and trued up this redemption. */
+    @Column(name = "settlement_date")
+    private LocalDate settlementDate;
+
+    /** {@code email_financial_events.id} of the bank credit that settled this receivable. */
+    @Column(name = "settlement_event_id")
+    private Long settlementEventId;
+
     @OneToMany(mappedBy = "redemption", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<Reinvestment> reinvestments = new ArrayList<>();
 
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();
+
+    public boolean isProceedsPending() {
+        return "IN_PROGRESS".equalsIgnoreCase(proceedsStatus);
+    }
+
+    public BigDecimal getPendingReceivableAmount() {
+        if (!isProceedsPending()) return BigDecimal.ZERO;
+        if (estimatedProceeds != null && estimatedProceeds.signum() > 0) return estimatedProceeds;
+        return redeemedAmount != null ? redeemedAmount : BigDecimal.ZERO;
+    }
 
     public BigDecimal getCashRemaining() {
         BigDecimal amount = redeemedAmount != null ? redeemedAmount : BigDecimal.ZERO;

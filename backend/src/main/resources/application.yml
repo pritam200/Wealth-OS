@@ -34,6 +34,14 @@ spring:
       max-lifetime: 600000
       idle-timeout: 300000
 
+  # V1 is the schema as it stood when Flyway was introduced. An existing database is stamped as V1
+  # without running it; an empty one is built from it. Later changes go in V2+ scripts.
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+    baseline-version: 1
+
   jpa:
     hibernate:
       ddl-auto: update
@@ -104,6 +112,16 @@ management:
     context-path: /
 
 app:
+  mf:
+    # Folios the user confirmed are theirs although no statement for them was imported (trailing digits).
+    # A redemption from one is booked against an assumed opening position, not closed as "not your holding".
+    own-folio-suffixes: ${MF_OWN_FOLIO_SUFFIXES:}
+    # Folios the user explicitly disowned as belonging to a family member (trailing digits, comma-separated).
+    # Treated as family accounts by holder detection, exclusions, and review re-evaluation; never booked or reopened.
+    family-folio-suffixes: ${MF_FAMILY_FOLIO_SUFFIXES:4720}
+    own-folio-reversal:
+      # One-time, idempotent startup reversal for disowned folios absent from own-folio-suffixes.
+      auto-apply: ${MF_OWN_FOLIO_REVERSAL_AUTO_APPLY:true}
   jwt:
     # No default on purpose. When unset, JwtService generates a strong random secret and
     # persists it to the gitignored gmail.env — a committed signing key would let anyone
@@ -254,6 +272,19 @@ gmail:
   # Where the backend sends the browser back to after the OAuth callback completes.
   frontend-url: ${FRONTEND_URL:http://localhost:5174}
 
+# Credit-card benefits refresh: reads each card's official bank pages/PDFs on a schedule, extracts
+# benefits with the configured model, records changes and notifies the card holder.
+# Every key has the same default in code (CardBenefitsProperties); set only what you want to change.
+cards:
+  benefits:
+    enabled: ${CARDS_BENEFITS_ENABLED:true}
+    refresh:
+      # Weekly, Sunday 03:00 IST. Daily: "0 0 3 * * *". "-" switches the timer off (manual refresh still works).
+      cron: ${CARDS_BENEFITS_REFRESH_CRON:0 0 3 * * SUN}
+      zone: ${CARDS_BENEFITS_REFRESH_ZONE:Asia/Kolkata}
+    # Fetches are refused for any host outside these domains (and their subdomains).
+    allowed-domains: hdfc.bank.in,hdfcbank.com,indusind.bank.in,idfcfirst.bank.in,idfcfirstbank.com,federalbank.co.in,icici.bank.in,icicibank.com
+
 # Canonical financial data platform (see docs/architecture/CANONICAL_DATA_PLATFORM.md).
 wealthos:
   data:
@@ -316,11 +347,10 @@ spring:
 
   jpa:
     hibernate:
-      # `update`, the same as local: there is no migration tool in this project, and schema
-      # changes have always been applied by Hibernate. `validate` against database/schema.sql
-      # refused to start, because that file predates most of the current entities. Take a
-      # backup (deploy/backup.sh) before deploying a version that changes entities.
-      ddl-auto: update
+      # Flyway owns the schema here: an entity change needs a db/migration script, and a
+      # mismatch stops startup instead of being patched silently. Take a backup
+      # (deploy/backup.sh) before deploying a version that adds a migration.
+      ddl-auto: validate
 
   data:
     redis:

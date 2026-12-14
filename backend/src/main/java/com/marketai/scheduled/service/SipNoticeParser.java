@@ -48,6 +48,24 @@ public final class SipNoticeParser {
             + "Installment\\s+Amount\\s*\\(Rs\\.?\\)\\s*:\\s*([\\d,]+(?:\\.\\d+)?)",
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
+    /**
+     * Axis Bank, a SIP just set up: "23-11-2026 … Scheme name: <fund> Amount: INR 5000.0 … Debit date: 1st of
+     * every month". The first debit is the next such day on or after the mail's date.
+     */
+    private static final Pattern AXIS_REGISTERED = Pattern.compile(
+        "(\\d{2}-\\d{2}-\\d{4}).{0,400}?initiating a Systematic Investment Plan.{0,600}?Scheme name\\s*:\\s*(.+?)\\s*"
+            + "Amount\\s*:\\s*" + AMT + ".{0,300}?Debit date\\s*:\\s*(\\d{1,2})(?:st|nd|rd|th)?\\s+of every month",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+    /**
+     * ICICI Prudential, a SIP request submitted: "Transaction Date Time 2026-10-03, 15:21 … <fund> SIP Instalment
+     * Amount ₹ 8000.0 SIP Period 360 SIP Date 2 SIP Frequency Monthly".
+     */
+    private static final Pattern ICICI_REGISTERED = Pattern.compile(
+        "Transaction\\s+Date\\s+Time\\s*(\\d{4}-\\d{2}-\\d{2}).{0,200}?Transaction\\s+Details\\s*(.+?)\\s*"
+            + "SIP\\s+Instal?l?ment\\s+Amount\\s*" + AMT + ".{0,200}?SIP\\s+Date\\s*(\\d{1,2})\\s+SIP\\s+Frequency\\s*Monthly",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
     private static final DateTimeFormatter D_MON = new DateTimeFormatterBuilder()
         .parseCaseInsensitive().appendPattern("dd-MMM-yyyy").toFormatter(Locale.ENGLISH);
     private static final DateTimeFormatter D_NUM = DateTimeFormatter.ofPattern("dd-MM-yyyy");
@@ -64,7 +82,24 @@ public final class SipNoticeParser {
         if (m.find()) return build(m.group(3), m.group(1), m.group(2));
         m = HDFC.matcher(text);
         if (m.find()) return build(m.group(2), m.group(3), m.group(1));
+        m = AXIS_REGISTERED.matcher(text);
+        if (m.find()) return registered(m.group(2), m.group(3), m.group(4), LocalDate.parse(m.group(1), D_NUM));
+        m = ICICI_REGISTERED.matcher(text);
+        if (m.find()) return registered(m.group(2), m.group(3), m.group(4), LocalDate.parse(m.group(1)));
         return Optional.empty();
+    }
+
+    /** A newly registered SIP: its first debit is the stated day of the month on or after the registration date. */
+    private static Optional<Notice> registered(String fund, String amount, String dayOfMonth, LocalDate registeredOn) {
+        try {
+            int day = Integer.parseInt(dayOfMonth);
+            if (day < 1 || day > 28) return Optional.empty();
+            LocalDate first = registeredOn.withDayOfMonth(day);
+            if (first.isBefore(registeredOn)) first = first.plusMonths(1);
+            return build(fund, amount, first.format(D_NUM));
+        } catch (NumberFormatException | DateTimeParseException e) {
+            return Optional.empty();
+        }
     }
 
     private static Optional<Notice> build(String fund, String amount, String date) {

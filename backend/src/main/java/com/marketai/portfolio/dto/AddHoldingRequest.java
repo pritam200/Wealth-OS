@@ -29,6 +29,11 @@ public class AddHoldingRequest {
     @PositiveOrZero
     private BigDecimal charges = BigDecimal.ZERO;
 
+    @PositiveOrZero
+    private BigDecimal stampDuty;
+
+    private LocalDate settlementDate;
+
     private String notes;
 
     private String broker;  // provider/AMC for MF, broker for stocks

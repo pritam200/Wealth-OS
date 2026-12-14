@@ -1,12 +1,15 @@
 import { apiClient } from './client';
 
 export type RecurringInvestmentType = 'SIP' | 'PPF' | 'NPS' | 'STOCK_SIP' | 'ETF_SIP' | 'BROKER_RECURRING';
+export type SipFrequency = 'MONTHLY' | 'WEEKLY' | 'QUARTERLY';
 
 export interface RecurringInvestmentRequest {
   type: RecurringInvestmentType;
+  frequency?: SipFrequency;
   label: string;
   linkedSymbol?: string;
   sourceAccountId?: number;
+  mandateRef?: string;
   amount: number;
   startDate?: string;
   tenureMonths?: number;
@@ -16,9 +19,11 @@ export interface RecurringInvestmentRequest {
 export interface RecurringInvestmentUpdateRequest {
   amount?: number;
   status?: 'ACTIVE' | 'PAUSED' | 'COMPLETED' | 'CANCELLED';
+  frequency?: SipFrequency;
   sourceAccountId?: number;
   linkedSymbol?: string;
   label?: string;
+  mandateRef?: string;
 }
 
 export interface InstallmentStatus {
@@ -41,11 +46,14 @@ export interface AmountChange {
 export interface RecurringInvestmentResponse {
   id: number;
   type: RecurringInvestmentType;
+  frequency?: SipFrequency;
   label: string;
   linkedSymbol: string | null;
   sourceAccountId: number | null;
+  mandateRef?: string | null;
   amount: number;
   startDate: string;
+  nextInstallmentDate?: string | null;
   tenureMonths: number | null;
   status: string;
   installments: InstallmentStatus[];

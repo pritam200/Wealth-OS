@@ -1,10 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AiProvenanceButton } from '../shared/AiProvenanceButton';
-import { Landmark, Plus, Edit2, Trash2, Calendar, Coins } from 'lucide-react';
+import { Landmark, Plus, Edit2, Trash2, Calendar, Coins, Check } from 'lucide-react';
 import { trackingApi } from '../../api/tracking';
 import type { RdRequest, RdResponse } from '../../api/tracking';
 import { StatTile } from '../shared/StatTile';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -70,13 +70,13 @@ export function RDSection({ onRefresh }: { onRefresh: () => void }) {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-brand"><Landmark size={15} /></div>
+          <div className="icon-badge-brand"><Landmark size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Recurring Deposits</h3>
           {items.length > 0 && <span className="badge-neutral">{items.length}</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add RD</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add RD</button>
       </div>
 
       {open && (
@@ -142,13 +142,13 @@ export function RDSection({ onRefresh }: { onRefresh: () => void }) {
                   {rd.status === 'CLOSED' && rd.closedDate && <div className="text-2xs text-gray-600">Closed {rd.closedDate}</div>}
                   {isRenewed && successor && <div className="text-2xs text-bull">→ Renewed into {maskText(fmtINR(successor.monthlyAmount))}/mo RD</div>}
                 </div>
-                {!isClosed && <button onClick={() => startEdit(rd)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit RD"><Edit2 size={11} /></button>}
+                {!isClosed && <button onClick={() => startEdit(rd)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit RD"><Edit2 size={20} /></button>}
                 {!isClosed && (
                   <button onClick={() => setClosingId(rd.id === closingId ? null : rd.id)}
-                    className="btn-icon text-gray-500 hover:text-bull p-0.5 text-2xs" title="Record RD closure in your tracker (no real bank action)">✓</button>
+                    className="btn-icon text-gray-500 hover:text-bull p-0.5" aria-label="Record RD closure" title="Record RD closure in your tracker (no real bank action)"><Check size={16} aria-hidden /></button>
                 )}
                 <AiProvenanceButton record={{ kind: 'rd', id: rd.id }} />
-                  <button aria-label="Delete" onClick={() => del(rd.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                  <button aria-label="Delete" onClick={() => del(rd.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
               </div>
             </div>
             <div className="h-1 bg-surface-muted rounded-full overflow-hidden">

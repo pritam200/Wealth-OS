@@ -80,6 +80,7 @@ class ZeroMissedEventsTest {
             + debit("Zomato", 900, "2026-01-12", "12-01-2026 Payment of 900.00 to Zomato failed", "FAILED") + ","
             + debit(null, 300, "2026-01-13", "13-01-2026 Unknown POS 300.00 Dr", null)
             + "],\"confidence\":0.95}");
+        // The last line states no payee: it is booked as an uncategorised outflow, not held for a question.
         when(importer.importParsedEmail(any(), any(), any(), any(), any()))
             .thenReturn(ParsedEmailImporter.ImportOutcome.IMPORTED, ParsedEmailImporter.ImportOutcome.DUPLICATE,
                 ParsedEmailImporter.ImportOutcome.IMPORTED);
@@ -131,16 +132,17 @@ class ZeroMissedEventsTest {
     }
 
     @Test
-    @DisplayName("a pending payment is held for review")
-    void pendingIsReviewed() throws Exception {
+    @DisplayName("a pending payment is recorded as informational: nothing is booked until the bank confirms it")
+    void pendingIsInformational() throws Exception {
         String text = "10-01-2026 Swiggy 1,200.00 pending";
         modelSays("{\"transactions\":[" + debit("Swiggy", 1200, "2026-01-10", text, "PENDING") + "],\"confidence\":0.95}");
 
         service.process(USER_ID, user, "alerts@hdfcbank.net", "Alert", text, MSG, null);
 
         EmailFinancialEvent e = recorded().get(0);
-        assertThat(e.getState()).isEqualTo(EventState.REQUIRES_REVIEW);
+        assertThat(e.getState()).isEqualTo(EventState.RESOLVED);
         assertThat(e.getReason()).contains("pending");
+        verify(importer, never()).importParsedEmail(any(), any(), any(), any(), any());
     }
 
     @Test

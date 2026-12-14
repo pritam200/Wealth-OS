@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { AnalystAssessment } from '../../api/analyst';
+import { ModalShell } from './Dialog';
 
 /** The reasoning behind a signal: the call, why, every factor read, and the tax view. */
 export function AssessmentModal({ name, label, cls, data, onClose }: { name: string; label: string; cls: string; data: AnalystAssessment; onClose: () => void }) {
@@ -10,15 +11,14 @@ export function AssessmentModal({ name, label, cls, data, onClose }: { name: str
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-      <div className="bg-surface rounded-xl border border-surface-border shadow-2xl w-full max-w-lg mx-4 max-h-[85vh] flex flex-col overflow-hidden"
-           onClick={e => e.stopPropagation()}>
+    <ModalShell onClose={onClose} ariaLabel={`Assessment: ${name}`} size="lg">
+      <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
         <div className="flex items-center justify-between gap-3 p-4 border-b border-surface-border">
           <div className="flex items-center gap-2 min-w-0">
             <span className={`text-2xs px-1.5 py-0.5 rounded border shrink-0 ${cls}`}>{label}</span>
             <h3 className="text-ink font-bold text-sm truncate">{name}</h3>
           </div>
-          <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={16} /></button>
+          <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={20} /></button>
         </div>
         <div className="p-4 space-y-4 overflow-y-auto text-xs">
           {data.nextActionReason && <p className="text-gray-300 leading-relaxed">{data.nextActionReason}</p>}
@@ -45,6 +45,6 @@ export function AssessmentModal({ name, label, cls, data, onClose }: { name: str
           <p className="text-2xs text-gray-600">Rule-based reading of the record and your position — not investment advice.</p>
         </div>
       </div>
-    </div>
+    </ModalShell>
   );
 }

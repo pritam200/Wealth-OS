@@ -172,4 +172,96 @@ class MfSchemeLinkServiceTest {
         assertThat(new MfSchemeLinkService(amfi, repo).linkUnlinkedHoldings()).isEqualTo(1);
         assertThat(h.getAmfiSchemeCode()).isEqualTo("101228");
     }
+
+    @Test
+    @DisplayName("Plan codes, Fund/Scheme suffixes and 'Mutual Fund' do not stop a match")
+    void registrarNoiseIsIgnored() {
+        assertThat(service.confidence("HDFC Flexi Cap Fund - Growth Option - Direct Plan (02T)",
+                "HDFC Flexi Cap Fund - Direct Plan - Growth Option")).isGreaterThanOrEqualTo(MfSchemeLinkService.MIN_CONFIDENCE);
+        assertThat(service.confidence("ICICI Pru Bluechip Scheme - Direct Plan - Growth",
+                "ICICI Prudential Bluechip Fund - Direct Plan - Growth")).isGreaterThanOrEqualTo(MfSchemeLinkService.MIN_CONFIDENCE);
+        assertThat(service.confidence("SBI Small Cap Fund - Direct Plan - Growth (G)",
+                "SBI Small Cap Fund - Direct Plan - Growth")).isGreaterThanOrEqualTo(MfSchemeLinkService.MIN_CONFIDENCE);
+    }
+
+    @Test
+    @DisplayName("Different word breaks and '&' vs 'and' still match, with the same plan and option")
+    void wordBreaksAndConnectives() {
+        assertThat(service.confidence("SBI Blue Chip Fund - Direct Plan - Growth",
+                "SBI Bluechip Fund - Direct Plan - Growth")).isGreaterThanOrEqualTo(MfSchemeLinkService.MIN_CONFIDENCE);
+        assertThat(service.confidence("Nippon India Mid and Small Cap Fund - Direct - Growth",
+                "Nippon India Mid & Small Cap Fund - Direct Plan - Growth")).isGreaterThanOrEqualTo(MfSchemeLinkService.MIN_CONFIDENCE);
+    }
+
+    @Test
+    @DisplayName("The relaxed matching never merges Direct with Regular, Growth with IDCW, or a name with no plan")
+    void relaxedMatchingStillRefusesDifferentPlans() {
+        assertThat(service.confidence("SBI Bluechip Fund - Direct Plan - Growth",
+                "SBI Blue Chip Fund - Regular Plan - Growth")).isZero();
+        assertThat(service.confidence("SBI Bluechip Fund - Direct Plan - Growth",
+                "SBI Blue Chip Fund - Direct Plan - IDCW")).isZero();
+        assertThat(service.confidence("SBI Blue Chip Fund", "SBI Blue Chip Fund - Direct Plan - Growth"))
+                .isLessThan(MfSchemeLinkService.MIN_CONFIDENCE);
+    }
+
+    private static com.marketai.amfi.dto.AmfiNavResult scheme(String code, String name, String nav) {
+        return com.marketai.amfi.dto.AmfiNavResult.builder().schemeCode(code).schemeName(name)
+            .nav(new java.math.BigDecimal(nav)).build();
+    }
+
+    private MfSchemeLinkService withAmfi(com.marketai.amfi.dto.AmfiNavResult... rows) {
+        var amfi = org.mockito.Mockito.mock(com.marketai.amfi.service.AmfiNavService.class);
+        org.mockito.Mockito.when(amfi.all()).thenReturn(List.of(rows));
+        return new MfSchemeLinkService(amfi, null);
+    }
+
+    @Test
+    @DisplayName("A name with no plan is settled by the NAV the document prints, when only one plan is near it")
+    void statedNavSettlesAnUnnamedPlan() {
+        var svc = withAmfi(
+            scheme("120591", "ICICI Prudential Small Cap Fund Direct Plan Growth", "101.38"),
+            scheme("106823", "ICICI Prudential Small Cap Fund Regular Plan Growth", "89.08"),
+            scheme("106822", "ICICI Prudential Small Cap Fund Regular Plan IDCW", "29.86"),
+            scheme("106821", "ICICI Prudential Small Cap Fund", "18.65"));
+
+        assertThat(svc.resolveSchemeCodeByFundName("ICICI Prudential Small Cap Fund - Growth")).isEmpty();
+        assertThat(svc.resolveSchemeCodeByFundName("ICICI Prudential Small Cap Fund - Growth", new java.math.BigDecimal("89.07")))
+            .contains("106823");
+        assertThat(svc.resolveSchemeCodeByFundName("ICICI Prudential Small Cap Fund - Growth", new java.math.BigDecimal("101.1")))
+            .contains("120591");
+    }
+
+    @Test
+    @DisplayName("When two plans are both near the stated NAV, nothing is guessed")
+    void statedNavNearTwoPlansStaysUnresolved() {
+        var svc = withAmfi(
+            scheme("1", "Example Growth Fund Direct Plan Growth", "10.02"),
+            scheme("2", "Example Growth Fund Regular Plan Growth", "10.00"));
+
+        assertThat(svc.resolveSchemeCodeByFundName("Example Growth Fund - Growth", new java.math.BigDecimal("10.01"))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A stated NAV never overrides a plan the name itself states")
+    void statedNavDoesNotOverrideAStatedPlan() {
+        var svc = withAmfi(scheme("106823", "ICICI Prudential Small Cap Fund Regular Plan Growth", "89.08"));
+
+        assertThat(svc.resolveSchemeCodeByFundName("ICICI Prudential Small Cap Fund - Direct Plan - Growth",
+            new java.math.BigDecimal("89.07"))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("SBI Focused Fund resolves to the Focused Fund scheme of the same plan, never to Focused Equity or the other plan")
+    void focusedFundSameWordsOnly() {
+        var svc = withAmfi(
+            scheme("119727", "SBI Focused Fund - Direct Plan - Growth", "467.90"),
+            scheme("100001", "SBI Focused Fund - Regular Plan - Growth", "420.10"),
+            scheme("100002", "SBI Focused Equity Fund - Direct Plan - Growth", "300.00"));
+
+        assertThat(svc.resolveSameScheme("SBI Focused Fund - Direct Plan - Growth")).contains("119727");
+        assertThat(svc.resolveSameScheme("SBI Focused Fund - Regular Plan - Growth")).contains("100001");
+        assertThat(svc.resolveSameScheme("SBI Focused Equity Fund - Direct Plan - Growth")).contains("100002");
+        assertThat(withAmfi(scheme("100002", "SBI Focused Equity Fund - Direct Plan - Growth", "300.00"))
+            .resolveSameScheme("SBI Focused Fund - Direct Plan - Growth")).as("a near name is never taken for the scheme").isEmpty();
+    }
 }

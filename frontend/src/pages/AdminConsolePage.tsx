@@ -3,6 +3,8 @@ import { ShieldAlert, Lock, RefreshCw } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { adminApi, adminError, setAdminEnvironment } from '../api/admin';
 import type { Me, TableInfo } from '../api/admin';
+import { useConfirm } from '../components/shared/useConfirm';
+import { ModalShell } from '../components/shared/Dialog';
 
 type Section =
   | 'dashboard' | 'emails' | 'ips' | 'data' | 'changes' | 'requests' | 'audit'
@@ -239,7 +241,7 @@ function RequestLogs() {
   return (<Card title="Admin request logs">
     <div className="flex flex-wrap gap-2">{(['ip', 'email', 'path'] as const).map(k => <input key={k} className="input" placeholder={k} value={f[k]} onChange={e => setF({ ...f, [k]: e.target.value })} />)}
       <select className="input" value={f.decision} onChange={e => setF({ ...f, decision: e.target.value })}><option value="">any decision</option><option>ALLOW</option><option>DENY</option></select>
-      <button onClick={reload}><RefreshCw size={14} /></button></div>
+      <button onClick={reload} aria-label="Reload logs" className="hit-target"><RefreshCw size={16} aria-hidden /></button></div>
     <table className="w-full"><thead><tr><th className={th}>Time</th><th className={th}>IP</th><th className={th}>User</th><th className={th}>Request</th><th className={th}>Status</th><th className={th}>Decision</th></tr></thead>
       <tbody>{data?.content.map(r => <tr key={r.id}><td className={td}>{when(r.occurredAt)}</td><td className={td}>{r.sourceIp}</td><td className={td}>{r.actorEmail}</td>
         <td className={td}>{r.method} {r.path}</td><td className={td}>{r.status} · {r.durationMs}ms</td><td className={td}>{r.decision}{r.denyReason ? ` (${r.denyReason})` : ''}</td></tr>)}</tbody></table></Card>);
@@ -294,6 +296,7 @@ function Sessions({ guard, isAdmin }: P) {
 }
 
 function Security({ guard, isAdmin }: P) {
+  const confirm = useConfirm();
   const { data, reload } = useLoad(adminApi.lockdown);
   const mfa = useLoad(adminApi.mfa);
   const [enrol, setEnrol] = useState<{ secret: string; otpauthUri: string } | null>(null); const [code, setCode] = useState('');
@@ -302,8 +305,8 @@ function Security({ guard, isAdmin }: P) {
       <p className="text-xs">{data?.engaged ? <b className="text-bear">ENGAGED by {data.engagedBy}: {data.reason}</b> : 'Not engaged.'}</p>
       <p className="text-[11px] text-gray-500">Lockdown blocks every admin request. Only a bootstrap administrator on a bootstrap address can release it.</p>
       {isAdmin && !data?.engaged && <button className="text-bear text-xs border border-bear/40 rounded px-3 py-1.5" onClick={async () => {
-        const r = window.prompt('Reason for emergency lockdown?'); if (!r || !window.confirm('Block ALL admin access now?')) return;
-        await guard(() => adminApi.engage(r)); reload(); }}><Lock size={12} className="inline mr-1" />Engage lockdown</button>}
+        const r = window.prompt('Reason for emergency lockdown?'); if (!r || !(await confirm({ title: 'Block ALL admin access now?', description: 'Every admin request is refused until a bootstrap administrator releases the lockdown.', confirmLabel: 'Engage lockdown' }))) return;
+        await guard(() => adminApi.engage(r)); reload(); }}><Lock size={16} className="inline mr-1" />Engage lockdown</button>}
       {isAdmin && data?.engaged && <button className="btn-primary text-xs px-3" onClick={async () => {
         const r = window.prompt('Reason for releasing?'); if (!r) return; await guard(() => adminApi.release(r)); reload(); }}>Release lockdown</button>}
     </Card>
@@ -320,12 +323,12 @@ function Security({ guard, isAdmin }: P) {
 
 function MfaModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [code, setCode] = useState(''); const [err, setErr] = useState<string | null>(null);
-  return (<div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"><div className="card p-5 w-80 space-y-3">
-    <p className="text-sm font-semibold">Confirm with your authenticator</p>
+  return (<ModalShell onClose={onClose} labelledBy="mfa-title" size="sm"><div className="p-5 space-y-3">
+    <p id="mfa-title" className="text-sm font-semibold">Confirm with your authenticator</p>
     <p className="text-xs text-gray-500">Enter the current 6-digit code. If you have not set one up, close this and use Security → Authenticator.</p>
     <input autoFocus className="input w-full" inputMode="numeric" maxLength={6} value={code} onChange={e => setCode(e.target.value)} />
     <Err msg={err} />
     <div className="flex gap-2"><button className="btn-primary text-xs px-3" onClick={async () => {
       try { await adminApi.mfaVerify(code); onDone(); } catch (e) { setErr(adminError(e)); } }}>Verify and continue</button>
-      <button className="btn-ghost text-xs px-3" onClick={onClose}>Cancel</button></div></div></div>);
+      <button className="btn-ghost text-xs px-3" onClick={onClose}>Cancel</button></div></div></ModalShell>);
 }

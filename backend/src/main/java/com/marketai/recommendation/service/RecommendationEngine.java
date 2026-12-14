@@ -50,6 +50,8 @@ public class RecommendationEngine {
     private com.marketai.mf.service.MfPeerComparisonService mfPeers;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.mf.service.MfSchemeLinkService mfSchemeLink;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.tax.lot.InvestmentLotRepository investmentLotRepo;
 
     /** Watchlist/Research use: no position held, so no profit/loss context. */
     public AnalystAssessment recommend(String symbol, String displayName) {
@@ -280,15 +282,24 @@ public class RecommendationEngine {
         boolean xirrContradictsPnl = !Double.isNaN(xirr) && invested.signum() > 0
             && ((pnlPercent > 1 && xirr < 0) || (pnlPercent < -1 && xirr > 0));
         if (xirrContradictsPnl) xirr = Double.NaN;
-        long daysHeld = req.getBuyDate() != null ? ChronoUnit.DAYS.between(req.getBuyDate(), LocalDate.now()) : Long.MAX_VALUE;
+        LocalDate today = LocalDate.now();
+        List<MfRecommendationRequest.LotSummary> lots = resolveLots(req);
+        LotProfile lotProfile = buildLotProfile(lots, req, current, today);
+
+        long daysHeld = lotProfile != null && lotProfile.earliestKnownDate != null
+            ? ChronoUnit.DAYS.between(lotProfile.earliestKnownDate, today)
+            : (req.getBuyDate() != null ? ChronoUnit.DAYS.between(req.getBuyDate(), today) : Long.MAX_VALUE);
         // An unknown purchase date is unknown — not "long-term", and not "bought today". Imports
         // from a holdings summary (a CAS summary, a broker holdings file) carry no purchase dates.
-        boolean dateKnown = req.getBuyDate() != null;
-        boolean isLongTerm = dateKnown
-            && com.marketai.tax.lot.CapitalGainsRates.isLongTerm(req.getBuyDate(), LocalDate.now());
+        boolean dateKnown = lotProfile != null ? lotProfile.anyKnownDate : req.getBuyDate() != null;
+        boolean isLongTerm = lotProfile != null
+            ? (lotProfile.unknownUnits.signum() == 0 && lotProfile.stcgUnits.signum() == 0 && lotProfile.ltcgUnits.signum() > 0)
+            : (dateKnown && com.marketai.tax.lot.CapitalGainsRates.isLongTerm(req.getBuyDate(), today));
         String sipStatus = req.getSipStatus() != null ? req.getSipStatus() : "NONE";
         boolean sip = "ACTIVE".equals(sipStatus) || "INFERRED".equals(sipStatus);
-        long daysToLtcgFromBuy = com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(req.getBuyDate(), LocalDate.now());
+        long daysToLtcgFromBuy = lotProfile != null && lotProfile.nextLtcgDays >= 0
+            ? lotProfile.nextLtcgDays
+            : com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(req.getBuyDate(), today);
 
         List<String> positives = new ArrayList<>();
         List<String> risks = new ArrayList<>();
@@ -298,8 +309,21 @@ public class RecommendationEngine {
 
         factors.add(AnalystAssessment.Factor.builder().name("Holding period").category("HOLDING").weightPct(0)
             .note(dateKnown
-                ? String.format("%d days held (%s)", daysHeld, isLongTerm ? "long-term" : "short-term")
+                ? String.format("%d days held (%s)", daysHeld,
+                    lotProfile != null && lotProfile.isMixed() ? "mixed STCG/LTCG lots" : (isLongTerm ? "long-term" : "short-term"))
                 : "Purchase date not on record — holding period and tax treatment unknown").build());
+        if (lotProfile != null) {
+            factors.add(AnalystAssessment.Factor.builder().name("Lot tax & exit-load profile").category("HOLDING").weightPct(0)
+                .reading(lotProfile.summaryLabel())
+                .note(lotProfile.detailNote()).build());
+            if (lotProfile.exitLoadUnits.signum() > 0) {
+                risks.add(String.format("%s units are under 365 days old and may incur exit load if redeemed now",
+                    lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString()));
+            }
+            if (lotProfile.unknownUnits.signum() > 0 && lotProfile.ltcgUnits.signum() == 0 && lotProfile.stcgUnits.signum() == 0) {
+                risks.add("Purchase dates unknown — not treated as LTCG without lot dates");
+            }
+        }
         if (xirrContradictsPnl) {
             factors.add(AnalystAssessment.Factor.builder().name("XIRR").category("HOLDING").weightPct(0)
                 .note("The recorded XIRR contradicts the fund's gain/loss (transaction history looks incomplete) — ignored; judged on return alone.").build());
@@ -457,11 +481,22 @@ public class RecommendationEngine {
             else if (diff <= -2) risks.add(String.format("Behind Nifty 50 by %.1f pts (%s, same period)", Math.abs(diff), what));
         }
 
-        String taxImpact = dateKnown
-            ? taxImpactText(current.subtract(invested), daysToLtcgFromBuy, isLongTerm)
-            : current.subtract(invested).signum() <= 0 ? "No tax impact — position is at a loss."
-            : "Tax depends on when each unit was bought, and the purchase dates are not on record, so STCG vs LTCG "
-              + "cannot be worked out. Importing a detailed CAS (with transactions) fills this in.";
+        if (lotProfile != null && lotProfile.exitLoadUnits.signum() > 0
+                && java.util.Set.of("PARTIAL_PROFIT_BOOKING", "SWITCH_FUND", "REBALANCE", "FULL_REDEMPTION").contains(nextAction)) {
+            nextActionReason += String.format(" Note: %s units are within 365 days and may attract exit load if redeemed.",
+                lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString());
+        }
+
+        String taxImpact;
+        if (lotProfile != null && (lotProfile.isMixed() || lotProfile.unknownUnits.signum() > 0)) {
+            taxImpact = lotProfile.taxImpactSummary(current.subtract(invested));
+        } else {
+            taxImpact = dateKnown
+                ? taxImpactText(current.subtract(invested), daysToLtcgFromBuy, isLongTerm)
+                : current.subtract(invested).signum() <= 0 ? "No tax impact — position is at a loss."
+                : "Tax depends on when each unit was bought, and the purchase dates are not on record, so STCG vs LTCG "
+                  + "cannot be worked out. Importing a detailed CAS (with transactions) fills this in.";
+        }
 
         String basis = String.format(
             "Rule-of-thumb MF assessment (fixed thresholds: 90 days minimum, +20%% short-term gain, −8%%/negative XIRR, XIRR 8%%/15%% — heuristics, not backtested): %d days held (%s), XIRR %s, return %.1f%%%s. Not investment advice.",
@@ -485,6 +520,118 @@ public class RecommendationEngine {
             .taxImpact(taxImpact)
             .basis(basis)
             .build();
+    }
+
+    private List<MfRecommendationRequest.LotSummary> resolveLots(MfRecommendationRequest req) {
+        if (req.getLots() != null && !req.getLots().isEmpty()) return req.getLots();
+        if (investmentLotRepo == null || req.getUserId() == null || req.getSymbol() == null) return List.of();
+        return investmentLotRepo
+            .findByUserIdAndSymbolAndRemainingUnitsGreaterThanOrderByPurchaseDateAscIdAsc(
+                req.getUserId(), req.getSymbol(), BigDecimal.ZERO)
+            .stream()
+            .map(l -> new MfRecommendationRequest.LotSummary(
+                l.getPurchaseDate(), l.isAcquisitionDateUnknown(), l.getRemainingUnits(), l.getCostPerUnit()))
+            .toList();
+    }
+
+    private record LotProfile(
+        BigDecimal ltcgUnits, BigDecimal stcgUnits, BigDecimal unknownUnits, BigDecimal exitLoadUnits,
+        BigDecimal ltcgGain, BigDecimal stcgGain, LocalDate earliestKnownDate, long nextLtcgDays, boolean anyKnownDate
+    ) {
+        boolean isMixed() {
+            return ltcgUnits.signum() > 0 && (stcgUnits.signum() > 0 || unknownUnits.signum() > 0);
+        }
+        String summaryLabel() {
+            if (isMixed()) {
+                return String.format("%s LTCG / %s STCG units",
+                    ltcgUnits.stripTrailingZeros().toPlainString(),
+                    stcgUnits.add(unknownUnits).stripTrailingZeros().toPlainString());
+            }
+            if (ltcgUnits.signum() > 0) return "All lots LTCG";
+            if (stcgUnits.signum() > 0) return exitLoadUnits.signum() > 0 ? "STCG (within exit-load window)" : "STCG";
+            return "Dates unknown";
+        }
+        String detailNote() {
+            List<String> parts = new ArrayList<>();
+            if (ltcgUnits.signum() > 0) parts.add(ltcgUnits.stripTrailingZeros().toPlainString() + " LTCG units (exit-load free)");
+            if (stcgUnits.signum() > 0) parts.add(stcgUnits.stripTrailingZeros().toPlainString() + " STCG units"
+                + (nextLtcgDays > 0 ? " (next lot turns LTCG in " + nextLtcgDays + "d)" : ""));
+            if (exitLoadUnits.signum() > 0) parts.add(exitLoadUnits.stripTrailingZeros().toPlainString() + " units held <365d (exit load window)");
+            if (unknownUnits.signum() > 0) parts.add(unknownUnits.stripTrailingZeros().toPlainString() + " units with unknown acquisition date (not assumed LTCG)");
+            return String.join("; ", parts);
+        }
+        String taxImpactSummary(BigDecimal totalGain) {
+            if (totalGain.signum() <= 0) return "No tax impact — position is at a loss.";
+            if (unknownUnits.signum() > 0 && ltcgUnits.signum() == 0 && stcgUnits.signum() == 0) {
+                return "Tax depends on when each unit was bought, and the purchase dates are not on record (not treated as LTCG). Importing a detailed CAS fills this in.";
+            }
+            List<String> parts = new ArrayList<>();
+            if (ltcgUnits.signum() > 0) {
+                BigDecimal g = ltcgGain.max(BigDecimal.ZERO);
+                BigDecimal tax = g.subtract(LTCG_EXEMPTION).max(BigDecimal.ZERO).multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                parts.add(String.format("LTCG-eligible (%s units): ₹%,.0f gain (~₹%,.0f tax above ₹1.25L exemption)",
+                    ltcgUnits.stripTrailingZeros().toPlainString(), g, tax));
+            }
+            if (stcgUnits.signum() > 0) {
+                BigDecimal g = stcgGain.max(BigDecimal.ZERO);
+                BigDecimal tax = g.multiply(STCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                parts.add(String.format("STCG (%s units): ₹%,.0f gain (~₹%,.0f tax at 20%%; next LTCG in %dd)",
+                    stcgUnits.stripTrailingZeros().toPlainString(), g, tax, Math.max(0, nextLtcgDays)));
+            }
+            if (unknownUnits.signum() > 0) {
+                parts.add(unknownUnits.stripTrailingZeros().toPlainString() + " units have unknown dates (never assumed LTCG)");
+            }
+            if (exitLoadUnits.signum() > 0) {
+                parts.add(exitLoadUnits.stripTrailingZeros().toPlainString() + " units held <365d may attract exit load");
+            }
+            return String.join(" | ", parts);
+        }
+    }
+
+    private static LotProfile buildLotProfile(List<MfRecommendationRequest.LotSummary> lots,
+                                              MfRecommendationRequest req, BigDecimal current, LocalDate today) {
+        if (lots == null || lots.isEmpty()) return null;
+        BigDecimal totalUnits = lots.stream()
+            .map(l -> l.getRemainingUnits() != null ? l.getRemainingUnits() : BigDecimal.ZERO)
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        if (totalUnits.signum() <= 0) return null;
+        BigDecimal denomQty = req.getQuantity() != null && req.getQuantity().signum() > 0 ? req.getQuantity() : totalUnits;
+        BigDecimal currentNav = current.divide(denomQty, 6, RoundingMode.HALF_UP);
+
+        BigDecimal ltcgUnits = BigDecimal.ZERO, stcgUnits = BigDecimal.ZERO,
+            unknownUnits = BigDecimal.ZERO, exitLoadUnits = BigDecimal.ZERO,
+            ltcgGain = BigDecimal.ZERO, stcgGain = BigDecimal.ZERO;
+        LocalDate earliest = null;
+        long minDaysToLtcg = -1;
+        boolean anyKnown = false;
+
+        for (var l : lots) {
+            BigDecimal u = l.getRemainingUnits();
+            if (u == null || u.signum() <= 0) continue;
+            BigDecimal cpu = l.getCostPerUnit() != null ? l.getCostPerUnit() : BigDecimal.ZERO;
+            BigDecimal lotGain = currentNav.subtract(cpu).multiply(u);
+            if (l.isAcquisitionDateUnknown() || l.getPurchaseDate() == null) {
+                unknownUnits = unknownUnits.add(u);
+                continue;
+            }
+            anyKnown = true;
+            LocalDate pd = l.getPurchaseDate();
+            if (earliest == null || pd.isBefore(earliest)) earliest = pd;
+            if (ChronoUnit.DAYS.between(pd, today) < 365) {
+                exitLoadUnits = exitLoadUnits.add(u);
+            }
+            if (com.marketai.tax.lot.CapitalGainsRates.isLongTerm(pd, today)) {
+                ltcgUnits = ltcgUnits.add(u);
+                ltcgGain = ltcgGain.add(lotGain);
+            } else {
+                stcgUnits = stcgUnits.add(u);
+                stcgGain = stcgGain.add(lotGain);
+                long d = com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(pd, today);
+                if (minDaysToLtcg < 0 || d < minDaysToLtcg) minDaysToLtcg = d;
+            }
+        }
+        return new LotProfile(ltcgUnits, stcgUnits, unknownUnits, exitLoadUnits,
+            ltcgGain, stcgGain, earliest, minDaysToLtcg, anyKnown);
     }
 
     /** The category verdict used by {@link #recommendMf}. */

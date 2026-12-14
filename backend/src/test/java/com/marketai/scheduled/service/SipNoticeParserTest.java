@@ -43,6 +43,28 @@ class SipNoticeParserTest {
     }
 
     @Test
+    void axisSipRegistrationNamesTheNextDebitDate() {
+        var n = SipNoticeParser.parse("23-11-2026\nDear Customer,\nCongratulations on initiating a Systematic Investment Plan (SIP)!\n"
+            + "We are pleased to inform you that your purchase details have been sent to the AMC and units will be allotted on the basis of applicable NAV. "
+            + "Please note the following details:\nReference no. AB0007638117\nScheme name: HDFC Flexi Cap Fund - Regular Plan - Growth\n"
+            + "Amount: INR 5000.0\nNumber of SIPs: Until Cancelled\nFrequency: monthly\nDebit date: 1st of every month\nThis transaction will reflect").orElseThrow();
+        assertEquals("HDFC Flexi Cap Fund - Regular Plan - Growth", n.fundName());
+        assertEquals(new BigDecimal("5000.0"), n.amount());
+        assertEquals(LocalDate.of(2026, 12, 1), n.dueDate());
+    }
+
+    @Test
+    void iciciSipRequestSubmittedNamesTheNextDebitDate() {
+        var n = SipNoticeParser.parse("Dear\nPritam Kumar Singh,\nWe are happy to inform that your SIP request has been successfully submitted through\n"
+            + "Website with below details:\nHolder\nPritam Kumar Singh\nFolio Number\n4***7\nTransaction ID\n2506741017\n"
+            + "Transaction Date Time\n2026-10-03, 15:21\nTransaction\nDetails\nICICI Prudential Large & Mid Cap Fund - Direct Plan - Growth\n"
+            + "SIP Instalment Amount\n₹ 8000.0\nSIP Period\n360\nSIP Date\n2\nSIP Frequency\nMonthly\nSIP Top Up Amount / %\n-").orElseThrow();
+        assertEquals("ICICI Prudential Large & Mid Cap Fund - Direct Plan - Growth", n.fundName());
+        assertEquals(new BigDecimal("8000.0"), n.amount());
+        assertEquals(LocalDate.of(2026, 11, 2), n.dueDate());
+    }
+
+    @Test
     void ordinaryMailIsNotANotice() {
         assertTrue(SipNoticeParser.parse("Your SIP of Rs 500 was processed successfully").isEmpty());
     }

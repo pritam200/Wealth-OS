@@ -8,8 +8,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.jackson.JacksonAutoConfiguration;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.ComponentScan;
-import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.FilterType;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.transaction.annotation.Propagation;
@@ -34,8 +35,11 @@ import java.util.List;
 })
 abstract class DataPlatformTestSupport {
 
-    @Configuration
-    @ComponentScan("com.marketai.dataplatform")
+    @TestConfiguration
+    @ComponentScan(
+        value = "com.marketai.dataplatform",
+        excludeFilters = @ComponentScan.Filter(type = FilterType.ANNOTATION, classes = TestConfiguration.class)
+    )
     @Import({JacksonAutoConfiguration.class, com.marketai.gmail.security.PasswordCipher.class})
     static class Wiring {}
 

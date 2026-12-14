@@ -69,7 +69,7 @@ export function MfTrendBadge({ symbol, fundName, schemeCode, investedValue, curr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, schemeCode, investedValue, currentValue, xirr, buyDate, totalMfPortfolioValue]);
 
-  if (loading) return <Loader2 size={11} className="animate-spin text-gray-600 inline" />;
+  if (loading) return <Loader2 size={16} className="animate-spin text-gray-600 inline" />;
   if (failed || !data) return <span className="text-2xs text-gray-700">—</span>;
 
   const insufficient = isInsufficient(data);
@@ -86,7 +86,7 @@ export function MfTrendBadge({ symbol, fundName, schemeCode, investedValue, curr
     <>
       <button type="button" title={`${why}\n\nClick for the full analysis`} onClick={e => { e.stopPropagation(); setOpen(true); }}
         className={`inline-flex items-center gap-1 text-2xs px-1.5 py-0.5 rounded border cursor-pointer hover:brightness-125 ${t.cls}`}>
-        <Icon size={9} /> {meta.label}
+        <Icon size={16} /> {meta.label}
       </button>
       {open && createPortal(<AssessmentModal name={fundName || symbol} label={meta.label} cls={t.cls} data={data} onClose={() => setOpen(false)} />, document.body)}
     </>

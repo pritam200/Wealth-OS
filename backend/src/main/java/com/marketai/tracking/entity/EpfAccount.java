@@ -8,7 +8,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "epf_accounts")
+@Table(name = "epf_accounts", indexes = {
+    @Index(name = "idx_epf_user", columnList = "user_id")
+})
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class EpfAccount {
 
@@ -16,6 +18,11 @@ public class EpfAccount {
 
     @EqualsAndHashCode.Include
     @ToString.Include    private Long id;
+
+    @Version
+    @Column(name = "version")
+    @EqualsAndHashCode.Exclude
+    private Long version;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)

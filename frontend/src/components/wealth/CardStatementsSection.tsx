@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, useCallback } from 'react';
 import { FileText, Loader2, RefreshCw, Search, CheckCircle2, PlusCircle, AlertCircle, Undo2, ArrowDownLeft } from 'lucide-react';
 import { cardApi } from '../../api/card';
 import type { CardResponse, CardStatement, StatementDetail, StatementLine, LineStatus } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { gmailApi } from '../../api/gmail';
 import type { PendingPdf } from '../../api/gmail';
 
@@ -112,7 +112,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
   }, [statements]);
   const dueText = (n: number) => n < 0 ? `${maskText(fmtINR(-n))} credit` : n === 0 ? 'nothing due' : maskText(fmtINR(n));
 
-  const lines = detail?.lines ?? [];
+  const lines = useMemo(() => detail?.lines ?? [], [detail]);
   const shown = useMemo(() => lines.filter(l => {
     if (filter === 'DEBITS' && !l.debit) return false;
     if (filter === 'CREDITS' && l.debit) return false;
@@ -185,13 +185,13 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
     <div className="card space-y-3">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <FileText size={14} className="text-brand" />
+          <FileText size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">Statements &amp; transactions</h3>
         </div>
         <div className="flex gap-2 flex-wrap">
           <button className="btn-secondary text-xs py-1 px-2 flex items-center gap-1" disabled={fetching} onClick={fetchFromGmail}
             title="The regular sync looks back 14 days; this reads every card statement email of the last 2½ months">
-            {fetching ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} Fetch last 2 months
+            {fetching ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} Fetch last 2 months
           </button>
           <select className="input-field text-xs py-1" value={cardId ?? ''} onChange={e => setCardId(Number(e.target.value))}>
             {cards.map(c => <option key={c.id} value={c.id}>{c.name}{c.lastFour ? ` ••${c.lastFour}` : ''}</option>)}
@@ -235,7 +235,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
           )}
         </div>
       ) : loading && !detail ? (
-        <div className="flex items-center gap-2 text-xs text-gray-500 py-4"><Loader2 size={12} className="animate-spin" /> Loading statement…</div>
+        <div className="flex items-center gap-2 text-xs text-gray-500 py-4"><Loader2 size={16} className="animate-spin" /> Loading statement…</div>
       ) : detail && (
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -258,7 +258,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
                 expenses is added.
               </p>
               <button onClick={seed} disabled={busy === 'tally'} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1">
-                {busy === 'tally' ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} Read transactions from this statement
+                {busy === 'tally' ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} Read transactions from this statement
               </button>
               {msg && <div className="text-2xs text-gray-400">{msg}</div>}
             </div>
@@ -290,7 +290,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
 
               <div className="flex items-center gap-2 flex-wrap">
                 <div className="relative">
-                  <Search size={11} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-600" />
+                  <Search size={16} className="absolute left-2 top-1/2 -translate-y-1/2 text-gray-600" />
                   <input className="input-field text-xs py-1 pl-6 w-44" placeholder="Search merchant" value={q} onChange={e => setQ(e.target.value)} />
                 </div>
                 {(['ALL', 'DEBITS', 'CREDITS', 'ADDED', 'MISSING'] as Filter[]).map(f => (
@@ -300,7 +300,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
                   </button>
                 ))}
                 <button onClick={retally} disabled={busy === 'tally'} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1 ml-auto">
-                  {busy === 'tally' ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />} Re-check with expenses
+                  {busy === 'tally' ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />} Re-check with expenses
                 </button>
               </div>
               {msg && <div className="text-2xs text-gray-400">{msg}</div>}
@@ -347,13 +347,13 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
                             {lineTag(l) === 'SUBSCRIPTION' && <span className="pill-neutral text-2xs ml-1.5" title="Looks like a recurring subscription">Subscription</span>}
                           </td>
                           <td className={`text-right font-mono whitespace-nowrap ${l.debit ? 'text-gray-200' : 'text-bull'}`}>
-                            {!l.debit && <ArrowDownLeft size={10} className="inline mr-0.5" />}{maskText(fmtINR2(l.amount))}
+                            {!l.debit && <ArrowDownLeft size={16} className="inline mr-0.5" />}{maskText(fmtINR2(l.amount))}
                           </td>
                           <td className="pl-3">
                             <span className={`${s.cls} text-2xs`} title={s.hint}>
-                              {l.status === 'MATCHED' ? <CheckCircle2 size={10} className="inline mr-1" />
-                                : l.status === 'ADDED' ? <PlusCircle size={10} className="inline mr-1" />
-                                : l.status === 'MISSING' ? <AlertCircle size={10} className="inline mr-1" /> : null}
+                              {l.status === 'MATCHED' ? <CheckCircle2 size={16} className="inline mr-1" />
+                                : l.status === 'ADDED' ? <PlusCircle size={16} className="inline mr-1" />
+                                : l.status === 'MISSING' ? <AlertCircle size={16} className="inline mr-1" /> : null}
                               {s.label}
                             </span>
                             {l.status === 'MATCHED' && l.expenseDescription && (
@@ -364,7 +364,7 @@ export function CardStatementsSection({ cards, refreshKey, onFetched }: { cards:
                             {l.status === 'ADDED' && (
                               <button className="text-2xs text-gray-500 hover:text-bear inline-flex items-center gap-1" disabled={busy === l.id}
                                 onClick={() => act(l, 'remove')} title="Take this charge back out of your expenses">
-                                <Undo2 size={10} /> Undo
+                                <Undo2 size={16} /> Undo
                               </button>
                             )}
                             {(l.status === 'MISSING' || l.status === 'IGNORED') && (
@@ -418,7 +418,7 @@ function LockedStatement({ pdf, onUnlocked }: { pdf: PendingPdf; onUnlocked: () 
   };
   return (
     <div className="rounded-lg border border-neutral/30 bg-neutral/5 p-2.5 space-y-1.5">
-      <div className="text-xs text-ink flex items-center gap-1.5"><AlertCircle size={12} className="text-neutral" /> Statement is locked</div>
+      <div className="text-xs text-ink flex items-center gap-1.5"><AlertCircle size={16} className="text-neutral" /> Statement is locked</div>
       <div className="text-2xs text-gray-500">
         {pdf.subject} — the saved PAN and date of birth did not open it.{pdf.passwordHint ? ` Hint: ${pdf.passwordHint}` : ''} Enter its
         password once; it is saved (encrypted) so later statements from this bank open on their own.
@@ -427,7 +427,7 @@ function LockedStatement({ pdf, onUnlocked }: { pdf: PendingPdf; onUnlocked: () 
         <input type="password" autoComplete="off" className="input-field text-xs py-1 flex-1" placeholder="Statement PDF password"
           value={password} onChange={e => setPassword(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') unlock(); }} />
         <button className="btn-primary text-xs px-3 py-1" disabled={busy || !password} onClick={unlock}>
-          {busy ? <Loader2 size={12} className="animate-spin" /> : 'Unlock'}
+          {busy ? <Loader2 size={16} className="animate-spin" /> : 'Unlock'}
         </button>
       </div>
       {result && <div className={`text-2xs ${result.ok ? 'text-bull' : 'text-bear'}`}>{result.text}</div>}

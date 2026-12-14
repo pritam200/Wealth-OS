@@ -4,8 +4,9 @@ import { rentApi } from '../../api/rent';
 import type { RentResponse } from '../../api/rent';
 import { ledgerApi } from '../../api/ledger';
 import type { CashAccount } from '../../api/ledger';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { localToday, errorText } from '../../utils/dates';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -74,8 +75,9 @@ export function RentCard() {
     } catch (e) { setError(errorText(e, "Couldn't record the payment.")); } finally { setSaving(false); }
   };
 
+  const confirm = useConfirm();
   const del = async (id: number) => {
-    if (!window.confirm('Delete this rent payment?')) return;
+    if (!(await confirm({ title: 'Delete this rent payment?', confirmLabel: 'Delete' }))) return;
     setError(null);
     try { await rentApi.delete(id); await load(); }
     catch (e) { setError(errorText(e, "Couldn't delete the payment.")); }
@@ -89,12 +91,12 @@ export function RentCard() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bear"><Home size={15} /></div>
+          <div className="icon-badge-bear"><Home size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Rent</h3>
         </div>
-        <button onClick={() => setOpenSchedule(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Schedule</button>
+        <button onClick={() => setOpenSchedule(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Schedule</button>
       </div>
 
       {openSchedule && (
@@ -142,12 +144,12 @@ export function RentCard() {
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     <span className="text-ink text-xs font-mono font-semibold">{maskText(fmtINR(r.amount))}</span>
                     {r.status === 'PAID'
-                      ? <span className="text-2xs font-medium text-bull px-1.5 py-0.5 rounded bg-bull/10 flex items-center gap-0.5"><Check size={10} /> Paid</span>
+                      ? <span className="text-2xs font-medium text-bull px-1.5 py-0.5 rounded bg-bull/10 flex items-center gap-0.5"><Check size={16} /> Paid</span>
                       : <button onClick={() => setPayingKey(payingKey === rowKey(r) ? null : rowKey(r))}
                           className={`text-2xs font-medium px-1.5 py-0.5 rounded border border-surface-border hover:text-ink ${r.status === 'UPCOMING' ? 'text-gray-400' : 'text-bear'}`}>
                           {STATUS_LABEL[r.status] ?? r.status}</button>}
                     {r.id != null && !r.sourceEmailId && (
-                      <button aria-label="Delete" onClick={() => del(r.id as number)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                      <button aria-label="Delete" onClick={() => del(r.id as number)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                     )}
                   </div>
                 </div>

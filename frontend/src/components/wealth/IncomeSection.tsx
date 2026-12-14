@@ -1,14 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
-import { TrendingUp, ChevronLeft, ChevronRight, Plus, Edit2, Trash2, Wallet } from 'lucide-react';
+import { TrendingUp, ChevronLeft, ChevronRight, Plus, Edit2, Trash2, Wallet, Download } from 'lucide-react';
 import { incomeApi, INCOME_SOURCES } from '../../api/income';
 import type { IncomeResponse, IncomeSummary } from '../../api/income';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { TransactionDetail } from '../shared/TransactionDetail';
 import { AiProvenanceButton } from '../shared/AiProvenanceButton';
 import { LoadFailure } from '../shared/LoadFailure';
 import { categoryColor } from '../../theme/chartTheme';
 import { localToday, errorText } from '../../utils/dates';
+import { downloadCsv } from '../../utils/csv';
 import { rentApi } from '../../api/rent';
+import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -33,6 +35,10 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
   const [f, setF] = useState(blank);
   const [editId, setEditId] = useState<number | null>(null);
   const [detail, setDetail] = useState<IncomeResponse | null>(null);
+  const [page, setPage] = useState(0);
+  const PAGE_SIZE = 25;
+
+  useEffect(() => { setPage(0); }, [year, month]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -95,8 +101,9 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
       incomeDate: e.incomeDate, note: e.note || '' });
   };
 
+  const confirm = useConfirm();
   const del = async (e: IncomeResponse) => {
-    if (!window.confirm(`Delete "${e.description}" (${fmtINR(Math.abs(e.amount))})?`)) return;
+    if (!(await confirm({ title: `Delete "${e.description}"?`, description: fmtINR(Math.abs(e.amount)), confirmLabel: 'Delete' }))) return;
     setActionError(null);
     try { await incomeApi.delete(e.id); onChanged(); }
     catch (err) { setActionError(errorText(err, `Couldn't delete "${e.description}".`)); }
@@ -110,20 +117,44 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
   const total = summary?.total ?? 0;
   const bySource = summary?.bySource ?? {};
   const srcEntries = Object.entries(bySource).sort((a, b) => b[1] - a[1]);
+  const totalPages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const visibleItems = items.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+
+  const exportCsv = () => {
+    if (!items.length) return;
+    downloadCsv(
+      `income-${year}-${String(month).padStart(2, '0')}.csv`,
+      ['Date', 'Payer / Description', 'Source', 'Payment Method', 'Amount (INR)', 'Note'],
+      items.map(e => [
+        e.incomeDate,
+        e.payer ? `${e.source} from ${e.payer}` : e.description,
+        e.source,
+        e.paymentMethod ?? '',
+        e.amount,
+        e.note ?? '',
+      ])
+    );
+  };
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bull"><TrendingUp size={15} /></div>
+          <div className="icon-badge-bull"><TrendingUp size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Income</h3>
           {items.length > 0 && <span className="badge-bull">{items.length}</span>}
         </div>
-        <div className="flex items-center gap-2">
-          <button aria-label="Previous" onClick={onPrev} className="btn-icon"><ChevronLeft size={12} /></button>
-          <span className="text-xs text-gray-400 w-28 text-center">{monthLabel}</span>
-          <button aria-label="Next" onClick={onNext} className="btn-icon"><ChevronRight size={12} /></button>
-          <button onClick={() => (open && !editId ? close() : (close(), setOpen(true)))} className="btn-secondary text-xs flex items-center gap-1 ml-1"><Plus size={11} /> Add</button>
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button aria-label="Previous" onClick={onPrev} className="btn-icon"><ChevronLeft size={20} /></button>
+          <span className="text-xs text-gray-400 min-w-[6.5rem] sm:w-28 text-center">{monthLabel}</span>
+          <button aria-label="Next" onClick={onNext} className="btn-icon"><ChevronRight size={20} /></button>
+          {items.length > 0 && (
+            <button onClick={exportCsv} className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1" title="Export income to CSV">
+              <Download size={16} /> CSV
+            </button>
+          )}
+          <button onClick={() => (open && !editId ? close() : (close(), setOpen(true)))} className="btn-secondary text-xs flex items-center gap-1 sm:ml-1"><Plus size={16} /> Add</button>
         </div>
       </div>
 
@@ -214,8 +245,8 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
         : !items.length
         ? <p className="text-gray-600 text-xs text-center py-4">No income recorded for {monthLabel}.</p>
         : (
-          <div className="max-h-64 overflow-y-auto divide-y divide-surface-border/30">
-            {items.map(e => {
+          <div className="max-h-72 overflow-y-auto divide-y divide-surface-border/30">
+            {visibleItems.map(e => {
               const displayName = e.payer ? `${e.source} from ${e.payer}` : e.description;
               const subtitle = [e.source, e.paymentMethod, e.incomeDate].filter(Boolean).join(' · ');
               return (
@@ -231,12 +262,22 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     <span className="text-bull text-xs font-mono font-semibold">{maskText(fmtINR(e.amount))}</span>
                     <AiProvenanceButton referenceId={e.sourceEmailId} record={{ kind: 'income', id: e.id }} />
-                    <button onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit income"><Edit2 size={11} /></button>
-                    <button aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); del(e); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                    <button onClick={(ev) => { ev.stopPropagation(); startEdit(e); }} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit income"><Edit2 size={20} /></button>
+                    <button aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); del(e); }} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                   </div>
                 </div>
               );
             })}
+            {totalPages > 1 && (
+              <div className="row-split pt-2 text-2xs text-gray-400">
+                <span>Showing {safePage * PAGE_SIZE + 1}–{Math.min((safePage + 1) * PAGE_SIZE, items.length)} of {items.length}</span>
+                <div className="flex items-center gap-1">
+                  <button onClick={() => setPage(p => Math.max(0, p - 1))} disabled={safePage === 0} className="btn-ghost px-2 py-0.5 disabled:opacity-40">Prev</button>
+                  <span className="px-1.5 font-mono">{safePage + 1}/{totalPages}</span>
+                  <button onClick={() => setPage(p => Math.min(totalPages - 1, p + 1))} disabled={safePage >= totalPages - 1} className="btn-ghost px-2 py-0.5 disabled:opacity-40">Next</button>
+                </div>
+              </div>
+            )}
           </div>
         )
       }
@@ -269,9 +310,11 @@ export function SavingsRatioCard({ year, month, refreshKey }: { year: number; mo
   const [income, setIncome] = useState(0);
   const [spent, setSpent] = useState(0);
   const [rent, setRent] = useState(0);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  const loadSavings = useCallback(() => {
     const ym = `${year}-${String(month).padStart(2, '0')}`;
+    setFailed(false);
     Promise.all([
       incomeApi.summary(year, month),
       import('../../api/expense').then(m => m.expenseApi.summary(year, month)),
@@ -282,20 +325,25 @@ export function SavingsRatioCard({ year, month, refreshKey }: { year: number; mo
       setSpent(exp.data?.total ?? 0);
       setRent(rents.data.filter(r => r.status === 'PAID' && r.month?.startsWith(ym))
         .reduce((sum, r) => sum + (r.amount || 0), 0));
-    }).catch(() => {});
-  }, [year, month, refreshKey]);
+    }).catch(() => setFailed(true));
+  }, [year, month]);
+
+  useEffect(() => {
+    if (refreshKey >= 0) loadSavings();
+  }, [loadSavings, refreshKey]);
 
   const expense = spent + rent;
   const saved = income - expense;
   const ratio = income > 0 ? (saved / income * 100) : 0;
   const monthLabel = new Date(year, month - 1).toLocaleString('en-IN', { month: 'long', year: 'numeric' });
 
+  if (failed) return <LoadFailure what="your monthly savings summary" onRetry={loadSavings} />;
   if (income === 0 && expense === 0) return null;
 
   return (
     <div className="card-elevated">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-brand"><Wallet size={15} /></div>
+        <div className="icon-badge-brand"><Wallet size={16} /></div>
         <h3 className="font-bold text-ink text-sm">Savings — {monthLabel}</h3>
       </div>
       {rent > 0 && <p className="text-2xs text-gray-600 -mt-2 mb-2">Expenses include {maskText(fmtINR(rent))} rent paid.</p>}

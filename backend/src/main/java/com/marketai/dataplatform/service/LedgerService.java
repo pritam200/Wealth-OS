@@ -137,7 +137,8 @@ public class LedgerService {
                     .sourceTimestamp(nt.getSourceTimestamp()).ingestedAt(now).confidence(0)
                     .status(nt.isReversal() ? TxnStatus.REVERSED
                         : nt.getSourceType().authoritative() ? TxnStatus.CONFIRMED : TxnStatus.PENDING_RECONCILIATION)
-                    .reconciliationStatus(ReconStatus.PENDING).linkGroup(nt.getLinkGroup()).notes(nt.getNotes()).build());
+                    .reconciliationStatus(ReconStatus.PENDING).linkGroup(nt.getLinkGroup())
+                    .acquisitionDateUnknown(nt.isAcquisitionDateUnknown()).notes(nt.getNotes()).build());
                 sources.save(newSource(entry.getId(), raw.getId(), nt, "NEW", explanation));
                 audit.record(entry.getUserId(), AuditService.SYSTEM, "TRANSACTION", entry.getId(), "CREATED", null,
                     nt.getType() + " from " + nt.getSourceType(), explanation);
@@ -145,7 +146,8 @@ public class LedgerService {
                     "type", nt.getType(), "source", nt.getSourceType());
                 outcome = Outcome.CREATED;
                 if (d.possibleDuplicate() || d.kind() == TransactionMatcher.Kind.AMBIGUOUS) possibleDuplicate(entry, d);
-                else if (nt.getSourceType().authoritative() && !nt.isReversal()) detectMissing(entry, coverage);
+                else if (nt.getSourceType().authoritative() && !nt.isReversal()
+                        && nt.getType() != TransactionType.OPENING_BALANCE) detectMissing(entry, coverage);
             }
         }
         entry = recompute(entry, now);

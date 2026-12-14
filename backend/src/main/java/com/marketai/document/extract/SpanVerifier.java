@@ -110,14 +110,17 @@ public final class SpanVerifier {
 
     private static final String MONTHS = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
     // A year-less "10.09" is as likely an amount as a date, so a dot separator needs the year.
+    // Horizontal spaces around the separator are tolerated when a year is present ("19/ 11/ 2026"),
+    // and an optional space before an ordinal ("27 th November, 2026") or a 5-digit doubled-digit
+    // year typo from an RTA ("20266") is accepted only when day, month and the repaired year match.
     private static final java.util.regex.Pattern DAY_MONTH_YEAR = java.util.regex.Pattern.compile(
-        "(?<![\\d.])(\\d{1,2})(?:[-/.](\\d{1,2})[-/.](\\d{2,4})|[-/](\\d{1,2}))(?![\\d.])");
+        "(?<![\\d.])(\\d{1,2})(?:[ \\t]*[-/.][ \\t]*(\\d{1,2})[ \\t]*[-/.][ \\t]*(\\d{2,5})|[-/](\\d{1,2}))(?![\\d.])");
     private static final java.util.regex.Pattern ISO = java.util.regex.Pattern.compile(
-        "(?<!\\d)(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?!\\d)");
+        "(?<!\\d)(\\d{4})[ \\t]*[-/.][ \\t]*(\\d{1,2})[ \\t]*[-/.][ \\t]*(\\d{1,2})(?!\\d)");
     private static final java.util.regex.Pattern DAY_MON = java.util.regex.Pattern.compile(
-        "(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[\\s\\-/.,]*(" + MONTHS + ")[a-z]*\\.?(?:[\\s\\-/.,']*(\\d{2,4}))?(?!\\d)");
+        "(?<!\\d)(\\d{1,2})(?:[ \\t]*(?:st|nd|rd|th))?[\\s\\-/.,]*(" + MONTHS + ")[a-z]*\\.?(?:[\\s\\-/.,']*(\\d{2,5}))?(?!\\d)");
     private static final java.util.regex.Pattern MON_DAY = java.util.regex.Pattern.compile(
-        "(" + MONTHS + ")[a-z]*\\.?[\\s\\-/]*(\\d{1,2})(?:st|nd|rd|th)?(?:[\\s,]*(\\d{4}))?(?!\\d)");
+        "(" + MONTHS + ")[a-z]*\\.?[\\s\\-/]*(\\d{1,2})(?:[ \\t]*(?:st|nd|rd|th))?(?:[\\s,]*(\\d{4,5}))?(?!\\d)");
 
     /**
      * Whether {@code span} states {@code date} — "10-09-2026", "10/09/26", "2026-09-10",
@@ -151,9 +154,25 @@ public final class SpanVerifier {
     private static boolean matches(java.time.LocalDate date, int day, int month, String year) {
         if (day != date.getDayOfMonth() || month != date.getMonthValue()) return false;
         if (year == null || year.isEmpty()) return true;
+        if (year.length() == 5) {
+            return isDoubledDigitYearTypo(year, date.getYear());
+        }
         int y = i(year);
         if (year.length() == 2) y += 2000;
         return y == date.getYear();
+    }
+
+    /** True when a 5-digit year token is a single doubled-digit typo of {@code targetYear} (e.g. "20266" for 2026). */
+    private static boolean isDoubledDigitYearTypo(String token, int targetYear) {
+        String expected = String.valueOf(targetYear);
+        if (expected.length() != 4 || token.length() != 5) return false;
+        for (int idx = 0; idx < 4; idx++) {
+            if (token.charAt(idx) == token.charAt(idx + 1)) {
+                String collapsed = token.substring(0, idx) + token.substring(idx + 1);
+                if (collapsed.equals(expected)) return true;
+            }
+        }
+        return false;
     }
 
     private static int monthOf(String mon) {

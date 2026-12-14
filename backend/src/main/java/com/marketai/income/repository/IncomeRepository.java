@@ -39,4 +39,16 @@ public interface IncomeRepository extends JpaRepository<Income, Long> {
     boolean existsByUserIdAndSourceEmailId(Long userId, String sourceEmailId);
 
     java.util.Optional<Income> findByIdAndUserId(Long id, Long userId);
+
+    List<Income> findByUserIdAndHoldingIdOrderByIncomeDateDesc(Long userId, Long holdingId);
+
+    List<Income> findByUserIdAndSymbolIgnoreCaseOrderByIncomeDateDesc(Long userId, String symbol);
+
+    @Query("SELECT i.holdingId, COALESCE(SUM(i.amount), 0) FROM Income i WHERE i.userId = :uid "
+        + "AND i.source = com.marketai.income.entity.IncomeSource.DIVIDEND AND i.holdingId IS NOT NULL GROUP BY i.holdingId")
+    List<Object[]> sumDividendsByHoldingIdForUser(@Param("uid") Long userId);
+
+    @Query("SELECT UPPER(i.symbol), COALESCE(SUM(i.amount), 0) FROM Income i WHERE i.userId = :uid "
+        + "AND i.source = com.marketai.income.entity.IncomeSource.DIVIDEND AND i.holdingId IS NULL AND i.symbol IS NOT NULL GROUP BY UPPER(i.symbol)")
+    List<Object[]> sumUnlinkedDividendsBySymbolForUser(@Param("uid") Long userId);
 }

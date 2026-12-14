@@ -81,9 +81,13 @@ public class GoalDtos {
     /** Hypothetical adjustment for a what-if simulation — never persisted against the real goal/SIP. */
     @Data
     public static class WhatIfRequest {
+        @NotBlank
         private String adjustmentType;     // PAUSE_SIP | LUMP_SUM
+        @Positive
         private Integer startMonth;        // months from now the adjustment takes effect (1-based); defaults to 1
+        @Positive
         private Integer pauseMonths;       // PAUSE_SIP: number of consecutive months the SIP contribution is skipped
+        @PositiveOrZero
         private BigDecimal lumpSumAmount;  // LUMP_SUM: one-time amount credited at startMonth
     }
 

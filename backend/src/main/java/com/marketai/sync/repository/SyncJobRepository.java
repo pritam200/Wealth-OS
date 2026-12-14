@@ -17,6 +17,11 @@ public interface SyncJobRepository extends JpaRepository<SyncJob, Long> {
 
     List<SyncJob> findByStatusOrderByCreatedAtAsc(SyncJobStatus status, PageRequest page);
 
+    @Query("SELECT j FROM SyncJob j WHERE j.status = com.marketai.sync.entity.SyncJobStatus.QUEUED "
+         + "AND (j.nextRetryAt IS NULL OR j.nextRetryAt <= :now) "
+         + "ORDER BY j.createdAt ASC")
+    List<SyncJob> findDueQueued(@Param("now") LocalDateTime now, PageRequest page);
+
     Optional<SyncJob> findByIdAndUser_Id(Long id, Long userId);
 
     List<SyncJob> findByUser_IdOrderByCreatedAtDesc(Long userId, PageRequest page);
@@ -38,7 +43,8 @@ public interface SyncJobRepository extends JpaRepository<SyncJob, Long> {
     @Query("UPDATE SyncJob j SET j.status = com.marketai.sync.entity.SyncJobStatus.RUNNING, "
          + "j.claimedBy = :worker, j.claimedAt = :now, j.startedAt = COALESCE(j.startedAt, :now), "
          + "j.attempts = j.attempts + 1 "
-         + "WHERE j.id = :id AND j.status = com.marketai.sync.entity.SyncJobStatus.QUEUED")
+         + "WHERE j.id = :id AND j.status = com.marketai.sync.entity.SyncJobStatus.QUEUED "
+         + "AND (j.nextRetryAt IS NULL OR j.nextRetryAt <= :now)")
     int claim(@Param("id") Long id, @Param("worker") String worker, @Param("now") LocalDateTime now);
 
     /**

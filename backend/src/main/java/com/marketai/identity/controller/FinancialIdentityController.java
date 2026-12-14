@@ -6,6 +6,7 @@ import com.marketai.identity.dto.FinancialIdentityRequest;
 import com.marketai.identity.dto.FinancialIdentityStatus;
 import com.marketai.identity.service.FinancialIdentityService;
 import com.marketai.sync.service.SyncLockService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
@@ -39,7 +40,7 @@ public class FinancialIdentityController {
 
     @PutMapping
     public ResponseEntity<FinancialIdentityStatus> save(@AuthenticationPrincipal User user,
-                                                        @RequestBody FinancialIdentityRequest req) {
+                                                        @Valid @RequestBody FinancialIdentityRequest req) {
         service.save(user.getId(), req.pan(), req.dateOfBirth());
         retryLockedStatements(user.getId());
         return ResponseEntity.ok(FinancialIdentityStatus.of(

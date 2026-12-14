@@ -7,7 +7,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "loans")
+@Table(name = "loans", indexes = {
+    @Index(name = "idx_loan_user", columnList = "user_id")
+})
 @Data @NoArgsConstructor @AllArgsConstructor @Builder
 public class Loan {
 
@@ -15,6 +17,11 @@ public class Loan {
 
     @EqualsAndHashCode.Include
     @ToString.Include    private Long id;
+
+    @Version
+    @Column(name = "version")
+    @EqualsAndHashCode.Exclude
+    private Long version;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)

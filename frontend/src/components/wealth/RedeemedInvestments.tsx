@@ -2,7 +2,11 @@ import { useState, useEffect, useCallback } from 'react';
 import { Landmark, ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react';
 import { redemptionApi } from '../../api/redemption';
 import type { MfRedemption, DeploymentPlan } from '../../api/redemption';
-import { useMaskedText } from '../shared/Amount';
+import { isProceedsInProgress } from '../../api/redemption';
+import { ProceedsStatusBadge } from './ProceedsStatusBadge';
+import { useMaskedText } from '../../hooks/useMasked';
+import { clickable } from '../../components/shared/clickable';
+import { cx } from '../../components/shared/cx';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -16,12 +20,12 @@ function DeploymentPlanCard({ redemptionId }: { redemptionId: number }) {
     redemptionApi.getDeploymentPlan(redemptionId).then(r => setPlan(r.data)).catch(() => {}).finally(() => setLoading(false));
   }, [redemptionId]);
 
-  if (loading) return <div className="flex items-center gap-2 text-xs text-gray-500 py-2"><Loader2 size={12} className="animate-spin" /> Building deployment plan…</div>;
+  if (loading) return <div className="flex items-center gap-2 text-xs text-gray-500 py-2"><Loader2 size={16} className="animate-spin" /> Building deployment plan…</div>;
   if (!plan) return null;
 
   return (
-    <div className="mt-2 bg-surface-hover rounded-lg p-2.5">
-      <div className="flex items-center gap-1.5 text-2xs text-brand mb-2"><Sparkles size={11} /> Reinvestment plan</div>
+    <div className="mt-2 tint-surface tone-fuchsia p-2.5">
+      <div className="flex items-center gap-1.5 text-2xs font-semibold text-tone-ink mb-2"><Sparkles size={16} aria-hidden /> Reinvestment plan</div>
       <div className="space-y-1.5">
         {plan.tranches.map((t, i) => (
           <div key={i} className="flex items-start justify-between gap-2 text-2xs">
@@ -48,6 +52,7 @@ function RedemptionCard({ r, onReinvested }: { r: MfRedemption; onReinvested: ()
   const [amount, setAmount] = useState('');
   const [targetFund, setTargetFund] = useState('');
   const [saving, setSaving] = useState(false);
+  const inProgress = isProceedsInProgress(r);
 
   const recordReinvestment = async () => {
     if (!amount) return;
@@ -60,23 +65,28 @@ function RedemptionCard({ r, onReinvested }: { r: MfRedemption; onReinvested: ()
   };
 
   return (
-    <div className="border-b border-surface-border/40 last:border-0 py-2.5">
-      <div className="flex items-center justify-between cursor-pointer" onClick={() => setOpen(o => !o)}>
+    <div className={cx(
+      'relative rounded-lg border border-surface-border bg-surface-card pl-4 pr-3 py-2.5 transition-shadow hover:shadow-md',
+      'before:absolute before:left-0 before:top-2 before:bottom-2 before:w-1 before:rounded-full',
+      inProgress ? 'before:bg-neutral-vivid' : r.status === 'COMPLETED' ? 'before:bg-bull-vivid' : 'before:bg-sec',
+    )}>
+      <div className="flex items-center justify-between gap-3 cursor-pointer" {...clickable(() => setOpen(o => !o), open)}>
         <div className="min-w-0">
-          <div className="text-ink text-xs font-medium truncate max-w-[220px]">{r.fundName ?? r.symbol}</div>
-          <div className="text-2xs text-gray-600">
+          <div className="text-ink text-sm font-semibold truncate max-w-[min(100%,28rem)]">{r.fundName ?? r.symbol}</div>
+          <div className="text-2xs text-gray-500 mt-0.5">
             Redeemed {r.redemptionDate} · {r.gainType} · {maskText(fmtINR(r.redeemedAmount))}
-            {r.status === 'ACTIVE' && <span className="text-neutral"> · {maskText(fmtINR(r.cashRemaining))} left to reinvest</span>}
-            {r.status === 'COMPLETED' && <span className="text-bull"> · fully reinvested</span>}
+            {!inProgress && r.status === 'ACTIVE' && <span className="text-neutral"> · {maskText(fmtINR(r.cashRemaining))} left to reinvest</span>}
+            {!inProgress && r.status === 'COMPLETED' && <span className="text-bull"> · fully reinvested</span>}
           </div>
+          <div className="mt-1.5"><ProceedsStatusBadge r={r} /></div>
         </div>
-        {open ? <ChevronUp size={13} className="text-gray-500 shrink-0" /> : <ChevronDown size={13} className="text-gray-500 shrink-0" />}
+        {open ? <ChevronUp size={16} className="text-gray-500 shrink-0" /> : <ChevronDown size={16} className="text-gray-500 shrink-0" />}
       </div>
       {open && (
         <div className="mt-2 space-y-2">
           <div className="grid grid-cols-2 gap-2 text-2xs">
-            <div className="bg-surface-hover rounded p-2"><div className="stat-label text-2xs">Capital Gain</div><div className={`font-mono font-semibold ${r.capitalGain >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtINR(r.capitalGain))}</div></div>
-            <div className="bg-surface-hover rounded p-2"><div className="stat-label text-2xs">Estimated Tax</div><div className="font-mono font-semibold text-ink">{maskText(fmtINR(r.estimatedTax))}</div></div>
+            <div className={cx('tint-surface p-2', r.capitalGain >= 0 ? 'tone-bull' : 'tone-bear')}><div className="stat-label text-2xs">Capital Gain</div><div className={`text-money-sm num font-semibold ${r.capitalGain >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtINR(r.capitalGain))}</div></div>
+            <div className="tint-surface tone-amber p-2"><div className="stat-label text-2xs">Estimated Tax</div><div className="text-money-sm num font-semibold text-ink">{maskText(fmtINR(r.estimatedTax))}</div></div>
           </div>
           {r.reinvestments.length > 0 && (
             <div className="space-y-1">
@@ -129,13 +139,13 @@ export function RedeemedInvestments({ showEmpty = false }: { showEmpty?: boolean
   }
 
   return (
-    <div className="card">
-      <div className="flex items-center gap-2 mb-1">
-        <Landmark size={14} className="text-brand" />
+    <div className="card tone-amber">
+      <div className="flex items-center gap-2.5 mb-3">
+        <span className="icon-badge icon-badge-sm" aria-hidden><Landmark size={16} /></span>
         <h3 className="font-semibold text-ink text-sm">Redeemed Investments</h3>
-        <span className="text-2xs bg-brand/15 text-brand px-1.5 py-0.5 rounded-full">{redemptions.length}</span>
+        <span className="badge-tone !h-5 !px-2 num">{redemptions.length}</span>
       </div>
-      <div>
+      <div className="space-y-2">
         {redemptions.map(r => <RedemptionCard key={r.id} r={r} onReinvested={load} />)}
       </div>
     </div>

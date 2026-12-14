@@ -13,14 +13,30 @@ public interface MfRedemptionRepository extends JpaRepository<MfRedemption, Long
 
     List<MfRedemption> findByUserIdAndStatus(Long userId, String status);
     List<MfRedemption> findByUserIdOrderByRedemptionDateDesc(Long userId);
+    java.util.Optional<MfRedemption> findBySaleTransactionId(Long saleTransactionId);
+    java.util.Optional<MfRedemption> findByRequestEventId(Long requestEventId);
+    List<MfRedemption> findByUserIdAndProceedsStatus(Long userId, String proceedsStatus);
+    List<MfRedemption> findByUserIdAndStatusAndRedemptionType(Long userId, String status, String redemptionType);
+
+    @Query("""
+        SELECT COALESCE(SUM(COALESCE(r.estimatedProceeds, r.redeemedAmount, 0)), 0)
+        FROM MfRedemption r
+        WHERE r.userId = :userId AND r.proceedsStatus = 'IN_PROGRESS'
+        """)
+    BigDecimal sumPendingProceedsByUser(@Param("userId") Long userId);
 
     /**
      * Long-term gains already realised in a financial year — the running figure the ₹1,25,000
-     * exemption is consumed from. Null when there are none.
+     * exemption is consumed from. Includes MIXED redemptions' longTermGain parcel.
+     * Null when there are none.
      */
     @Query("""
-        SELECT SUM(r.capitalGain) FROM MfRedemption r
-        WHERE r.userId = :userId AND r.gainType = 'LTCG' AND r.capitalGain > 0
+        SELECT SUM(CASE
+            WHEN r.longTermGain IS NOT NULL THEN CASE WHEN r.longTermGain > 0 THEN r.longTermGain ELSE 0 END
+            WHEN r.gainType = 'LTCG' AND r.capitalGain > 0 THEN r.capitalGain
+            ELSE 0
+        END) FROM MfRedemption r
+        WHERE r.userId = :userId
           AND r.redemptionDate >= :fyStart AND r.redemptionDate <= :fyEnd
         """)
     BigDecimal sumLongTermGainsInFy(@Param("userId") Long userId,

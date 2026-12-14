@@ -20,6 +20,21 @@ public interface EmailFinancialEventRepository extends JpaRepository<EmailFinanc
 
     List<EmailFinancialEvent> findByUserIdAndStateInOrderByLastSeenAtDesc(Long userId, Collection<EventState> states, Pageable page);
 
+    List<EmailFinancialEvent> findByUserIdAndStateOrderByEventDateAscIdAsc(Long userId, EventState state);
+
+    List<EmailFinancialEvent> findByUserIdAndEventTypeInAndEventDateBetweenOrderByEventDateAscIdAsc(
+        Long userId, Collection<String> eventTypes, java.time.LocalDate from, java.time.LocalDate to);
+
+    List<EmailFinancialEvent> findByUserIdAndEventTypeAndEventDateBetweenOrderByEventDateDescIdDesc(
+        Long userId, String eventType, java.time.LocalDate from, java.time.LocalDate to);
+
+    List<EmailFinancialEvent> findByUserIdAndEventTypeOrderByEventDateDescIdDesc(Long userId, String eventType);
+
+    List<EmailFinancialEvent> findByUserIdAndStatementProviderIn(Long userId, Collection<String> providers);
+
+    @Query("select distinct e.statementProvider from EmailFinancialEvent e where e.userId = :userId and e.statementProvider is not null")
+    List<String> findStatementProviders(@Param("userId") Long userId);
+
     long countByUserIdAndStateIn(Long userId, Collection<EventState> states);
 
     @Query("select count(distinct e.gmailMessageId) from EmailFinancialEvent e where e.userId = :userId and e.state in :states")

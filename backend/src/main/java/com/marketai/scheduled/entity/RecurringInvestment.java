@@ -32,6 +32,11 @@ public class RecurringInvestment {
     @Column(nullable = false, length = 20)
     private Type type; // SIP | PPF | NPS | STOCK_SIP | ETF_SIP | BROKER_RECURRING
 
+    @Enumerated(EnumType.STRING)
+    @Builder.Default
+    @Column(length = 16)
+    private Frequency frequency = Frequency.MONTHLY;
+
     @Column(nullable = false, length = 200)
     private String label; // fund name, or "PPF - SBI", etc.
 
@@ -44,11 +49,17 @@ public class RecurringInvestment {
     @Column(name = "source_account_id")
     private Long sourceAccountId;
 
+    @Column(name = "mandate_ref", length = 80)
+    private String mandateRef;
+
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
 
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
+
+    @Column(name = "next_installment_date")
+    private LocalDate nextInstallmentDate;
 
     @Column(name = "tenure_months")
     private Integer tenureMonths; // null = ongoing/no fixed end
@@ -62,4 +73,6 @@ public class RecurringInvestment {
     private LocalDateTime createdAt = LocalDateTime.now();
 
     public enum Type { SIP, PPF, NPS, STOCK_SIP, ETF_SIP, BROKER_RECURRING }
+
+    public enum Frequency { MONTHLY, WEEKLY, QUARTERLY }
 }

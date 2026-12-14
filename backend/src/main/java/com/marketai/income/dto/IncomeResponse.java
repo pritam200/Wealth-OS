@@ -18,6 +18,9 @@ public class IncomeResponse {
     /** True when nothing was added because this transaction was already recorded; the existing
      *  record is returned. */
     private boolean alreadyRecorded;
+    private Long holdingId;
+    private String symbol;
+    private String isin;
     private String note;
     private LocalDateTime createdAt;
 }

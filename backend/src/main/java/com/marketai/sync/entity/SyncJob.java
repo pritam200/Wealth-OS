@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "sync_jobs", indexes = {
     @Index(name = "idx_sj_status_created", columnList = "status, created_at"),
+    @Index(name = "idx_sj_status_retry_created", columnList = "status, next_retry_at, created_at"),
     @Index(name = "idx_sj_user_status", columnList = "user_id, status"),
 })
 @Data @Builder @NoArgsConstructor @AllArgsConstructor
@@ -59,6 +60,10 @@ public class SyncJob {
     @Column(name = "max_attempts", nullable = false)
     @Builder.Default
     private Integer maxAttempts = 3;
+
+    /** Earliest timestamp a QUEUED job (or exponential-backoff retry) may be claimed by a worker. */
+    @Column(name = "next_retry_at")
+    private LocalDateTime nextRetryAt;
 
     /* Progress, updated as the job runs so the UI can show movement rather than a spinner. */
     @Column(name = "items_total")

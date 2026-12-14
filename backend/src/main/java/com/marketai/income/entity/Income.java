@@ -9,7 +9,9 @@ import java.time.LocalDateTime;
 @Entity
 @Table(name = "incomes", indexes = {
     @Index(name = "idx_income_user", columnList = "user_id"),
-    @Index(name = "idx_income_date", columnList = "income_date")
+    @Index(name = "idx_income_date", columnList = "income_date"),
+    @Index(name = "idx_income_holding", columnList = "holding_id"),
+    @Index(name = "idx_income_symbol", columnList = "symbol")
     },
     // One row per extracted line: an email (a bank statement) legitimately produces many rows, so
     // the key is the email plus the line's event fingerprint. It used to be the email alone, which
@@ -59,6 +61,18 @@ public class Income {
     /** Tax deducted at source from this income, when stated. {@code amount} is the gross figure. */
     @Column(precision = 18, scale = 2)
     private BigDecimal tds;
+
+    /** Holding this dividend came from, when matched to a tracked stock or MF holding. */
+    @Column(name = "holding_id")
+    private Long holdingId;
+
+    /** Ticker / scheme symbol (e.g. TCS.NS or INF...) when applicable. */
+    @Column(length = 50)
+    private String symbol;
+
+    /** Security ISIN when known. */
+    @Column(length = 20)
+    private String isin;
 
     @Column(nullable = false, updatable = false)
     @Builder.Default

@@ -14,11 +14,18 @@ import java.time.LocalDate;
  *                          31 Jan 2018), capped at the sale price
  */
 public record TaxLot(String lotId, LocalDate acquiredOn, BigDecimal units,
-                     BigDecimal costPerUnit, BigDecimal fmv20180131) {
+                     BigDecimal costPerUnit, BigDecimal fmv20180131, boolean acquisitionDateUnknown) {
+
+    public TaxLot(String lotId, LocalDate acquiredOn, BigDecimal units,
+                  BigDecimal costPerUnit, BigDecimal fmv20180131) {
+        this(lotId, acquiredOn, units, costPerUnit, fmv20180131, false);
+    }
 
     /** Long-term when held for <i>more than</i> twelve months — a unit sold on the first
-     *  anniversary of its purchase is still short-term. */
+     *  anniversary of its purchase is still short-term. Lots with unknown purchase date are never
+     *  treated as long-term by default. */
     public boolean isLongTermAsOf(LocalDate disposalDate) {
+        if (acquisitionDateUnknown) return false;
         return CapitalGainsRates.isLongTerm(acquiredOn, disposalDate);
     }
 

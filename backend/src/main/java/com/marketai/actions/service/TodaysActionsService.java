@@ -357,6 +357,7 @@ public class TodaysActionsService {
             req.setCurrentValue(h.getCurrentValue());
             req.setQuantity(h.getQuantity());
             req.setTotalMfPortfolioValue(ctx.getMfValue());
+            req.setUserId(userId);
             if (sipDetector != null) {
                 var sip = sipDetector.detect(userId, h.getSymbol());
                 req.setSipStatus(sip.status());

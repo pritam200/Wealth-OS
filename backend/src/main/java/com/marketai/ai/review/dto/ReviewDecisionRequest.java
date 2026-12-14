@@ -22,4 +22,13 @@ public class ReviewDecisionRequest {
     private String note;
     /** ACCEPT and REJECT are remembered for items of the same kind unless this is false. */
     private Boolean rememberForSimilar;
+    /**
+     * An EDIT is generalised to the same kind of email (merchant, sub-type, amount slot, date) unless this is false.
+     * Merchant and sub-type apply after one edit; amounts and dates after two, or one with {@link #alwaysDoThis}.
+     */
+    private Boolean rememberCorrection;
+    /** Treat this answer as a standing rule at once, even for amounts and dates. */
+    private Boolean alwaysDoThis;
+    /** On REJECT: this kind of email is never a transaction, so skip it from now on. */
+    private Boolean notATransaction;
 }

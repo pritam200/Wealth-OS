@@ -28,6 +28,28 @@ export interface QuoteDto {
   marketCap: number;
   pe: number;
   sector: string;
+  pb?: number | null;
+  dividendYield?: number | null;
+  roe?: number | null;
+  debtToEquity?: number | null;
+  revenueGrowth?: number | null;
+  earningsGrowth?: number | null;
+  profitMargin?: number | null;
+  currentRatio?: number | null;
+  eps?: number | null;
+  fundamentalsUpdatedAt?: string | null;
+  industry?: string | null;
+  totalRevenue?: number | null;
+  ebitda?: number | null;
+  operatingCashflow?: number | null;
+  freeCashflow?: number | null;
+  totalDebt?: number | null;
+  totalCash?: number | null;
+  grossMargin?: number | null;
+  operatingMargin?: number | null;
+  financialCurrency?: string | null;
+  mostRecentQuarter?: string | null;
+  lastFiscalYearEnd?: string | null;
   lastUpdated: string;
   /** Exchange timestamp of the price, when the provider gave one. */
   marketTime?: string | null;
@@ -214,10 +236,12 @@ export interface HoldingDto {
   weightPercent: number;
   broker?: string | null;
   folio?: string | null;
+  isin?: string | null;
   /** AMFI scheme code for a mutual fund; null for stocks and unlinked funds. */
   amfiSchemeCode?: string | null;
   buyDate?: string | null;
   xirr?: number | null;
+  dividendsReceived?: number | null;
   /** Day the price is from; null when unknown. */
   priceAsOf?: string | null;
   /** MARKET = current price; STALE = price older than a few days; COST = no price, valued at cost. */
@@ -240,8 +264,8 @@ export interface TransactionDto {
   holdingId: number;
   symbol: string;
   fundName: string;
-  /** BONUS = nil-cost shares allotted; SPLIT = a split or merger ratio, carries no units or money. */
-  type: 'BUY' | 'SELL' | 'BONUS' | 'SPLIT';
+  /** BONUS = nil-cost shares allotted; SPLIT = a split or merger ratio; TRANSFER_IN/OUT = tax-neutral move; DEMERGER = s.49(2C)/(2D) apportionment. */
+  type: 'BUY' | 'SELL' | 'BONUS' | 'SPLIT' | 'TRANSFER_IN' | 'TRANSFER_OUT' | 'DEMERGER';
   quantity: number;
   price: number;
   totalAmount: number;
@@ -260,10 +284,20 @@ export interface PortfolioSummary {
   currentValue: number;
   totalPnl: number;
   totalPnlPercent: number;
+  dayChange?: number | null;
+  dayChangePercent?: number | null;
+  beta?: number | null;
+  sharpeRatio?: number | null;
+  volatility?: number | null;
+  maxDrawdown?: number | null;
+  cagr?: number | null;
+  xirr?: number | null;
   stocksInvested?: number;
   stocksCurrentValue?: number;
   mfInvested?: number;
   mfCurrentValue?: number;
+  redemptionProceedsPending?: number;
+  pendingRedemptionsCount?: number;
   holdingsAtCost?: number;
   valueAtCost?: number;
   holdingsStale?: number;
@@ -295,4 +329,10 @@ export interface AiResponse {
   signal: string;
   rawResponse: string;
   generatedAt: string;
+  dataTimestamp?: string | null;
+  methodology?: string | null;
+  assumptions?: string[] | null;
+  limitations?: string[] | null;
+  dataSources?: string[] | null;
+  confidence?: 'HIGH' | 'MEDIUM' | 'LOW' | null;
 }

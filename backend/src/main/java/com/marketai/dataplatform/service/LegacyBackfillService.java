@@ -37,6 +37,12 @@ public class LegacyBackfillService {
     private final IngestionPipeline pipeline;
     private final ObjectMapper mapper;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.dataplatform.repo.RawFinancialDataRepository rawRepo;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.dataplatform.repo.TransactionSourceRepository sourceRepo;
+
     public record Summary(int examined, int created, int alreadyPresent, int rejected, int email, int manual, List<String> errors) {}
 
     public Summary backfill(Long userId) {
@@ -48,15 +54,26 @@ public class LegacyBackfillService {
         java.util.Set<Long> migrated = new java.util.HashSet<>(canonical.findLegacyTransactionIds(userId));
         for (Transaction t : rows) {
             if (migrated.contains(t.getId())) { present++; continue; }
+            if (t.getNotes() != null && t.getNotes().contains("Assumed opening position")) { present++; continue; }
             boolean fromEmail = isEmail(t);
             try {
-                RawRecord rec = new RawRecord(RecordKind.TRANSACTION, null, recordId(t), payload(t, fromEmail), LegacyTransactionNormalizer.SCHEMA);
+                String recId = recordId(t);
+                RawRecord rec = new RawRecord(RecordKind.TRANSACTION, null, recId, payload(t, fromEmail), LegacyTransactionNormalizer.SCHEMA);
                 IngestionPipeline.Result res = pipeline.ingest(new IngestionPipeline.Request(userId, null, null,
                     fromEmail ? SourceType.EMAIL : SourceType.MANUAL, fromEmail ? EmailSignalRecorder.PROVIDER : "manual",
                     ProviderMode.LIVE, List.of(rec), null, true));
-                res.touchedEntryIds.stream().findFirst().flatMap(canonical::findById).ifPresent(e -> {
-                    if (e.getLegacyTransactionId() == null) { e.setLegacyTransactionId(t.getId()); canonical.save(e); }
-                });
+                Long linkedId = res.touchedEntryIds.stream().findFirst().orElse(null);
+                if (linkedId == null && fromEmail && rawRepo != null && sourceRepo != null) {
+                    // When EmailSignalRecorder already persisted this raw_financial_data row,
+                    // IngestionPipeline deduplicates it with empty touchedEntryIds — resolve the
+                    // existing TransactionSource so legacy_transaction_id is still linked.
+                    linkedId = findCanonicalIdForRawRecord(userId, recId);
+                }
+                if (linkedId != null) {
+                    canonical.findById(linkedId).ifPresent(e -> {
+                        if (e.getLegacyTransactionId() == null) { e.setLegacyTransactionId(t.getId()); canonical.save(e); }
+                    });
+                }
                 if (res.created > 0) created++; else if (res.rejected > 0) { rejected++; errors.addAll(res.errors); } else present++;
                 if (fromEmail) email++; else manual++;
             } catch (Exception e) {
@@ -66,6 +83,17 @@ public class LegacyBackfillService {
         }
         log.info("event=backfill_completed userId={} examined={} created={} alreadyPresent={} rejected={}", userId, rows.size(), created, present, rejected);
         return new Summary(rows.size(), created, present, rejected, email, manual, errors.stream().limit(20).toList());
+    }
+
+    private Long findCanonicalIdForRawRecord(Long userId, String externalRecordId) {
+        if (externalRecordId == null) return null;
+        for (RawFinancialData r : rawRepo.findByUserIdAndExternalRecordId(userId, externalRecordId)) {
+            if (r.getSourceType() != SourceType.EMAIL) continue;
+            for (TransactionSource s : sourceRepo.findByRawRecordId(r.getId())) {
+                if (s.getTransactionId() != null) return s.getTransactionId();
+            }
+        }
+        return null;
     }
 
     private static boolean isEmail(Transaction t) {
@@ -94,6 +122,7 @@ public class LegacyBackfillService {
         if (t.getRatioFrom() != null) n.put("ratioFrom", t.getRatioFrom().toPlainString());
         if (t.getRatioTo() != null) n.put("ratioTo", t.getRatioTo().toPlainString());
         var p = t.getProvenance();
+        if (p != null && p.getSourceEmailId() != null) n.put("gmailMessageId", p.getSourceEmailId());
         if (p != null && p.getSourceReference() != null) n.put("reference", p.getSourceReference());
         if (p != null && p.getExtractionConfidence() != null) n.put("confidence", p.getExtractionConfidence());
         n.put("legacyTransactionId", t.getId());

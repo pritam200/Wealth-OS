@@ -1,3 +1,11 @@
+/**
+ * Single source of truth for chart colours and recharts defaults.
+ * Recharts styles axes, grids, tooltips and legends through inline props rather than CSS, so these values
+ * come from the CSS variables in index.css (they flip with the theme).
+ * Features: finer axis/grid/tooltip, gradient helper, 10 colour-blind-checked series, patterns, sparkline defaults,
+ * reduced-motion aware animation, a11y summary helper. Series values come from --series-N (tokens.css).
+ */
+import type { CSSProperties } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Banknote, Laptop, Coins, Percent, Home, Briefcase, Tag, Utensils, Plane, Zap,
@@ -5,111 +13,113 @@ import {
   UtensilsCrossed, ArrowLeftRight,
 } from 'lucide-react';
 
-/**
- * Single source of truth for chart colours.
- *
- * Recharts styles axes, grids, tooltips and legends through inline props rather than CSS, so
- * these values cannot come from Tailwind tokens — they were previously hardcoded per chart,
- * which is why several tooltips stayed dark after the theme flipped to light. Everything a
- * chart needs now lives here.
- *
- * Keep these in step with `tailwind.config.js`; the hexes below mirror the same tokens.
- */
-
-/* ── Semantic ─────────────────────────────────────────────────────────── */
+/* ── Semantic (unchanged names; values now follow the Ink & Indigo tokens) ── */
 export const CHART = {
-  bull:    '#047857',   // positive / gain
-  bear:    '#DC2626',   // negative / loss
-  neutral: '#B45309',   // warning / watch
-  brand:   '#2563EB',   // primary
-
-  ink:     '#0F172A',   // headline text on a chart
-  text:    '#475569',   // axis tick labels — 7.5:1 on white
-  muted:   '#5B6B7F',   // secondary labels — 5.45:1 on white
-  grid:    '#E3E8EF',   // gridlines / axis lines
-  surface: '#FFFFFF',   // tooltip + chart background
-  border:  '#E3E8EF',
+  bull: 'rgb(var(--bull-fill))',     // FILL tone: vivid green for lines/bars (the text tone --bull is darker on light)
+  bear: 'rgb(var(--bear-fill))',
+  neutral: 'rgb(var(--warn-fill))',
+  brand: 'rgb(var(--brand))',
+  ai: 'rgb(var(--ai-fill))',
+  info: 'rgb(var(--info-fill))',
+  ink: 'rgb(var(--ink))',
+  text: 'rgb(var(--gray-500))',
+  muted: 'rgb(var(--gray-600))',
+  grid: 'rgb(var(--surface-border))',
+  surface: 'rgb(var(--surface-panel))',
+  border: 'rgb(var(--surface-border))',
+  card: 'rgb(var(--surface-card))',
+  /** The page's section hue (violet on funds, blue on stocks…) and its gradient partner. */
+  sec: 'rgb(var(--sec))',
+  secTo: 'rgb(var(--sec-to))',
+  teal: 'rgb(var(--teal))',
+  violet: 'rgb(var(--violet))',
+  amber: 'rgb(var(--amber))',
+  rose: 'rgb(var(--rose))',
+  blue: 'rgb(var(--blue))',
 } as const;
 
-/**
- * Categorical palette for multi-series charts (asset classes, per-holding allocation).
- * Ordered so adjacent slices stay distinguishable, and every entry holds >= 3:1 against
- * white so a thin slice or line is still visible.
- */
-export const CHART_SERIES = [
-  '#2563EB', // blue
-  '#047857', // emerald
-  '#B45309', // amber
-  '#059669', // violet
-  '#DC2626', // red
-  '#0E7490', // teal
-  '#A21CAF', // fuchsia
-  '#4D7C0F', // olive
-  '#B91C1C', // brick
-  '#1E40AF', // deep blue
-  '#065F46', // deep emerald
-  '#92400E', // deep amber
-] as const;
-
+/** 12 series: 1–6 are six distinct hue families (indigo, emerald, amber, rose, sky, orange); 7–12 need a label or marker. */
+export const CHART_SERIES = Array.from({ length: 12 }, (_, i) => `rgb(var(--series-${i + 1}))`) as readonly string[];
 export const seriesColor = (i: number) => CHART_SERIES[i % CHART_SERIES.length];
 
-/* ── Reusable recharts props ──────────────────────────────────────────── */
+/** Dash patterns for the same series (use on lines when > 4 series are shown, or in print / high-contrast). */
+export const SERIES_DASH = [undefined, '6 4', '2 3', '10 4 2 4', undefined, '6 4', '2 3', '10 4 2 4'] as const;
+/** Marker shapes for scatter / line end-points. */
+export const SERIES_MARKER = ['circle', 'square', 'diamond', 'triangle', 'circle', 'square', 'diamond', 'triangle'] as const;
 
-/** Tooltip surface. Light card + dark text, matching the rest of the UI. */
-export const tooltipStyle = {
-  background: CHART.surface,
-  border: `1px solid ${CHART.border}`,
-  borderRadius: 8,
-  fontSize: 11,
-  boxShadow: '0 4px 16px rgba(15,23,42,0.10)',
+/* ── Recharts props ── */
+export const tooltipStyle: CSSProperties = {
+  background: 'rgb(var(--surface-panel) / 0.92)',
+  backdropFilter: 'blur(10px) saturate(1.4)',
+  WebkitBackdropFilter: 'blur(10px) saturate(1.4)',
+  border: '1px solid rgb(var(--sec) / 0.25)',
+  borderRadius: 12,
+  fontSize: 12,
+  padding: '8px 12px',
+  boxShadow: 'var(--shadow-lg)',
   color: CHART.ink,
-} as const;
+};
+export const tooltipItemStyle: CSSProperties = { color: CHART.ink, padding: 0 };
+export const tooltipLabelStyle: CSSProperties = { color: CHART.muted, fontSize: 12, marginBottom: 4 };
+export const tooltipCursor = { stroke: 'rgb(var(--gray-700))', strokeDasharray: '3 3', strokeWidth: 1 };
+export const barCursor = { fill: 'rgb(var(--sec) / 0.08)' };
 
-/** Tooltip value/label text — recharts colours items from the series by default, which can
- *  produce a pale value on a white tooltip. */
-export const tooltipItemStyle = { color: CHART.ink } as const;
-export const tooltipLabelStyle = { color: CHART.muted, fontSize: 11 } as const;
-
-/** Axis defaults: readable ticks, hairline axis line. */
 export const axisProps = {
-  stroke: CHART.grid,
-  tick: { fill: CHART.text, fontSize: 11 },
+  stroke: 'transparent',            // no axis line: the grid carries the structure
+  tick: { fill: CHART.text, fontSize: 12 },
   tickLine: false,
+  axisLine: false,
+  tickMargin: 8,
 } as const;
 
 export const gridProps = {
   stroke: CHART.grid,
-  strokeDasharray: '3 3',
+  strokeDasharray: '3 4',
+  strokeOpacity: 0.9,
   vertical: false,
 } as const;
 
-export const legendStyle = { fontSize: 11, color: CHART.muted } as const;
+export const legendStyle: CSSProperties = { fontSize: 12, color: CHART.text };
+
+/** Line / area defaults. */
+export const lineProps = { strokeWidth: 2.25, dot: false, activeDot: { r: 4, strokeWidth: 2, stroke: CHART.card }, strokeLinecap: 'round' } as const;
+export const barProps = { radius: [6, 6, 0, 0] as [number, number, number, number], maxBarSize: 28 };
+export const pieProps = { innerRadius: '62%', outerRadius: '92%', paddingAngle: 2, stroke: CHART.card, strokeWidth: 2 } as const;
+
+/** Sparkline (KPI cards): 56×28, no axes, 1.5px, last-point dot, colour from the trend sign. */
+export const SPARK = { width: 56, height: 28, strokeWidth: 1.5 } as const;
+export const trendColor = (delta: number | null) => (delta == null || delta === 0 ? CHART.text : delta > 0 ? CHART.bull : CHART.bear);
 
 /**
- * Category colours for income sources / expense categories — used both decoratively (legend
- * dots, progress bars) and as literal text colour (badge labels, headline amounts in
- * TransactionDetail). Every value clears 4.8:1 on white, so a badge or amount rendered in one
- * of these is never the near-invisible pastel the dark-theme originals were.
+ * Gradient for <Area>: <defs>{areaGradient('nw', CHART.brand)}</defs> … <Area fill="url(#nw)" />
+ * (returns the props for a <linearGradient>'s stops; render in JSX.)
  */
+export const areaGradientStops = (color: string, from = 0.26, to = 0) => [
+  { offset: '0%', color, opacity: from }, { offset: '100%', color, opacity: to },
+] as const;
+
+/** Animate unless the user asked for reduced motion. Use as <Line isAnimationActive={chartAnimates()} animationDuration={600} />. */
+export const chartAnimates = () => typeof window === 'undefined' || !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+export const CHART_ANIM = { animationDuration: 600, animationEasing: 'ease-out' } as const;
+
+/** One-sentence text alternative for ChartFrame's role="img": "Net worth rose from ₹16 L (Jan) to ₹20.1 L (Dec), +26%". */
+export function chartSummary(label: string, first: { x: string; v: string }, last: { x: string; v: string }, pct?: string) {
+  return `${label}: ${first.v} (${first.x}) to ${last.v} (${last.x})${pct ? `, ${pct}` : ''}`;
+}
+
+/* ── Category colours + icons: unchanged API ── */
 export const CATEGORY_COLORS: Record<string, string> = {
-  // Income sources
-  Salary: '#047857', Freelance: '#2563EB', Dividend: '#B45309',
-  Interest: '#0E7490', Rental: '#6D28D9', Business: '#4D7C0F', Other: '#475569',
-  // Expense categories
-  Food: '#B45309', Travel: '#2563EB', Utilities: '#6D28D9',
-  Entertainment: '#A21CAF', Health: '#047857', Shopping: '#DC2626',
-  EMI: '#DC2626', Investment: '#0E7490',
-  'Food Delivery': '#EA580C', Groceries: '#65A30D', 'Restaurant / Outing': '#C2410C',
-  'Account Transfer': '#64748B',
+  Salary: seriesColor(1), Freelance: seriesColor(0), Dividend: seriesColor(2),
+  Interest: seriesColor(5), Rental: seriesColor(3), Business: seriesColor(7), Other: seriesColor(8),
+  Food: seriesColor(2), Travel: seriesColor(0), Utilities: seriesColor(3),
+  Entertainment: seriesColor(6), Health: seriesColor(9), Shopping: seriesColor(4),
+  EMI: seriesColor(10), Investment: seriesColor(5),
+  'Food Delivery': seriesColor(10), Groceries: seriesColor(7), 'Restaurant / Outing': seriesColor(11),
+  'Bank Charges': seriesColor(4), Bills: seriesColor(8), Fuel: seriesColor(2), Medical: seriesColor(9),
+  'Account Transfer': 'rgb(var(--gray-600))',
 };
+export const categoryColor = (key: string) => CATEGORY_COLORS[key] ?? 'rgb(var(--gray-500))';
 
-export const categoryColor = (key: string) => CATEGORY_COLORS[key] ?? '#475569';
-
-/**
- * Icon per income source / expense category, for the badge next to each transaction row.
- * Purely decorative — falls back to a generic tag icon for any category not listed here
- * (e.g. a custom category added via the planner's editable-keywords UI).
- */
 export const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Salary: Banknote, Freelance: Laptop, Dividend: Coins, Interest: Percent,
   Rental: Home, Business: Briefcase, Other: Tag,
@@ -118,5 +128,4 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
   'Food Delivery': Bike, Groceries: ShoppingCart, 'Restaurant / Outing': UtensilsCrossed,
   'Account Transfer': ArrowLeftRight,
 };
-
 export const categoryIcon = (key: string): LucideIcon => CATEGORY_ICONS[key] ?? Tag;

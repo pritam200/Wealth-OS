@@ -1,16 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, memo } from 'react';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { TrendingUp } from 'lucide-react';
 import { netWorthApi } from '../../api/planning';
 import type { NetWorthSnapshot } from '../../api/planning';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 import { CHART, tooltipStyle } from '../../theme/chartTheme';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
 const fmtShort = (n: number) => n >= 1e7 ? `₹${(n / 1e7).toFixed(1)}Cr` : n >= 1e5 ? `₹${(n / 1e5).toFixed(1)}L` : `₹${(n / 1e3).toFixed(0)}k`;
 
-export function NetWorthTrend() {
+function NetWorthTrendImpl() {
   const maskText = useMaskedText();
   const [series, setSeries] = useState<NetWorthSnapshot[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -40,9 +40,9 @@ export function NetWorthTrend() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2">
-          <TrendingUp size={14} className="text-brand" />
+          <TrendingUp size={16} className="text-brand" />
           <h3 className="font-semibold text-ink text-sm">Net Worth Trend</h3>
         </div>
         {series.length > 1 && (
@@ -70,3 +70,4 @@ export function NetWorthTrend() {
     </div>
   );
 }
+export const NetWorthTrend = memo(NetWorthTrendImpl);

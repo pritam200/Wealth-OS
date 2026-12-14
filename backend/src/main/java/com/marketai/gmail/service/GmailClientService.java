@@ -24,10 +24,14 @@ import java.io.File;
 import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
@@ -86,6 +90,10 @@ public class GmailClientService {
                 .build();
     }
 
+    private static final long OAUTH_STATE_TTL_SECONDS = 900L;
+    private static final SecureRandom STATE_RNG = new SecureRandom();
+    private final ConcurrentHashMap<String, Long> consumedOAuthNonces = new ConcurrentHashMap<>();
+
     public String getAuthorizationUrl(Long userId) throws Exception {
         String signedState = signState(userId);
         return buildFlow()
@@ -97,24 +105,54 @@ public class GmailClientService {
     }
 
     public Long verifyAndExtractUserId(String state) {
-        if (state == null || !state.contains(".")) return null;
+        if (state == null || !state.contains(".") || clientSecret == null || clientSecret.isBlank()) return null;
         int dot = state.lastIndexOf('.');
-        String userIdStr = state.substring(0, dot);
+        String payload = state.substring(0, dot);
         String providedSig = state.substring(dot + 1);
-        try {
-            Long userId = Long.parseLong(userIdStr);
-            String expectedSig = hmacSha256(userIdStr);
-            if (expectedSig.equals(providedSig)) return userId;
-            log.warn("OAuth state signature mismatch for userId={}", userIdStr);
+        String[] parts = payload.split(":", -1);
+        if (parts.length != 3) {
+            log.warn("OAuth state has invalid payload format");
             return null;
+        }
+        try {
+            Long userId = Long.parseLong(parts[0]);
+            long issuedAt = Long.parseLong(parts[1]);
+            String nonce = parts[2];
+            if (nonce.length() < 16) return null;
+
+            long now = Instant.now().getEpochSecond();
+            if (now - issuedAt > OAUTH_STATE_TTL_SECONDS || issuedAt - now > 60) {
+                log.warn("OAuth state expired for userId={}", userId);
+                return null;
+            }
+
+            String expectedSig = hmacSha256(payload);
+            boolean sigMatches = MessageDigest.isEqual(
+                expectedSig.getBytes(StandardCharsets.UTF_8),
+                providedSig.getBytes(StandardCharsets.UTF_8));
+            if (!sigMatches) {
+                log.warn("OAuth state signature mismatch for userId={}", userId);
+                return null;
+            }
+
+            consumedOAuthNonces.entrySet().removeIf(e -> e.getValue() < now);
+            Long existing = consumedOAuthNonces.putIfAbsent(nonce, issuedAt + OAUTH_STATE_TTL_SECONDS);
+            if (existing != null) {
+                log.warn("OAuth state replay detected for userId={}", userId);
+                return null;
+            }
+            return userId;
         } catch (Exception e) {
             log.warn("Failed to verify OAuth state: {}", e.getMessage());
             return null;
         }
     }
 
-    private String signState(Long userId) throws Exception {
-        String payload = String.valueOf(userId);
+    String signState(Long userId) throws Exception {
+        byte[] nonceBytes = new byte[12];
+        STATE_RNG.nextBytes(nonceBytes);
+        String nonce = Base64.getUrlEncoder().withoutPadding().encodeToString(nonceBytes);
+        String payload = userId + ":" + Instant.now().getEpochSecond() + ":" + nonce;
         return payload + "." + hmacSha256(payload);
     }
 
@@ -298,6 +336,13 @@ public class GmailClientService {
                 .filter(h -> "Subject".equalsIgnoreCase(h.getName()))
                 .map(h -> h.getValue())
                 .findFirst().orElse("");
+    }
+
+    /** The day Gmail received the message, in India — null when Gmail did not say. */
+    public static java.time.LocalDate receivedDate(Message message) {
+        if (message == null || message.getInternalDate() == null) return null;
+        return java.time.Instant.ofEpochMilli(message.getInternalDate())
+            .atZone(java.time.ZoneId.of("Asia/Kolkata")).toLocalDate();
     }
 
     public String getBodyText(Message message) {

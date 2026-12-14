@@ -3,7 +3,8 @@ import { PiggyBank, Loader2 } from 'lucide-react';
 import { investPlanApi } from '../../api/analyst';
 import type { InvestPlan, InvestRisk } from '../../api/analyst';
 import { formatINR } from '../../utils/currency';
-import { useMaskedText, MaskedSentence } from '../shared/Amount';
+import { MaskedSentence } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const HORIZONS = [1, 2, 3, 5, 7, 10, 15];
 const RISKS: { value: InvestRisk; label: string; hint: string }[] = [
@@ -34,9 +35,9 @@ export function InvestSavingsCard() {
 
   return (
     <div className="card">
-      <h3 className="section-title mb-1 flex items-center gap-2"><PiggyBank size={15} className="text-brand-light" /> Invest my savings</h3>
+      <h3 className="section-title mb-1 flex items-center gap-2"><PiggyBank size={16} className="text-brand-light" /> Invest my savings</h3>
       <p className="text-xs text-gray-500 mb-3">Enter an amount you have saved. The split checks card dues and your emergency fund first, then fills what your portfolio is short of.</p>
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-2 items-end">
         <label className="text-2xs text-gray-500">Amount (₹)
           <input inputMode="numeric" value={amount} onChange={e => setAmount(e.target.value)} onKeyDown={e => e.key === 'Enter' && run()}
             placeholder="200000" className="input-field text-xs mt-1 w-full" />
@@ -52,7 +53,7 @@ export function InvestSavingsCard() {
           </select>
         </label>
         <button onClick={run} disabled={busy} className="btn-primary text-xs flex items-center justify-center gap-1.5 h-[34px]">
-          {busy && <Loader2 size={12} className="animate-spin" />} Suggest a split
+          {busy && <Loader2 size={16} className="animate-spin" />} Suggest a split
         </button>
       </div>
       {error && <p className="text-xs text-bear mt-2">{error}</p>}

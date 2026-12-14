@@ -55,7 +55,9 @@ public class RecommendationController {
             @org.springframework.security.core.annotation.AuthenticationPrincipal com.marketai.auth.entity.User user,
             @RequestBody MfRecommendationRequest req) {
         // SIP or lump sum comes from the user's own records, never from the request body.
-        var sip = sipDetector.detect(user != null ? user.getId() : null, req.getSymbol());
+        Long uid = user != null ? user.getId() : null;
+        req.setUserId(uid);
+        var sip = sipDetector.detect(uid, req.getSymbol());
         req.setSipStatus(sip.status());
         req.setSipAmount(sip.amount());
         return ResponseEntity.ok(engine.recommendMf(req));

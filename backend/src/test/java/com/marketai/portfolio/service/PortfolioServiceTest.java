@@ -254,6 +254,21 @@ class PortfolioServiceTest {
     }
 
     @Test
+    void twoPartialFillsWithDistinctTradeNumbersAreNotCollapsedEvenWhenTaggedPdfLlm() {
+        Holding h = Holding.builder().id(5L).symbol("TITAN").build();
+        when(holdingRepository.findByPortfolioIdAndSymbol(PORTFOLIO_ID, "TITAN")).thenReturn(Optional.of(h));
+        Transaction firstFill = fill("603323005", "1", "4740.60");
+        firstFill.getProvenance().setExtractionMethod("PDF_LLM");
+        when(transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(5L)).thenReturn(List.of(firstFill));
+        LocalDate d = LocalDate.of(2026, 10, 13);
+
+        // Second partial fill at the same price with its own exchange trade number: distinct trade.
+        assertThat(service.isDuplicateTrade(PORTFOLIO_ID, "TITAN", d, new BigDecimal("1"), new BigDecimal("4740.60"), "603323006", 0)).isFalse();
+        // Re-reading the exact same trade number is still a duplicate.
+        assertThat(service.isDuplicateTrade(PORTFOLIO_ID, "TITAN", d, new BigDecimal("1"), new BigDecimal("4740.60"), "603323005", 0)).isTrue();
+    }
+
+    @Test
     void aTradeJoinsTheSameStockOnlyAtTheSameBroker() {
         when(holdingRepository.findByPortfolioIdAndSymbol(PORTFOLIO_ID, "LT.NS")).thenReturn(Optional.empty());
         when(holdingRepository.findByPortfolioIdAndSymbol(PORTFOLIO_ID, "LT"))
@@ -718,5 +733,18 @@ class PortfolioServiceTest {
         // Next month's instalment is a new purchase.
         assertThat(service.isDuplicateFundPurchase(PORTFOLIO_ID, "SBIMIDCAP.MF", LocalDate.of(2026, 10, 5),
             new BigDecimal("2.813"), new BigDecimal("177.74"))).isFalse();
+    }
+
+    @Test
+    void consecutiveDailySipInstalmentsAtDistinctNavsAreNotDuplicates() {
+        Transaction monday = Transaction.builder().type(Transaction.TransactionType.BUY)
+            .quantity(new BigDecimal("1.3726")).price(new BigDecimal("364.2625"))
+            .transactionDate(LocalDate.of(2026, 12, 7)).build();
+        when(holdingRepository.findByPortfolioIdAndSymbol(PORTFOLIO_ID, "SBIMIDCAP.MF")).thenReturn(Optional.of(fund()));
+        when(transactionRepository.findByHoldingIdOrderByTransactionDateAscIdAsc(7L)).thenReturn(List.of(monday));
+
+        // Tuesday's ₹499.98 daily SIP at Tuesday's NAV is a distinct allotment, not a duplicate.
+        assertThat(service.isDuplicateFundPurchase(PORTFOLIO_ID, "SBIMIDCAP.MF", LocalDate.of(2026, 12, 8),
+            new BigDecimal("1.3716"), new BigDecimal("364.5158"))).isFalse();
     }
 }

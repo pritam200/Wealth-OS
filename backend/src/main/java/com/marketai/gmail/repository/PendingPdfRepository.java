@@ -34,6 +34,9 @@ public interface PendingPdfRepository extends JpaRepository<PendingPdf, Long> {
 
     List<PendingPdf> findByUserIdAndGmailMessageId(Long userId, String gmailMessageId);
 
+    /** Same-sender statements queued around the same time (one mailback request often sends several). */
+    List<PendingPdf> findByUserIdAndSenderAndCreatedAtBetween(Long userId, String sender, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
     // Used by the reconciliation report to count PDFs per status without loading every row.
     long countByUserIdAndStatus(Long userId, String status);
 

@@ -20,6 +20,8 @@ public class ReconciliationController {
     private final com.marketai.reconciliation.service.DataAuditService dataAuditService;
     private final com.marketai.reconciliation.service.DataRebuildService dataRebuildService;
     private final com.marketai.reconciliation.service.BrokerStatementResetService statementResetService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.service.StatementIntake statementIntake;
 
     /** Read-only: every stored record classified VERIFIED / DUPLICATE / CONFLICT / CORRUPTED / MISSING / REQUIRES_RECONCILIATION. */
     @GetMapping("/data-audit")
@@ -53,7 +55,7 @@ public class ReconciliationController {
         return ResponseEntity.ok(dataRebuildService.rebuild(user.getId(), req));
     }
 
-    /** What resetting a broker portfolio's shares to its holdings statement would change. Nothing is written. */
+    /** How a broker portfolio's holdings differ from its holdings statement. Nothing is written. */
     @PostMapping(value = "/statement-reset/preview", consumes = "multipart/form-data")
     public ResponseEntity<com.marketai.reconciliation.service.BrokerStatementResetService.Preview> statementResetPreview(
             @AuthenticationPrincipal User user,
@@ -63,16 +65,40 @@ public class ReconciliationController {
         return ResponseEntity.ok(statementResetService.preview(user.getId(), portfolioId, asOf, statementRows(file)));
     }
 
-    /** Needs a fresh backup id and confirm="RESET"; the same file and date as the preview. */
+    /** Saves the statement beside the ledger and returns its differences. The ledger is not changed. */
     @PostMapping(value = "/statement-reset/apply", consumes = "multipart/form-data")
     public ResponseEntity<com.marketai.reconciliation.service.BrokerStatementResetService.Preview> statementResetApply(
             @AuthenticationPrincipal User user,
             @RequestParam("file") org.springframework.web.multipart.MultipartFile file,
             @RequestParam("portfolioId") Long portfolioId,
-            @RequestParam("asOf") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate asOf,
-            @RequestParam("backupId") Long backupId,
-            @RequestParam("confirm") String confirm) {
-        return ResponseEntity.ok(statementResetService.apply(user.getId(), portfolioId, asOf, statementRows(file), backupId, confirm));
+            @RequestParam("asOf") @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate asOf) {
+        var rows = statementRows(file);
+        Long statementId = keepBrokerStatement(user.getId(), file);
+        com.marketai.reconciliation.service.BrokerStatementResetService.Preview result;
+        try {
+            result = statementResetService.apply(user.getId(), portfolioId, asOf, rows);
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            if (statementIntake != null && statementId != null)
+                statementIntake.complete(user.getId(), statementId, statementIntake.failureOutcome(e.getReason()));
+            throw e;
+        }
+        if (statementIntake != null && statementId != null) {
+            statementIntake.complete(user.getId(), statementId, statementIntake.brokerOutcome(
+                rows.size(), result.getDifferences(), result.getSummary(), asOf));
+        }
+        return ResponseEntity.ok(result);
+    }
+
+    /** Keeps the holdings statement exactly as uploaded, so it can be opened again from Statements. */
+    private Long keepBrokerStatement(Long userId, org.springframework.web.multipart.MultipartFile file) {
+        if (statementIntake == null) return null;
+        try {
+            var req = com.marketai.statement.service.StatementRecorder.Request.upload(userId, file.getBytes(), file.getOriginalFilename())
+                .withHints(com.marketai.statement.domain.StatementType.BROKER, null, null);
+            return statementIntake.begin(req).orElse(null);
+        } catch (java.io.IOException e) {
+            return null;
+        }
     }
 
     private static java.util.List<com.marketai.reconciliation.service.BrokerHoldingsStatement.Row> statementRows(

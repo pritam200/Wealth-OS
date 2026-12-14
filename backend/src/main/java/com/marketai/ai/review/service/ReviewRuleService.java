@@ -57,13 +57,28 @@ public class ReviewRuleService {
         }
     }
 
-    static String address(String sender) {
+    /**
+     * The key rules are stored under: as {@link #kindKey}, but the reason is its {@link ReviewReasonCode}, which
+     * does not change when the importer rewords a message. Rules made under the older key are still found.
+     */
+    public static String stableKey(EmailReviewItem item) {
+        String kind = address(item.getSender()) + "|" + shape(item.getSubject()) + "|"
+            + (item.getProposedType() == null ? "" : item.getProposedType()) + "|rc:" + ReviewReasonCode.of(item.getReviewReason());
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                .digest(kind.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static String address(String sender) {
         if (sender == null) return "";
         Matcher m = ADDRESS.matcher(sender);
         return (m.find() ? m.group(1) : sender).trim().toLowerCase(Locale.ROOT);
     }
 
-    static String shape(String text) {
+    public static String shape(String text) {
         if (text == null) return "";
         String s = text.toLowerCase(Locale.ROOT);
         s = MONTH.matcher(s).replaceAll("#");
@@ -73,9 +88,12 @@ public class ReviewRuleService {
 
     /** Remembers the decision on {@code item}; then decides every other pending item like it. */
     public int remember(User user, EmailReviewItem item, String decision) {
-        String key = kindKey(item);
-        ReviewRule rule = ruleRepo.findByUserIdAndKindKey(user.getId(), key).orElseGet(() -> ReviewRule.builder()
-            .userId(user.getId()).kindKey(key).createdAt(LocalDateTime.now()).build());
+        String key = stableKey(item);
+        ReviewRule rule = ruleRepo.findByUserIdAndKindKey(user.getId(), key)
+            .or(() -> ruleRepo.findByUserIdAndKindKey(user.getId(), kindKey(item)))
+            .orElseGet(() -> ReviewRule.builder().userId(user.getId()).kindKey(key).createdAt(LocalDateTime.now()).build());
+        rule.setKindKey(key);
+        rule.setReasonCode(ReviewReasonCode.of(item.getReviewReason()));
         rule.setDecision(decision);
         rule.setSender(item.getSender());
         rule.setSubject(item.getSubject());
@@ -93,7 +111,8 @@ public class ReviewRuleService {
             .collect(Collectors.toMap(ReviewRule::getKindKey, Function.identity(), (a, b) -> a));
         int decided = 0;
         for (EmailReviewItem item : itemRepo.findByUserIdAndStatusOrderByCreatedAtDesc(user.getId(), ReviewStatus.PENDING)) {
-            ReviewRule rule = byKey.get(kindKey(item));
+            ReviewRule rule = byKey.get(stableKey(item));
+            if (rule == null) rule = byKey.get(kindKey(item));
             if (rule == null) continue;
             ReviewDecisionRequest req = new ReviewDecisionRequest();
             req.setDecision(rule.getDecision());

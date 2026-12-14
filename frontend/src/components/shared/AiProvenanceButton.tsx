@@ -4,6 +4,7 @@ import { aiAuditApi } from '../../api/aiAudit';
 import type { AiAuditTrailEntry } from '../../api/aiAudit';
 import { provenanceApi } from '../../api/provenance';
 import type { RecordKind, SourceView } from '../../api/provenance';
+import { ModalShell } from './Dialog';
 
 const ORIGIN_LABEL: Record<string, string> = {
   MANUAL: 'Entered by hand',
@@ -15,7 +16,7 @@ const ORIGIN_LABEL: Record<string, string> = {
 };
 
 const STATUS_COLOR: Record<string, string> = {
-  ACCEPTED: '#22C55E',
+  ACCEPTED: '#10B981',
   REVIEW_REQUIRED: '#EAB308',
   REJECTED: '#EF4444',
   PARSE_FAILED: '#EF4444',
@@ -81,25 +82,24 @@ export function AiProvenanceButton({ referenceId, record }: { referenceId?: stri
         onClick={onOpen}
         className="btn-icon text-teal-400 hover:text-teal-300 p-0.5"
       >
-        <Sparkles size={11} />
+        <Sparkles size={20} />
       </button>
 
       {open && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm" onClick={onClose}>
-          <div className="bg-surface rounded-xl border border-surface-border shadow-2xl w-full max-w-md mx-4 max-h-[80vh] overflow-y-auto"
-               onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between p-4 border-b border-surface-border sticky top-0 bg-surface">
+        <ModalShell onClose={onClose} ariaLabel="Source of this record" size="md">
+          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto">
+            <div className="row-split p-4 border-b border-surface-border sticky top-0 bg-surface">
               <div className="flex items-center gap-2">
-                <Sparkles size={14} className="text-teal-400" />
+                <Sparkles size={16} className="text-teal-400" />
                 <h3 className="text-ink font-bold text-sm">{record ? 'Source' : 'Why the AI did this'}</h3>
               </div>
-              <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={16} /></button>
+              <button aria-label="Close" onClick={onClose} className="btn-icon text-gray-500 hover:text-ink"><X size={20} /></button>
             </div>
 
             <div className="p-4 space-y-3">
               {loading && (
                 <div className="flex items-center justify-center gap-2 py-6 text-gray-500 text-xs">
-                  <Loader2 size={14} className="animate-spin" /> Loading audit trail…
+                  <Loader2 size={16} className="animate-spin" /> Loading audit trail…
                 </div>
               )}
               {!loading && error && (
@@ -194,7 +194,7 @@ export function AiProvenanceButton({ referenceId, record }: { referenceId?: stri
               })}
             </div>
           </div>
-        </div>
+        </ModalShell>
       )}
     </>
   );

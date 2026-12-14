@@ -25,7 +25,6 @@
         <jjwt.version>0.12.6</jjwt.version>
         <!-- springdoc 2.x is the Spring Boot 3 / jakarta line; 1.x is Boot 2 only. -->
         <springdoc.version>2.8.9</springdoc.version>
-        <mapstruct.version>1.6.3</mapstruct.version>
         <!-- Lombok needs a recent build to parse JDK 25 class files. -->
         <lombok.version>1.18.38</lombok.version>
     </properties>
@@ -95,19 +94,6 @@
             <version>${springdoc.version}</version>
         </dependency>
 
-        <!-- MapStruct -->
-        <dependency>
-            <groupId>org.mapstruct</groupId>
-            <artifactId>mapstruct</artifactId>
-            <version>${mapstruct.version}</version>
-        </dependency>
-        <dependency>
-            <groupId>org.mapstruct</groupId>
-            <artifactId>mapstruct-processor</artifactId>
-            <version>${mapstruct.version}</version>
-            <scope>provided</scope>
-        </dependency>
-
         <!-- Lombok -->
         <dependency>
             <groupId>org.projectlombok</groupId>
@@ -164,6 +150,18 @@
             <scope>test</scope>
         </dependency>
 
+        <!-- Schema is owned by Flyway (src/main/resources/db/migration) outside the H2 unit-test profile. -->
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
+            <version>11.10.0</version>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-database-postgresql</artifactId>
+            <version>11.10.0</version>
+        </dependency>
+
         <!-- Google Gmail API -->
         <dependency>
             <groupId>com.google.api-client</groupId>
@@ -191,6 +189,12 @@
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
             <version>3.0.3</version>
+        </dependency>
+        <!-- HTML text extraction for the credit-card benefits refresh (official bank pages) -->
+        <dependency>
+            <groupId>org.jsoup</groupId>
+            <artifactId>jsoup</artifactId>
+            <version>1.19.1</version>
         </dependency>
         <dependency>
             <groupId>org.bouncycastle</groupId>
@@ -244,21 +248,14 @@
                     <compilerArgs>
                         <arg>-Xlint:deprecation</arg>
                         <arg>-Xlint:unchecked</arg>
-                    </compilerArgs>
-                    <release>25</release>
-                    <compilerArgs>
                         <arg>-parameters</arg>
                     </compilerArgs>
+                    <release>25</release>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                             <version>${lombok.version}</version>
-                        </path>
-                        <path>
-                            <groupId>org.mapstruct</groupId>
-                            <artifactId>mapstruct-processor</artifactId>
-                            <version>${mapstruct.version}</version>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>

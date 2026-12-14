@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, memo } from 'react';
 import { Loader2, Info } from 'lucide-react';
 import { marketApi } from '../../api/market';
 import type { PriceHistory, TechnicalAnalysis } from '../../types';
@@ -9,7 +9,7 @@ const fmt = (n: number) => new Intl.NumberFormat('en-IN', { maximumFractionDigit
 // 6-month candlestick (hand-drawn SVG for reliable scaling) + a plain-English read of the
 // canonical technical values. Nothing is recomputed here: volatility, range position and
 // level distances all come from the backend's technical read.
-export function StockChart({ symbol, support, resistance, tech }: {
+function StockChartImpl({ symbol, support, resistance, tech }: {
   symbol: string; support?: number | null; resistance?: number | null; tech?: TechnicalAnalysis | null;
 }) {
   const [data, setData] = useState<PriceHistory[]>([]);
@@ -28,7 +28,7 @@ export function StockChart({ symbol, support, resistance, tech }: {
     return () => { alive = false; };
   }, [symbol]);
 
-  if (loading) return <div className="h-48 flex items-center justify-center text-gray-500"><Loader2 size={15} className="animate-spin mr-2" /> Loading price history…</div>;
+  if (loading) return <div className="h-48 flex items-center justify-center text-gray-500"><Loader2 size={16} className="animate-spin mr-2" /> Loading price history…</div>;
   if (data.length < 5) return <div className="h-24 flex items-center justify-center text-gray-600 text-xs">No price history available for this symbol.</div>;
 
   // ── scales ──
@@ -102,7 +102,7 @@ export function StockChart({ symbol, support, resistance, tech }: {
         </span>
       </div>
       {insights.length > 0 && <div className="mt-2.5 bg-surface-hover rounded-lg p-2.5">
-        <div className="flex items-center gap-1.5 text-2xs text-brand mb-1"><Info size={11} /> What the chart shows</div>
+        <div className="flex items-center gap-1.5 text-2xs text-brand mb-1"><Info size={16} /> What the chart shows</div>
         <ul className="space-y-1">
           {insights.map((t, i) => <li key={i} className="text-2xs text-gray-400 flex gap-1.5"><span className="text-gray-600">›</span>{t}</li>)}
         </ul>
@@ -110,3 +110,4 @@ export function StockChart({ symbol, support, resistance, tech }: {
     </div>
   );
 }
+export const StockChart = memo(StockChartImpl);

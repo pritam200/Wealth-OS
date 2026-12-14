@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Enabled only by {@code wealthos.data.providers.mock.enabled=true}; absent otherwise.
  */
 @Component
+@org.springframework.context.annotation.Profile("!prod")
 @ConditionalOnProperty(name = "wealthos.data.providers.mock.enabled", havingValue = "true")
 public class MockAccountAggregatorProvider implements ConsentCapableProvider {
 

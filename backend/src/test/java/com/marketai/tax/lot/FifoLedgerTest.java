@@ -104,4 +104,45 @@ class FifoLedgerTest {
         // (1,500 − 30) − (1,000 + 20) = 450
         assertThat(r.shortTermGain(null, null)).isEqualByComparingTo("450");
     }
+
+    @Test
+    void aSaleTiedToALotConsumesThatLotBeforeTheOldestOne() {
+        FifoLedger.Result tied = FifoLedger.replay(List.of(
+            buy("TXN-1", "2024-01-10", "100", "50"),
+            buy("TXN-2", "2026-11-05", "40", "60"),
+            sell("TXN-3", "2026-11-06", "40", "70").fromLot("TXN-2")));
+        assertThat(tied.openLots()).singleElement().satisfies(l -> {
+            assertThat(l.lotId()).isEqualTo("TXN-1");
+            assertThat(l.units()).isEqualByComparingTo("100");
+        });
+        assertThat(tied.disposals()).singleElement().satisfies(d -> assertThat(d.lotId()).isEqualTo("TXN-2"));
+
+        FifoLedger.Result plain = FifoLedger.replay(List.of(
+            buy("TXN-1", "2024-01-10", "100", "50"),
+            buy("TXN-2", "2026-11-05", "40", "60"),
+            sell("TXN-3", "2026-11-06", "40", "70")));
+        assertThat(plain.disposals()).singleElement().satisfies(d -> assertThat(d.lotId()).isEqualTo("TXN-1"));
+    }
+
+    @Test
+    void aTiedSaleLargerThanItsLotSpillsOverIntoTheOldestLots() {
+        FifoLedger.Result r = FifoLedger.replay(List.of(
+            buy("TXN-1", "2024-01-10", "100", "50"),
+            buy("TXN-2", "2026-11-05", "40", "60"),
+            sell("TXN-3", "2026-11-06", "50", "70").fromLot("TXN-2")));
+        assertThat(r.disposals()).extracting(FifoLedger.Disposal::lotId).containsExactly("TXN-2", "TXN-1");
+        assertThat(r.openLots()).singleElement().satisfies(l -> assertThat(l.units()).isEqualByComparingTo("90"));
+    }
+
+    @Test
+    void theLotMarkerInATransactionNoteIsReadBackFromTheLedgerRow() {
+        com.marketai.portfolio.entity.Transaction t = new com.marketai.portfolio.entity.Transaction();
+        t.setId(9L);
+        t.setType(com.marketai.portfolio.entity.Transaction.TransactionType.SELL);
+        t.setTransactionDate(LocalDate.parse("2026-11-06"));
+        t.setQuantity(new BigDecimal("40"));
+        t.setPrice(new BigDecimal("70"));
+        t.setNotes("Sale of the assumed lot [from-lot:TXN-2]");
+        assertThat(FifoLedger.Trade.of(t).fromLotId()).isEqualTo("TXN-2");
+    }
 }

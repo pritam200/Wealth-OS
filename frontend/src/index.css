@@ -1,270 +1,764 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
+/* ═══════════════════════════════════════════════════════════════════════════
+   WEALTH OS — DESIGN TOKENS (generated from spec/tools/tokens.mjs — edit that, not this)
+   Drop-in replacement for the :root / .dark blocks in frontend/src/index.css.
+   Colours are "R G B" triplets so Tailwind's rgb(var(--x) / <alpha-value>) keeps opacity modifiers.
+   Legacy names (--surface-card, --gray-500, --bull, --bear, --brand-light …) are KEPT so ~1,000 call sites
+   keep working; only their VALUES change. New names are additive.
+   ═══════════════════════════════════════════════════════════════════════════ */
 @layer base {
-  /* Light palette (default). Values are "R G B" triplets, not hex — that's what lets
-     tailwind.config.js wrap them as `rgb(var(--x) / <alpha-value>)` so opacity modifiers
-     (`bg-surface/50`) keep working on a CSS-variable colour. */
   :root {
-    --surface:        243 249 245;
-    --surface-card:    255 255 255;
-    --surface-panel:   255 255 255;
-    --surface-border:  211 230 217;
-    --surface-hover:   230 244 235;
-    --surface-muted:   236 246 240;
-    --ink:             12 38 24;
+    color-scheme: light;
+    --surface: 245 246 251;   /* #F5F6FB */
+    --surface-muted: 240 242 249;   /* #F0F2F9 */
+    --surface-card: 255 255 255;   /* #FFFFFF */
+    --surface-hover: 232 235 245;   /* #E8EBF5 */
+    --surface-panel: 255 255 255;   /* #FFFFFF */
+    --surface-border: 224 228 240;   /* #E0E4F0 */
+    --border-strong: 196 203 222;   /* #C4CBDE */
+    --field-border: 125 135 163;   /* #7D87A3 */
+    --ink: 11 16 32;   /* #0B1020 */
+    --gray-100: 11 16 32;   /* #0B1020 */
+    --gray-200: 31 39 66;   /* #1F2742 */
+    --gray-300: 56 66 94;   /* #38425E */
+    --gray-400: 71 81 110;   /* #47516E */
+    --gray-500: 78 89 119;   /* #4E5977 */
+    --gray-600: 96 107 137;   /* #606B89 */
+    --gray-700: 125 135 163;   /* #7D87A3 */
+    --gray-800: 203 210 228;   /* #CBD2E4 */
+    --gray-900: 236 239 247;   /* #ECEFF7 */
+    --brand: 79 70 229;   /* #4F46E5 */
+    --brand-light: 67 56 202;   /* #4338CA */
+    --brand-dark: 79 70 229;   /* #4F46E5 */
+    --brand-hover: 67 56 202;   /* #4338CA */
+    --ai: 109 40 217;   /* #6D28D9 */
+    --ai-fill: 124 58 237;   /* #7C3AED */
+    --bull: 4 120 87;   /* #047857 */
+    --bull-fill: 16 185 129;   /* #10B981 */
+    --bear: 185 28 28;   /* #B91C1C */
+    --bear-fill: 239 68 68;   /* #EF4444 */
+    --warn: 146 64 14;   /* #92400E */
+    --warn-fill: 245 158 11;   /* #F59E0B */
+    --info: 3 105 161;   /* #0369A1 */
+    --info-fill: 14 165 233;   /* #0EA5E9 */
+    /* Chart series (light): vivid 600-weight hues, each >= 3:1 against white for non-text contrast. Same hue order
+       as dark so a series keeps its identity across themes. */
+    --series-1: 99 102 241;   /* #6366F1 indigo */
+    --series-2: 5 150 105;    /* #059669 emerald */
+    --series-3: 217 119 6;    /* #D97706 amber */
+    --series-4: 225 29 72;    /* #E11D48 rose */
+    --series-5: 2 132 199;    /* #0284C7 sky */
+    --series-6: 234 88 12;    /* #EA580C orange */
+    --series-7: 124 58 237;   /* #7C3AED violet */
+    --series-8: 101 163 13;   /* #65A30D lime */
+    --series-9: 100 116 139;  /* #64748B slate */
+    --series-10: 13 148 136;  /* #0D9488 teal */
+    --series-11: 8 145 178;   /* #0891B2 cyan */
+    --series-12: 192 38 211;  /* #C026D3 fuchsia */
+    --brand-alt: var(--ai);                       /* legacy alias */
 
-    --gray-100: 12 38 24;
-    --gray-200: 22 52 36;
-    --gray-300: 40 70 54;
-    --gray-400: 62 92 76;
-    --gray-500: 82 112 96;
-    --gray-600: 94 120 105;
-    --gray-700: 100 126 110;
-    --gray-800: 211 230 217;
-    --gray-900: 230 244 235;
+    /* Gradients (hero + AI). Not themed by alpha, so plain CSS values. */
+    --hero-gradient: linear-gradient(135deg, #3730A3 0%, #4F46E5 48%, #7C3AED 100%);
+    --ai-gradient: linear-gradient(120deg, #4F46E5 0%, #7C3AED 55%, #C026D3 100%);
+    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(79 70 229 / 0.07), transparent 70%),
+                 radial-gradient(700px 300px at 92% -160px, rgb(245 158 11 / 0.05), transparent 70%);
+
+    /* Radius: controls 8, cards 12, hero / modal 16, chips full */
+    --radius-xs: 4px; --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px; --radius-2xl: 20px;
+
+    /* Elevation. Light: hairline + soft ambient. Dark overrides to lightness steps + top highlight. */
+    --shadow-xs: 0 1px 2px rgb(11 16 32 / 0.05);
+    --shadow-sm: 0 1px 2px rgb(11 16 32 / 0.04), 0 1px 3px rgb(11 16 32 / 0.06);
+    --shadow-md: 0 6px 16px -6px rgb(11 16 32 / 0.12), 0 2px 4px rgb(11 16 32 / 0.04);
+    --shadow-lg: 0 18px 40px -14px rgb(11 16 32 / 0.22), 0 4px 10px rgb(11 16 32 / 0.06);
+    --shadow-brand: 0 6px 16px -6px rgb(79 70 229 / 0.55);
+    --ring-focus: 0 0 0 3px rgb(var(--brand) / 0.28);
+    --card-highlight: inset 0 1px 0 rgb(255 255 255 / 0.9);
+
+    /* Type */
+    --font-sans: 'Inter Variable', 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'SF Mono', Consolas, monospace;
+    --text-2xs: 0.75rem;      /* was 0.72rem: nothing renders under 12px any more */
+    --text-xs: 0.8125rem;     /* 13 */
+    --text-sm: 0.875rem;      /* 14 */
+    --text-base: 1rem;
+
+    /* Motion */
+    --dur-instant: 90ms; --dur-fast: 140ms; --dur-base: 200ms; --dur-slow: 320ms; --dur-chart: 600ms;
+    --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+    --ease-emphasized: cubic-bezier(0.16, 1, 0.3, 1);   /* existing "snap" */
+    --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+    /* Layout chrome (unchanged names) */
+    --header-h: 3.5rem; --header-h-mobile: 3rem; --bottom-nav-h: 3.75rem;
+    --anchor-bar-h: 3rem; --anchor-offset: 4.25rem;
+    --toolbar-h: 2.75rem;                 /* 44px slim tab toolbar */
+    --statusbar-h: 1.75rem;               /* 28px desktop market/sync status bar */
+    --rail-w: 4.5rem; --sidebar-panel-w: 13.5rem; --sidebar-w: 18rem; --sidebar-w-collapsed: 4.5rem;
+    --hit-target: 2.5rem; --control-h: 2.25rem; --control-h-sm: 1.75rem; --content-max: 96rem;
+    --row-h: 2.5rem;                      /* table row, comfortable */
+    --space-section: 1.5rem; --space-card: 1rem; --space-page-x: 1rem;
+
+    --z-sticky: 20; --z-nav: 30; --z-header: 40; --z-drawer: 45; --z-modal: 50; --z-popover: 60; --z-tooltip: 70; --z-toast: 80;
+
+    /* Accent palette. Each hue has four roles:
+         fill   vivid tone for tints, bars, glows (never body text)
+         ink    text / icon tone on a card (>= 4.5:1 on --surface-card in this theme)
+         from / to   gradient stops that carry WHITE text at >= 4.5:1 (pills, chips, heroes)  */
+    --indigo: 99 102 241;   --indigo-ink: 67 56 202;   --indigo-from: 79 70 229;  --indigo-to: 124 58 237;
+    --violet: 139 92 246;   --violet-ink: 109 40 217;  --violet-from: 109 40 217; --violet-to: 162 28 175;
+    --blue: 59 130 246;     --blue-ink: 29 78 216;     --blue-from: 37 99 235;    --blue-to: 3 105 161;
+    --amber: 245 158 11;    --amber-ink: 180 83 9;     --amber-from: 180 83 9;    --amber-to: 190 18 60;
+    --rose: 244 63 94;      --rose-ink: 190 18 60;     --rose-from: 225 29 72;    --rose-to: 157 23 77;
+    --teal: 20 184 166;     --teal-ink: 15 118 110;    --teal-from: 15 118 110;   --teal-to: 3 105 161;
+    --green: 16 185 129;    --green-ink: 4 120 87;     --green-from: 4 120 87;    --green-to: 15 118 110;
+    --red: 239 68 68;       --red-ink: 185 28 28;      --red-from: 220 38 38;     --red-to: 159 18 57;
+    --orange: 249 115 22;   --orange-ink: 194 65 12;   --orange-from: 194 65 12;  --orange-to: 180 83 9;
+    --sky: 14 165 233;      --sky-ink: 3 105 161;      --sky-from: 3 105 161;     --sky-to: 79 70 229;
+    --fuchsia: 217 70 239;  --fuchsia-ink: 162 28 175; --fuchsia-from: 124 58 237; --fuchsia-to: 192 38 211;
+    --slate: 100 116 139;   --slate-ink: 71 85 105;    --slate-from: 51 65 85;    --slate-to: 79 70 229;
+
+    /* Section accent: the hue of the page you are on (set by [data-accent] on the app shell). */
+    --sec: var(--indigo); --sec-ink: var(--indigo-ink); --sec-from: var(--indigo-from); --sec-to: var(--indigo-to);
+    --glass: 255 255 255;
   }
 
-  /* Dark palette — toggled via the `dark` class on <html> (see themeStore.ts). Same
-     semantics as light (surface = page bg, ink = highest-emphasis text, gray-100..900 =
-     emphasis scale, low number = more prominent), just inverted for a dark background.
-     Semantic accents (brand/bull/bear/neutral/accent/gold) are left as-is — they were
-     already chosen to hold contrast on a light surface AND read fine as saturated accents
-     on a dark one, so there's no separate dark variant for those. */
   .dark {
-    --surface:        8 20 14;
-    --surface-card:    14 28 21;
-    --surface-panel:   14 28 21;
-    --surface-border:  31 62 46;
-    --surface-hover:   22 46 34;
-    --surface-muted:   18 38 28;
-    --ink:             236 249 241;
+    color-scheme: dark;
+    --surface: 10 12 18;   /* #0A0C12 */
+    --surface-muted: 13 16 23;   /* #0D1017 */
+    --surface-card: 17 20 28;   /* #11141C */
+    --surface-hover: 26 31 44;   /* #1A1F2C */
+    --surface-panel: 27 32 48;   /* #1B2030 */
+    --surface-border: 35 40 56;   /* #232838 */
+    --border-strong: 52 60 82;   /* #343C52 */
+    --field-border: 95 106 136;   /* #5F6A88 */
+    --ink: 243 245 251;   /* #F3F5FB */
+    --gray-100: 243 245 251;   /* #F3F5FB */
+    --gray-200: 224 228 240;   /* #E0E4F0 */
+    --gray-300: 197 203 221;   /* #C5CBDD */
+    --gray-400: 168 176 198;   /* #A8B0C6 */
+    --gray-500: 153 162 186;   /* #99A2BA */
+    --gray-600: 123 132 157;   /* #7B849D */
+    --gray-700: 96 106 134;   /* #606A86 */
+    --gray-800: 42 48 66;   /* #2A3042 */
+    --gray-900: 30 35 49;   /* #1E2331 */
+    --brand: 99 102 241;   /* #6366F1 */
+    --brand-light: 165 180 252;   /* #A5B4FC */
+    --brand-dark: 91 84 232;   /* #5B54E8 */
+    --brand-hover: 79 70 229;   /* #4F46E5 */
+    --ai: 196 181 253;   /* #C4B5FD */
+    --ai-fill: 139 92 246;   /* #8B5CF6 */
+    --bull: 52 211 153;   /* #34D399 */
+    --bull-fill: 16 185 129;   /* #10B981 */
+    --bear: 248 113 113;   /* #F87171 */
+    --bear-fill: 239 68 68;   /* #EF4444 */
+    --warn: 251 191 36;   /* #FBBF24 */
+    --warn-fill: 245 158 11;   /* #F59E0B */
+    --info: 56 189 248;   /* #38BDF8 */
+    --info-fill: 14 165 233;   /* #0EA5E9 */
+    --series-1: 139 147 255;   /* #8B93FF */
+    --series-2: 52 211 168;   /* #34D3A8 */
+    --series-3: 255 176 32;   /* #FFB020 */
+    --series-4: 245 139 192;   /* #F58BC0 */
+    --series-5: 79 184 245;   /* #4FB8F5 */
+    --series-6: 255 122 69;   /* #FF7A45 */
+    --series-7: 159 122 234;   /* #9F7AEA */
+    --series-8: 181 224 74;   /* #B5E04A */
+    --series-9: 154 166 189;   /* #9AA6BD */
+    --series-10: 230 208 122;   /* #E6D07A */
+    --series-11: 34 211 238;   /* #22D3EE */
+    --series-12: 232 121 249;   /* #E879F9 */
+    --brand-alt: var(--ai);
+    --hero-gradient: linear-gradient(135deg, #25207A 0%, #4338CA 50%, #6D28D9 100%);
+    --ai-gradient: linear-gradient(120deg, #6366F1 0%, #8B5CF6 55%, #D946EF 100%);
+    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(99 102 241 / 0.14), transparent 70%),
+                 radial-gradient(700px 300px at 92% -160px, rgb(245 158 11 / 0.06), transparent 70%);
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.40);
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40), 0 1px 3px rgb(0 0 0 / 0.30);
+    --shadow-md: 0 8px 20px -8px rgb(0 0 0 / 0.65), 0 2px 4px rgb(0 0 0 / 0.35);
+    --shadow-lg: 0 22px 48px -14px rgb(0 0 0 / 0.75), 0 4px 10px rgb(0 0 0 / 0.4);
+    --shadow-brand: 0 6px 18px -6px rgb(99 102 241 / 0.6);
+    --ring-focus: 0 0 0 3px rgb(var(--brand-light) / 0.35);
+    --card-highlight: inset 0 1px 0 rgb(255 255 255 / 0.04);   /* dark cards get a lit top edge instead of a shadow */
 
-    --gray-100: 240 250 244;
-    --gray-200: 218 236 225;
-    --gray-300: 180 205 190;
-    --gray-400: 142 172 154;
-    --gray-500: 118 148 130;
-    --gray-600: 98 126 108;
-    --gray-700: 82 108 92;
-    --gray-800: 31 62 46;
-    --gray-900: 22 46 34;
+    --indigo-ink: 165 180 252; --violet-ink: 196 181 253; --blue-ink: 147 197 253; --amber-ink: 252 211 77;
+    --rose-ink: 253 164 175;   --teal-ink: 94 234 212;    --green-ink: 110 231 183; --red-ink: 252 165 165;
+    --orange-ink: 253 186 116; --sky-ink: 125 211 252;    --fuchsia-ink: 240 171 252; --slate-ink: 203 213 225;
+    --sec: var(--indigo); --sec-ink: var(--indigo-ink); --sec-from: var(--indigo-from); --sec-to: var(--indigo-to);
+    --glass: 17 20 28;
   }
 
+  /* Section accents. The shell sets data-accent from the active page; everything below it inherits. */
+  [data-accent='indigo']  { --sec: var(--indigo);  --sec-ink: var(--indigo-ink);  --sec-from: var(--indigo-from);  --sec-to: var(--indigo-to); }
+  [data-accent='violet']  { --sec: var(--violet);  --sec-ink: var(--violet-ink);  --sec-from: var(--violet-from);  --sec-to: var(--violet-to); }
+  [data-accent='blue']    { --sec: var(--blue);    --sec-ink: var(--blue-ink);    --sec-from: var(--blue-from);    --sec-to: var(--blue-to); }
+  [data-accent='amber']   { --sec: var(--amber);   --sec-ink: var(--amber-ink);   --sec-from: var(--amber-from);   --sec-to: var(--amber-to); }
+  [data-accent='rose']    { --sec: var(--rose);    --sec-ink: var(--rose-ink);    --sec-from: var(--rose-from);    --sec-to: var(--rose-to); }
+  [data-accent='teal']    { --sec: var(--teal);    --sec-ink: var(--teal-ink);    --sec-from: var(--teal-from);    --sec-to: var(--teal-to); }
+  [data-accent='green']   { --sec: var(--green);   --sec-ink: var(--green-ink);   --sec-from: var(--green-from);   --sec-to: var(--green-to); }
+  [data-accent='orange']  { --sec: var(--orange);  --sec-ink: var(--orange-ink);  --sec-from: var(--orange-from);  --sec-to: var(--orange-to); }
+  [data-accent='sky']     { --sec: var(--sky);     --sec-ink: var(--sky-ink);     --sec-from: var(--sky-from);     --sec-to: var(--sky-to); }
+  [data-accent='fuchsia'] { --sec: var(--fuchsia); --sec-ink: var(--fuchsia-ink); --sec-from: var(--fuchsia-from); --sec-to: var(--fuchsia-to); }
+  [data-accent='slate']   { --sec: var(--slate);   --sec-ink: var(--slate-ink);   --sec-from: var(--slate-from);   --sec-to: var(--slate-to); }
+
+
+  /* Opt-in colour-blind-safe gain/loss: blue up / orange down. <html data-gainloss="blue-orange"> (Settings → Appearance). */
+  :root[data-gainloss='blue-orange'] {
+    --bull: 3 105 161;   /* #0369A1 */
+    --bull-fill: 14 165 233;   /* #0EA5E9 */
+    --bear: 194 65 12;   /* #C2410C */
+    --bear-fill: 249 115 22;   /* #F97316 */
+  }
+  .dark[data-gainloss='blue-orange'] {
+    --bull: 56 189 248;   /* #38BDF8 */
+    --bull-fill: 14 165 233;   /* #0EA5E9 */
+    --bear: 251 146 60;   /* #FB923C */
+    --bear-fill: 249 115 22;   /* #F97316 */
+  }
+
+  /* Density: <html data-density="compact"> */
+  :root[data-density='compact'] { --row-h: 2.25rem; --space-card: 0.75rem; --control-h: 2rem; }
+
+  @media (min-width: 768px) { :root { --space-page-x: 1.5rem; } }
+  @media (min-width: 1280px) { :root { --space-page-x: 2rem; } }
+}
+/* Tone classes live outside @layer on purpose: Tailwind purges layered classes it never sees literally, and these
+   are built from template strings (`tone-${tone}`). They only set custom properties, so cascade order is irrelevant. */
+/* Component tones (Tone in components/shared/cx.ts). `tone-*` sets --tone / --tone-ink / --tone-from / --tone-to for
+   the element and its children; the legacy icon-badge-* classes share the same mapping. */
+.tone-brand,   .icon-badge-brand   { --tone: var(--indigo);  --tone-ink: var(--brand-light); --tone-from: var(--indigo-from);  --tone-to: var(--indigo-to); }
+.tone-bull,    .icon-badge-bull    { --tone: var(--bull-fill); --tone-ink: var(--bull);      --tone-from: var(--green-from);   --tone-to: var(--green-to); }
+.tone-bear,    .icon-badge-bear    { --tone: var(--bear-fill); --tone-ink: var(--bear);      --tone-from: var(--red-from);     --tone-to: var(--red-to); }
+.tone-neutral, .icon-badge-neutral,
+.tone-gold,    .icon-badge-gold    { --tone: var(--amber);   --tone-ink: var(--warn);        --tone-from: var(--amber-from);   --tone-to: var(--orange-from); }
+.tone-accent,  .icon-badge-accent  { --tone: var(--sky);     --tone-ink: var(--info);        --tone-from: var(--sky-from);     --tone-to: var(--blue-from); }
+.tone-violet,  .icon-badge-violet  { --tone: var(--violet);  --tone-ink: var(--violet-ink);  --tone-from: var(--violet-from);  --tone-to: var(--violet-to); }
+.tone-muted,   .icon-badge-muted   { --tone: var(--slate);   --tone-ink: var(--gray-500);    --tone-from: var(--slate-from);   --tone-to: var(--slate-from); }
+.tone-teal, .icon-badge-teal       { --tone: var(--teal);    --tone-ink: var(--teal-ink);    --tone-from: var(--teal-from);    --tone-to: var(--teal-to); }
+.tone-rose, .icon-badge-rose       { --tone: var(--rose);    --tone-ink: var(--rose-ink);    --tone-from: var(--rose-from);    --tone-to: var(--rose-to); }
+.tone-blue, .icon-badge-blue       { --tone: var(--blue);    --tone-ink: var(--blue-ink);    --tone-from: var(--blue-from);    --tone-to: var(--blue-to); }
+.tone-orange, .icon-badge-orange   { --tone: var(--orange);  --tone-ink: var(--orange-ink);  --tone-from: var(--orange-from);  --tone-to: var(--orange-to); }
+.tone-fuchsia, .icon-badge-fuchsia { --tone: var(--fuchsia); --tone-ink: var(--fuchsia-ink); --tone-from: var(--fuchsia-from); --tone-to: var(--fuchsia-to); }
+.tone-indigo                       { --tone: var(--indigo);  --tone-ink: var(--indigo-ink);  --tone-from: var(--indigo-from);  --tone-to: var(--indigo-to); }
+.tone-amber                        { --tone: var(--amber);   --tone-ink: var(--amber-ink);   --tone-from: var(--amber-from);   --tone-to: var(--amber-to); }
+.tone-green                        { --tone: var(--green);   --tone-ink: var(--green-ink);   --tone-from: var(--green-from);   --tone-to: var(--green-to); }
+.tone-red                          { --tone: var(--red);     --tone-ink: var(--red-ink);     --tone-from: var(--red-from);     --tone-to: var(--red-to); }
+.tone-sky                          { --tone: var(--sky);     --tone-ink: var(--sky-ink);     --tone-from: var(--sky-from);     --tone-to: var(--sky-to); }
+.tone-slate                        { --tone: var(--slate);   --tone-ink: var(--slate-ink);   --tone-from: var(--slate-from);   --tone-to: var(--slate-to); }
+.tone-section, .icon-badge-section { --tone: var(--sec);     --tone-ink: var(--sec-ink);     --tone-from: var(--sec-from);     --tone-to: var(--sec-to); }
+/* ═══════════════════════════════════════════════════════════════════════════
+   WEALTH OS — BASE + COMPONENT LAYER (proposed replacement for everything below the token block in
+   frontend/src/index.css). Every legacy class name is preserved (.card, .card-elevated, .card-flat, .card-interactive,
+   .panel, .btn-primary|secondary|ghost|danger|icon|sm|lg, .pill-*, .badge-*, .icon-badge-*, .kpi-tile, .stat-label,
+   .stat-value*, .num, .value-bull|bear, .meter*, .input-field, .data-table, .table-scroll, .table-stack, .segmented*,
+   .skeleton*, .section-title, .divider, .app-canvas) so pages keep rendering; they just look different.
+   New classes are additive: .card-hero, .kpi, .chip, .tabs-underline, .nav-*, .drawer, .toast, .avatar, .kbd, .dot-*.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@layer base {
   * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
   body {
     @apply bg-surface text-ink font-sans antialiased m-0;
-    /* The colour mesh (see tailwind.config `mesh-glow`) is fixed to the viewport, so the
-       page keeps its tint while content scrolls instead of dragging the blooms along. */
-    background-image: theme('backgroundImage.mesh-glow');
-    background-attachment: fixed;
-    background-repeat: no-repeat;
-    font-feature-settings: 'tnum' 1, 'kern' 1;
-    line-height: 1.5;
-    letter-spacing: 0.1px;
-    min-height: 100vh;
+    font-size: 0.875rem; line-height: 1.25rem;
+    background-image: var(--page-wash);
+    background-attachment: fixed; background-repeat: no-repeat;
+    /* cv11 = single-storey a. Tabular figures are opt-in (.num), NOT global: proportional digits read better in prose. */
+    font-feature-settings: 'cv11' 1, 'calt' 1;
+    min-height: 100vh; min-height: 100dvh;
   }
-  h1,h2,h3,h4 { letter-spacing: -0.4px; }
-  ::-webkit-scrollbar { width: 7px; height: 7px; }
+  h1, h2, h3, h4 { letter-spacing: -0.012em; font-weight: 600; }
+  .font-mono { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1, 'cv11' 1; }   /* legacy numeric class, see tailwind.config fontFamily.mono */
+  ::selection { background: rgb(var(--brand) / 0.22); }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: rgb(var(--gray-800)); border-radius: 9999px; }
-  ::-webkit-scrollbar-thumb:hover { @apply bg-brand; }
-  ::selection { background: rgba(5,150,105,0.18); }
+  ::-webkit-scrollbar-thumb { background: rgb(var(--gray-800)); border-radius: 9999px; border: 3px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background: rgb(var(--gray-700)); background-clip: padding-box; border: 3px solid transparent; }
+
+  :where(a, button, summary, [role='button'], [role='tab'], [role='menuitem'], [tabindex]):focus-visible {
+    outline: 2px solid rgb(var(--brand-light)); outline-offset: 2px; border-radius: var(--radius-sm);
+  }
+  :where([tabindex='-1']):focus-visible { outline: none; }
+  :where(input, select, textarea):focus-visible { outline: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important; animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important; scroll-behavior: auto !important;
+    }
+  }
+  @media (forced-colors: active) {
+    .card, .panel, .btn-secondary, .input-field { border: 1px solid CanvasText; }
+    .badge, .pill { border: 1px solid CanvasText; }
+  }
 }
 
 @layer components {
-  /* ── Panels & Cards ──
-     White panel, hairline border, a faint green sheen on the top edge and a soft coloured
-     drop shadow. The sheen is kept under 5% alpha and fades out by ~46% height, so dense
-     numeric content still sits on plain white — it reads as depth, not as a colour cast. */
+  /* ── Surfaces ───────────────────────────────────────────────────────────── */
   .card {
-    @apply bg-surface-card border border-surface-border p-4 relative transition-all duration-200 ease-snap;
-    border-radius: 16px;
-    background-image: theme('backgroundImage.card-sheen');
-    box-shadow: theme('boxShadow.card');
+    @apply bg-surface-card border border-surface-border p-4 relative;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm), var(--card-highlight);
+    transition: border-color var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
   }
-  .card:hover {
-    border-color: rgba(34,197,94,0.34);
-    box-shadow: 0 14px 30px -18px rgba(21,128,61,0.45), 0 1px 2px rgba(12,38,24,0.05);
-  }
-
-  /* A "featured" panel: same family as .card, one step more lift and a brand-tinted edge. */
+  .card-interactive { @apply cursor-pointer; }
+  .card-interactive:hover { border-color: rgb(var(--tone, var(--sec)) / 0.3); box-shadow: 0 10px 24px -14px rgb(var(--tone, var(--sec)) / 0.18), var(--shadow-sm), var(--card-highlight); transform: translateY(-1px); }
+  .card-interactive:active { transform: translateY(0); }
   .card-elevated {
-    @apply relative p-5 bg-surface-card border;
-    border-color: rgba(34,197,94,0.22);
-    border-radius: 20px;
-    background-image: theme('backgroundImage.card-sheen');
-    box-shadow: 0 18px 40px -24px rgba(21,128,61,0.50), 0 1px 2px rgba(12,38,24,0.05);
+    @apply card; padding: 1.25rem; border-radius: var(--radius-xl); box-shadow: var(--shadow-md), var(--card-highlight);
+    background-image: radial-gradient(520px 220px at 100% 0%, rgb(var(--sec) / 0.05), transparent 70%);
   }
-  /* Inner sub-surface. Tinted rather than grey, so nested blocks read as part of the
-     accent family instead of as dead filler. */
-  .card-flat {
-    @apply bg-surface-hover rounded-xl p-3 border;
-    border-color: rgba(34,197,94,0.12);
+  .dark .card-elevated { background-image: radial-gradient(520px 220px at 100% 0%, rgb(var(--sec) / 0.08), transparent 70%); }
+  /* Card with a coloured top edge in its tone (or the section hue). */
+  .card-accent { overflow: hidden; }
+  .card-accent::before {
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; pointer-events: none;
+    background: linear-gradient(90deg, rgb(var(--tone-from, var(--sec-from))), rgb(var(--tone-to, var(--sec-to))));
+    opacity: 0.6;
   }
+  /* Frosted surface for overlays on colourful backgrounds. */
+  .glass {
+    background: rgb(var(--glass) / 0.72); border: 1px solid rgb(var(--surface-border) / 0.7);
+    backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  }
+  .card-flat { @apply bg-surface-muted p-3 border border-surface-border/70; border-radius: var(--radius-md); }
 
-  /* Full-page canvas. Any element that fills the viewport with an opaque background would
-     hide the body's colour mesh, so full-screen wrappers use this instead of plain
-     `bg-surface` and repaint the mesh themselves. */
+  /* The ONE branded surface per screen: net-worth hero, card-benefit hero. White text; AA on every gradient stop (see contrast report). */
+  /* Hero gradient follows the section accent (indigo→violet on the dashboard, amber→rose on cards, violet→fuchsia
+     on funds). Both stops are white-text safe (>= 4.5:1), so copy stays AA on every pixel. */
+  .card-hero {
+    @apply relative overflow-hidden text-white p-5 md:p-6 isolate;
+    border-radius: var(--radius-2xl);
+    background: linear-gradient(135deg, color-mix(in srgb, rgb(var(--sec-from)) 78%, rgb(30 41 59)) 0%, color-mix(in srgb, rgb(var(--sec-to)) 78%, rgb(30 41 59)) 100%);
+    box-shadow: 0 14px 32px -18px rgb(var(--sec-from) / 0.3), 0 2px 6px rgb(15 23 42 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+  .card-hero::before {              /* light blooms + fine dot grid: depth without an image asset */
+    content: ''; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+    background:
+      radial-gradient(520px 260px at 105% -10%, rgb(255 255 255 / 0.12), transparent 65%),
+      radial-gradient(420px 240px at -10% 120%, rgb(0 0 0 / 0.18), transparent 70%),
+      radial-gradient(rgb(255 255 255 / 0.10) 1px, transparent 1.4px) 0 0 / 14px 14px;
+  }
+  .card-hero::after {               /* soft orb, top right */
+    content: ''; position: absolute; width: 18rem; height: 18rem; right: -6rem; top: -9rem; z-index: -1; pointer-events: none;
+    border-radius: 9999px; background: radial-gradient(circle, rgb(255 255 255 / 0.16), transparent 70%);
+  }
+  .card-hero > * { position: relative; }
+  /* Glass tiles and readable secondary text on the gradient. */
+  .card-hero .kpi::before { display: none; }
+  .card-hero .kpi, .dark .card-hero .kpi, .card-hero .kpi-tile, .card-hero .glass-tile {
+    background: rgb(255 255 255 / 0.13); border-color: rgb(255 255 255 / 0.22); box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.18);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: #fff;
+  }
+  .card-hero .kpi:hover { background: rgb(255 255 255 / 0.18); border-color: rgb(255 255 255 / 0.35); }
+  .card-hero .kpi .chip-icon { background: rgb(255 255 255 / 0.22); box-shadow: none; }
+  .card-hero .text-ink, .card-hero .text-gray-100, .card-hero .text-gray-200, .card-hero .text-gray-300 { color: #fff; }
+  .card-hero .text-gray-400, .card-hero .text-gray-500, .card-hero .text-gray-600 { color: rgb(255 255 255 / 0.88); }
+  .card-hero .text-bull { color: #D1FAE5; }
+  .card-hero .text-bear { color: #FFE4E6; }
+  .card-hero .delta-pill { background: rgb(255 255 255 / 0.18); }
+  .card-hero [role='progressbar'] { background: rgb(255 255 255 / 0.22); }
+  .card-hero [role='progressbar'] .meter-fill-tone { background: #fff; }
+  .card-hero .btn-icon { color: rgb(255 255 255 / 0.9); }
+  .card-hero .btn-icon:hover { color: #fff; background: rgb(255 255 255 / 0.16); }
+  @media (forced-colors: active) {
+    .card-hero { background: Canvas; color: CanvasText; border: 1px solid CanvasText; box-shadow: none; }
+    .card-hero::before { display: none; }
+    .card-hero .stat-label, .card-hero .segmented-item { color: CanvasText; }
+  }
+  /* Illustrated page header (PageHeader `art`): a faint wash of the section hue, never a full gradient. */
+  .page-banner {
+    @apply relative overflow-hidden flex items-center justify-between gap-4 border px-4 py-3 md:px-5 md:py-2;
+    border-radius: var(--radius-2xl);
+    border-color: rgb(var(--sec) / 0.14);
+    background:
+      radial-gradient(420px 160px at 92% 50%, rgb(var(--sec) / 0.10), transparent 70%),
+      linear-gradient(120deg, rgb(var(--sec) / 0.06) 0%, rgb(var(--surface-card)) 60%);
+  }
+  .page-banner-art { @apply shrink-0 -my-1 -mr-1 pointer-events-none select-none; opacity: 0.92; }
+  .dark .page-banner-art { opacity: 0.8; }
+  @media (forced-colors: active) {
+    .page-banner { background: Canvas; border-color: CanvasText; }
+    .page-banner-art { display: none; }
+  }
+  .card-hero .stat-label { color: rgb(255 255 255 / 0.9); }
+  .card-hero .segmented { background: rgb(255 255 255 / 0.16); }
+  .card-hero .segmented-item { color: rgb(255 255 255 / 0.82); }
+  .card-hero .segmented-item:hover { color: #fff; }
+  .card-hero .segmented-item[aria-pressed='true'], .card-hero .segmented-item[aria-selected='true'] { background: #fff; color: rgb(var(--sec-from)); box-shadow: var(--shadow-xs); }
+
+  /* Canvas: two soft blooms in the section hue, so each area of the app has its own colour temperature. */
   .app-canvas {
     @apply bg-surface;
-    background-image: theme('backgroundImage.mesh-glow');
-    background-attachment: fixed;
-    background-repeat: no-repeat;
+    background-image:
+      radial-gradient(1100px 460px at 8% -180px, rgb(var(--sec) / 0.07), transparent 70%),
+      radial-gradient(900px 420px at 96% -200px, rgb(var(--sec-to) / 0.05), transparent 70%),
+      radial-gradient(700px 500px at 50% 120%, rgb(var(--sec) / 0.04), transparent 70%);
+    background-attachment: fixed; background-repeat: no-repeat;
+    transition: background-color var(--dur-slow) var(--ease-standard);
   }
-
-  .panel {
-    @apply bg-surface-panel border border-surface-border;
-    border-radius: 18px;
-    box-shadow: theme('boxShadow.panel');
+  .dark .app-canvas {
+    background-image:
+      radial-gradient(1100px 460px at 8% -180px, rgb(var(--sec) / 0.10), transparent 70%),
+      radial-gradient(900px 420px at 96% -200px, rgb(var(--sec-to) / 0.06), transparent 70%),
+      radial-gradient(700px 500px at 50% 120%, rgb(var(--sec) / 0.06), transparent 70%);
   }
-
-  /* ── Section headers — a small gradient rule before the label anchors each section ── */
+  .panel { @apply bg-surface-panel border border-surface-border; border-radius: var(--radius-xl); box-shadow: var(--shadow-lg); }
   .section-title { @apply flex items-center gap-2 text-ink font-semibold text-sm mb-3; }
-  .section-title::before {
-    content: '';
-    @apply bg-brand-gradient rounded-full shrink-0;
-    width: 3px; height: 15px;
-  }
-  /* Opt-out for section titles that already lead with their own icon. */
-  .section-title-plain::before { content: none; }
-
-  /* ── Icon badges — the small square used next to KPIs, section headers, table row leads,
-     nav items. Now a saturated gradient with a white glyph: this is the single biggest
-     source of colour across the app, and it keeps icon treatment consistent everywhere. ── */
-  .icon-badge {
-    @apply inline-flex items-center justify-center rounded-xl shrink-0 text-white;
-    width: 30px; height: 30px;
-  }
-  .icon-badge-brand  { @apply icon-badge bg-brand-gradient;  box-shadow: theme('boxShadow.glow'); }
-  .icon-badge-bull   { @apply icon-badge bg-bull-gradient;   box-shadow: theme('boxShadow.glow-bull'); }
-  .icon-badge-bear   { @apply icon-badge bg-bear-gradient;   box-shadow: theme('boxShadow.glow-bear'); }
-  .icon-badge-neutral{ @apply icon-badge bg-gold-gradient;   box-shadow: theme('boxShadow.glow-gold'); }
-  .icon-badge-gold   { @apply icon-badge bg-gold-gradient;   box-shadow: theme('boxShadow.glow-gold'); }
-  .icon-badge-accent { @apply icon-badge bg-accent-gradient; box-shadow: 0 6px 18px -6px rgba(14,116,144,0.5); }
-  .icon-badge-violet { @apply icon-badge bg-violet-gradient; box-shadow: 0 6px 18px -6px rgba(5,150,105,0.5); }
-  .icon-badge-sm { width: 22px; height: 22px; @apply rounded-lg; }
-
-  /* ── KPI tile ── */
-  .kpi-tile {
-    @apply flex items-center gap-2.5 rounded-xl p-2.5 border transition-all duration-200 ease-snap;
-    background-image: theme('backgroundImage.brand-gradient-soft');
-    border-color: rgba(34,197,94,0.16);
-  }
-  .kpi-tile:hover {
-    border-color: rgba(34,197,94,0.40);
-    transform: translateY(-1px);
-    box-shadow: 0 10px 22px -14px rgba(21,128,61,0.5);
-  }
-
-  /* ── Buttons ── */
-  .btn-primary {
-    @apply bg-brand-gradient text-white px-4 py-2 text-sm font-semibold transition-all duration-200 ease-snap cursor-pointer inline-flex items-center justify-center gap-1.5;
-    border-radius: 10px;
-    box-shadow: theme('boxShadow.glow');
-  }
-  .btn-primary:hover { filter: saturate(1.1) brightness(1.06); transform: translateY(-1px); }
-  .btn-primary:active { transform: translateY(0); }
-  .btn-primary:disabled { @apply opacity-60 cursor-not-allowed; box-shadow: none; transform: none; }
-  .btn-secondary {
-    @apply bg-surface-hover border text-gray-200 px-3.5 py-2 text-sm font-medium transition-all cursor-pointer inline-flex items-center justify-center gap-1.5;
-    border-color: rgba(34,197,94,0.20);
-    border-radius: 10px;
-  }
-  .btn-secondary:hover { border-color: rgba(34,197,94,0.55); @apply text-brand-light; }
-  .btn-ghost {
-    @apply text-gray-400 hover:text-brand-light hover:bg-brand/10 px-3 py-1.5 text-sm transition-colors cursor-pointer inline-flex items-center gap-1.5;
-    border-radius: 9px;
-  }
-  .btn-icon {
-    @apply text-gray-500 hover:text-brand-light hover:bg-brand/10 p-1.5 transition-colors cursor-pointer inline-flex items-center justify-center;
-    border-radius: 8px;
-  }
-
-  /* ── Status pills — tinted tag on a neutral surface. Use these for state (sector
-     direction, signal, sync outcome) so status never relies on tinting the whole
-     container it sits in. ── */
-  .pill {
-    @apply inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full border whitespace-nowrap;
-  }
-  .pill-bull    { @apply pill bg-bull/10 text-bull border-bull/30; }
-  .pill-bear    { @apply pill bg-bear/10 text-bear border-bear/30; }
-  .pill-neutral { @apply pill bg-neutral/10 text-neutral border-neutral/30; }
-  .pill-info    { @apply pill bg-brand/10 text-brand-light border-brand/30; }
-  .pill-muted   { @apply pill bg-surface-hover text-gray-400 border-surface-border; }
-
-  /* ── Badges ── */
-  .badge-bull    { @apply inline-flex items-center gap-1 text-bull bg-bull/10 border border-bull/30 text-xs font-semibold px-2 py-0.5 rounded-full font-mono; }
-  .badge-bear    { @apply inline-flex items-center gap-1 text-bear bg-bear/10 border border-bear/30 text-xs font-semibold px-2 py-0.5 rounded-full font-mono; }
-  .badge-neutral { @apply inline-flex items-center gap-1 text-neutral bg-neutral/10 border border-neutral/30 text-xs font-semibold px-2 py-0.5 rounded-full font-mono; }
-  .badge-gold    { @apply inline-flex items-center gap-1 text-gold bg-gold/10 border border-gold/30 text-xs font-semibold px-2 py-0.5 rounded-full font-mono; }
-
-  /* ── Typography ── */
-  .stat-label   { @apply text-2xs text-gray-500 uppercase tracking-wider font-semibold; }
-  .stat-value   { @apply text-2xl font-bold text-ink font-mono tabular-nums; }
-  /* Gradient-clipped headline figure. Both gradient stops are dark enough (#15803D →
-     #059669) that the thin strokes of tabular digits still hold contrast on white —
-     which is why this is reserved for large type and never used for body numbers. */
-  .stat-value-gradient {
-    @apply text-2xl font-extrabold font-mono tabular-nums bg-clip-text text-transparent;
-    background-image: linear-gradient(120deg, #15803D 0%, #059669 100%);
-  }
-  .stat-value-hero { @apply text-4xl font-extrabold font-mono tabular-nums text-ink tracking-tight; }
-  .text-gradient-brand {
-    @apply bg-clip-text text-transparent;
-    background-image: linear-gradient(120deg, #15803D 0%, #059669 100%);
-  }
-  .num          { @apply font-mono tabular-nums; }
-  .value-bull   { @apply text-bull font-semibold font-mono; }
-  .value-bear   { @apply text-bear font-semibold font-mono; }
-  .value-neutral { @apply text-neutral font-semibold font-mono; }
-
-  /* ── Progress bar — shared by budget boxes, allocation meters, goal trackers ── */
-  .meter { @apply w-full rounded-full overflow-hidden bg-surface-hover; height: 7px; }
-  .meter-fill { @apply h-full rounded-full transition-all duration-500 ease-snap; }
-  .meter-fill-brand { @apply meter-fill bg-brand-gradient; }
-  .meter-fill-bull  { @apply meter-fill bg-bull-gradient; }
-  .meter-fill-bear  { @apply meter-fill bg-bear-gradient; }
-  .meter-fill-gold  { @apply meter-fill bg-gold-gradient; }
-
-  /* ── Form ── */
-  .input-field {
-    @apply w-full bg-surface-hover border border-surface-border px-3 py-2 text-sm text-gray-100
-           placeholder-gray-500 outline-none transition-all;
-    border-radius: 10px;
-    min-height: 36px;
-  }
-  .input-field:focus {
-    @apply bg-surface-card;
-    border-color: rgba(34,197,94,0.65);
-    box-shadow: 0 0 0 3px rgba(34,197,94,0.18);
-  }
-
-  /* ── Table ── */
-  .data-table { @apply w-full text-sm border-collapse; }
-  .data-table thead tr { @apply border-b; border-color: rgba(34,197,94,0.22); }
-  .data-table thead th { @apply text-2xs text-gray-500 uppercase tracking-wider font-semibold pb-2.5 px-3 align-middle whitespace-nowrap; }
-  .data-table tbody tr {
-    @apply border-b border-surface-border/40 transition-all cursor-pointer;
-    box-shadow: inset 3px 0 0 0 transparent;
-  }
-  .data-table tbody tr:hover { @apply bg-surface-hover; box-shadow: inset 3px 0 0 0 #22C55E; }
-  .data-table tbody td { @apply py-2.5 px-3 align-middle; }
-  .data-table thead th:first-child, .data-table tbody td:first-child { @apply pl-1; }
-  .data-table thead th:last-child, .data-table tbody td:last-child { @apply pr-1; }
-
-  /* ── Divider ── */
   .divider { @apply border-t border-surface-border; }
 
-  /* ── Market Tick indicator ── */
-  .tick-up   { @apply text-bull; }
-  .tick-down { @apply text-bear; }
+  /* ── Icon badges: soft tinted gradient square in the element's tone ─────── */
+  .icon-badge {
+    @apply inline-flex items-center justify-center shrink-0;
+    width: 32px; height: 32px; border-radius: var(--radius-md); border: 1px solid rgb(var(--tone, var(--sec)) / 0.28);
+    color: rgb(var(--tone-ink, var(--sec-ink)));
+    background-image: linear-gradient(135deg, rgb(var(--tone, var(--sec)) / 0.14), rgb(var(--tone, var(--sec)) / 0.05));
+  }
+  .icon-badge-brand, .icon-badge-bull, .icon-badge-bear, .icon-badge-neutral, .icon-badge-gold,
+  .icon-badge-accent, .icon-badge-violet, .icon-badge-teal, .icon-badge-rose, .icon-badge-blue,
+  .icon-badge-orange, .icon-badge-fuchsia, .icon-badge-section { @apply icon-badge; }
+  .icon-badge-muted { @apply icon-badge; background-image: none; @apply bg-surface-hover text-gray-500 border-surface-border; }
+  .icon-badge-sm { width: 24px; height: 24px; border-radius: var(--radius-sm); }
+  .icon-badge-lg { width: 40px; height: 40px; border-radius: var(--radius-lg); }
+
+  /* Solid gradient chip: white glyph on the tone (or section) gradient. Page headers, KPI glyphs, module tiles. */
+  .chip-icon {
+    @apply inline-flex items-center justify-center shrink-0 text-white;
+    width: 2rem; height: 2rem; border-radius: var(--radius-md);
+    background-image: linear-gradient(135deg, color-mix(in srgb, rgb(var(--tone-from, var(--sec-from))) 85%, rgb(30 41 59)), color-mix(in srgb, rgb(var(--tone-to, var(--sec-to))) 85%, rgb(30 41 59)));
+    box-shadow: 0 3px 8px -4px rgb(var(--tone-from, var(--sec-from)) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.25);
+  }
+  .chip-icon-sm { width: 1.5rem; height: 1.5rem; border-radius: var(--radius-sm); }
+  .chip-icon-lg { width: 2.75rem; height: 2.75rem; border-radius: var(--radius-lg); }
+  .chip-icon-xl { width: 3rem; height: 3rem; border-radius: 0.875rem; }
+  .chip-icon-muted { background-image: none; @apply bg-surface-hover text-gray-500; box-shadow: none; }
+
+  /* Gradient text in the section hue (page titles' accent word, hero figures on white). */
+  .text-gradient-sec { background-image: linear-gradient(120deg, rgb(var(--sec-from)), rgb(var(--sec-to))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* Tinted surface in the tone (or section) hue: callouts, selected rows, mini stat wells. */
+  .tint-surface {
+    background-image: linear-gradient(135deg, rgb(var(--tone, var(--sec)) / 0.07), rgb(var(--tone, var(--sec)) / 0.02));
+    border: 1px solid rgb(var(--tone, var(--sec)) / 0.16);
+    border-radius: var(--radius-lg);
+  }
+
+  /* ── KPI ────────────────────────────────────────────────────────────────
+     <=96px tall, one row. Label (12px sentence case) / value (Inter tabular 20-22px) / delta + optional sparkline.
+     No icon chip by default: a small 16px glyph sits inline with the label. */
+  .kpi {
+    @apply card flex flex-col justify-between min-w-0 overflow-hidden;
+    padding: 0.75rem 1rem; min-height: 5rem; max-height: 6rem; gap: 0.25rem;
+    background-image:
+      radial-gradient(180px 90px at 100% 0%, rgb(var(--tone, var(--sec)) / 0.07), transparent 70%),
+      linear-gradient(160deg, rgb(var(--tone, var(--sec)) / 0.03), transparent 55%);
+  }
+  .kpi::before {                      /* hairline of colour along the top edge */
+    content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+    background: linear-gradient(90deg, rgb(var(--tone-from, var(--sec-from))), rgb(var(--tone-to, var(--sec-to))));
+    opacity: 0.5;
+  }
+  .dark .kpi {
+    background-image:
+      radial-gradient(180px 90px at 100% 0%, rgb(var(--tone, var(--sec)) / 0.10), transparent 70%),
+      linear-gradient(160deg, rgb(var(--tone, var(--sec)) / 0.04), transparent 55%);
+  }
+  .kpi { container-type: inline-size; }
+  .kpi.card-interactive:hover { border-color: rgb(var(--tone, var(--sec)) / 0.3); box-shadow: 0 8px 20px -12px rgb(var(--tone, var(--sec)) / 0.18), var(--card-highlight); transform: translateY(-1px); }
+  .kpi-spark { position: absolute; right: 0.875rem; top: 1.75rem; width: 3.5rem; height: 1.75rem; pointer-events: none; }
+  @container (max-width: 12.5rem) { .kpi-spark { display: none; } }          /* never let the sparkline crowd the value */
+  .kpi-tile {                         /* legacy markup: icon + label/value; re-skinned to the new KPI look */
+    @apply flex items-center gap-3 border border-surface-border bg-surface-card;
+    padding: 0.75rem 1rem; border-radius: var(--radius-lg); box-shadow: var(--shadow-xs), var(--card-highlight);
+    transition: border-color var(--dur-fast) var(--ease-standard);
+  }
+  .kpi-tile:hover { border-color: rgb(var(--border-strong)); }
+
+  /* ── Buttons ────────────────────────────────────────────────────────────── */
+  .btn-primary, .btn-secondary, .btn-ghost, .btn-danger {
+    @apply inline-flex items-center justify-center gap-1.5 select-none cursor-pointer font-semibold whitespace-nowrap;
+    min-height: var(--control-h); padding: 0 0.875rem; font-size: 0.875rem; border-radius: var(--radius-md);
+    transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard),
+                box-shadow var(--dur-fast) var(--ease-standard), transform var(--dur-instant) var(--ease-standard), color var(--dur-fast);
+  }
+  .btn-primary {
+    @apply text-white bg-brand-dark;
+    background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0)), linear-gradient(120deg, rgb(var(--indigo-from)), rgb(var(--indigo-to)));
+    box-shadow: 0 4px 12px -4px rgb(var(--indigo-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
+  }
+  .btn-primary:hover { @apply bg-brand-hover; box-shadow: 0 6px 14px -8px rgb(var(--indigo-from) / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.22); transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(1px); box-shadow: var(--shadow-xs); }
+  .btn-secondary { @apply bg-surface-card border border-surface-border text-gray-200 font-medium; box-shadow: var(--shadow-xs); }
+  .btn-secondary:hover { @apply bg-surface-hover text-ink; border-color: rgb(var(--border-strong)); }
+  .btn-secondary:active { transform: translateY(1px); }
+  .btn-ghost { @apply text-gray-400 font-medium; }
+  .btn-ghost:hover { @apply text-ink bg-surface-hover; }
+  .btn-danger { @apply bg-bear/[0.10] text-bear border border-bear/30; }
+  .btn-danger:hover { @apply bg-bear/[0.16] border-bear/50; }
+  .btn-primary:disabled, .btn-secondary:disabled, .btn-ghost:disabled, .btn-danger:disabled { @apply opacity-50 cursor-not-allowed; transform: none; box-shadow: none; }
+  .btn-sm { min-height: 2rem; padding: 0 0.625rem; font-size: 0.8125rem; position: relative; }
+  .btn-sm::after { content: ''; position: absolute; inset: -4px 0; }          /* 40px hit area on a 32px control */
+  .btn-lg { min-height: 2.75rem; padding: 0 1.25rem; }
+  .btn-icon {
+    @apply inline-flex items-center justify-center text-gray-400 cursor-pointer shrink-0;
+    min-width: 2.25rem; min-height: 2.25rem; border-radius: var(--radius-md);
+    transition: background-color var(--dur-fast), color var(--dur-fast);
+  }
+  .btn-icon:hover { @apply text-ink bg-surface-hover; }
+  .btn-icon[aria-pressed='true'] { @apply text-brand-light bg-brand/[0.10]; }
+  .btn-icon:disabled { @apply opacity-50 cursor-not-allowed; }
+  @media (pointer: coarse) { .btn-icon { min-width: 2.75rem; min-height: 2.75rem; } }
+  .data-table td .btn-icon { margin-block: -0.4rem; }
+  /* Any other icon-only control (a primary send button, a chip-style toggle) opts into the same target size. */
+  .hit-target { @apply inline-flex items-center justify-center shrink-0; min-width: var(--hit-target); min-height: var(--hit-target); }
+  @media (pointer: coarse) { .hit-target { min-width: 2.75rem; min-height: 2.75rem; } }
+
+  /* ── Badges / chips ─────────────────────────────────────────────────────── */
+  .badge, .pill {
+    @apply inline-flex items-center gap-1 font-medium whitespace-nowrap border;
+    height: 1.375rem; padding: 0 0.5rem; font-size: 0.75rem; border-radius: 9999px;
+  }
+  .badge-dot { width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+  .pill-bull,    .badge-bull    { @apply badge bg-bull/[0.13]  text-bull  border-bull/30; }
+  .pill-bear,    .badge-bear    { @apply badge bg-bear/[0.13]  text-bear  border-bear/30; }
+  .pill-neutral, .badge-neutral { @apply badge bg-neutral-vivid/[0.16] text-neutral border-neutral-vivid/40; }
+  .badge-gold                   { @apply badge bg-gold-vivid/[0.16] text-gold border-gold-vivid/40; }
+  .pill-info                    { @apply badge bg-brand/[0.12] text-brand-light border-brand/30; }
+  .badge-ai                     { @apply badge bg-ai-fill/[0.14] text-ai border-ai-fill/35; }
+  .pill-muted                   { @apply badge bg-surface-hover text-gray-400 border-surface-border; }
+  .badge-solid-bull { @apply badge text-white border-transparent; background-image: linear-gradient(135deg, rgb(var(--green-from)), rgb(var(--green-to))); }
+  /* Tone-driven badge: <span class="badge-tone tone-violet">. Solid variant carries white text on the tone gradient. */
+  .badge-tone  { @apply badge; background-color: rgb(var(--tone) / 0.13); color: rgb(var(--tone-ink)); border-color: rgb(var(--tone) / 0.32); }
+  .badge-solid { @apply badge text-white border-transparent; background-image: linear-gradient(135deg, rgb(var(--tone-from)), rgb(var(--tone-to))); box-shadow: none; }
+
+  /* Filter chip (toggle) — Transactions type filters, Review kinds. 32px with 40px hit area. */
+  .chip {
+    @apply inline-flex items-center gap-1.5 border border-surface-border bg-surface-card text-gray-400 font-medium cursor-pointer whitespace-nowrap relative;
+    height: 2rem; padding: 0 0.75rem; border-radius: 9999px; font-size: 0.8125rem;
+    transition: background-color var(--dur-fast), color var(--dur-fast), border-color var(--dur-fast);
+  }
+  .chip::after { content: ''; position: absolute; inset: -4px 0; }
+  .chip:hover { @apply text-ink bg-surface-hover; }
+  .chip[aria-pressed='true'], .chip[aria-selected='true'] { background-color: rgb(var(--sec) / 0.12); color: rgb(var(--sec-ink)); border-color: rgb(var(--sec) / 0.4); }
+  .chip-count { @apply text-gray-500 num; font-size: 0.75rem; }
+
+  /* ── Typography helpers ─────────────────────────────────────────────────── */
+  .stat-label { @apply text-gray-500 font-medium; font-size: 0.75rem; line-height: 1rem; letter-spacing: 0.005em; }   /* was 11.5px UPPERCASE */
+  .overline   { @apply text-gray-500 font-semibold uppercase; font-size: 0.75rem; line-height: 1rem; letter-spacing: 0.06em; } /* nav group labels only */
+  .stat-value { @apply text-ink num; font-size: 1.375rem; line-height: 1.75rem; font-weight: 650; letter-spacing: -0.022em; }
+  .stat-value-hero { @apply text-ink num; font-size: clamp(2rem, 1.4rem + 2vw, 2.75rem); line-height: 1.1; font-weight: 700; letter-spacing: -0.035em; }
+  .card-hero .stat-value-hero { @apply text-white; }
+  .stat-value-gradient, .text-gradient-brand { background-image: var(--ai-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1, 'cv11' 1; }       /* money & quantities: Inter, tabular. NOT a monospace font. */
+  .num-sym { font-size: 0.72em; font-weight: 500; opacity: 0.7; margin-right: 0.08em; }          /* the ₹ glyph, quieter than the digits */
+  .num-dec { opacity: 0.6; }                                                                       /* optional paise */
+  .value-bull { @apply text-bull font-semibold num; }
+  .value-bear { @apply text-bear font-semibold num; }
+  .value-neutral { @apply text-neutral font-semibold num; }
+  .masked { @apply inline-block align-middle rounded-md bg-surface-hover; width: 5.5ch; height: 0.85em; filter: blur(0.5px); }  /* privacy mask: no real digits in the DOM */
+
+  /* ── Progress ───────────────────────────────────────────────────────────── */
+  .meter { @apply w-full rounded-full overflow-hidden bg-surface-hover; height: 6px; }
+  .meter-fill { @apply h-full rounded-full; transition: width var(--dur-chart) var(--ease-emphasized); }
+  .meter-fill-brand { @apply meter-fill bg-brand; background-image: linear-gradient(90deg, rgb(var(--indigo) / 0.75), rgb(var(--violet))); }
+  .meter-fill-bull  { @apply meter-fill bg-bull-vivid; background-image: linear-gradient(90deg, rgb(var(--teal)), rgb(var(--bull-fill))); }
+  .meter-fill-bear  { @apply meter-fill bg-bear-vivid; background-image: linear-gradient(90deg, rgb(var(--orange)), rgb(var(--bear-fill))); }
+  .meter-fill-gold  { @apply meter-fill bg-gold-vivid; background-image: linear-gradient(90deg, rgb(var(--amber)), rgb(var(--orange))); }
+  /* Tone-driven fill (ProgressBar): a gradient from a lighter to the full tone, with a soft glow. */
+  .meter-fill-tone {
+    @apply h-full rounded-full;
+    background-color: rgb(var(--tone));
+    background-image: linear-gradient(90deg, rgb(var(--tone) / 0.7), rgb(var(--tone)));
+    box-shadow: none;
+  }
+
+  /* ── Forms ──────────────────────────────────────────────────────────────── */
+  .input-field {
+    @apply w-full bg-surface-card border border-field text-ink placeholder-gray-600 outline-none;
+    min-height: var(--control-h); padding: 0 0.75rem; font-size: 0.875rem; border-radius: var(--radius-md);
+    box-shadow: var(--shadow-xs);
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast), background-color var(--dur-fast);
+  }
+  textarea.input-field { padding-block: 0.5rem; }
+  .input-field:hover { border-color: rgb(var(--gray-600)); }
+  .input-field:focus { border-color: rgb(var(--brand)); box-shadow: var(--ring-focus); }
+  .input-field[aria-invalid='true'] { @apply border-bear; }
+  .input-field:disabled { @apply opacity-60 cursor-not-allowed bg-surface-hover; }
+  .field-label { @apply text-gray-300 font-medium mb-1 block; font-size: 0.8125rem; }
+  .field-hint { @apply text-gray-500; font-size: 0.75rem; }
+  .field-error { @apply text-bear flex items-center gap-1; font-size: 0.75rem; }
+
+  /* ── Tables ─────────────────────────────────────────────────────────────── */
+  .data-table { @apply w-full border-collapse; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+  .data-table thead th {
+    @apply text-gray-500 font-medium py-2 px-3 align-middle whitespace-nowrap text-left bg-surface-muted;
+    font-size: 0.75rem; letter-spacing: 0.005em; position: sticky; top: 0; z-index: 1;
+    border-bottom: 1px solid rgb(var(--surface-border));
+  }
+  .data-table thead th.text-right, .data-table thead th.num-col { text-align: right; }
+  .data-table thead th[aria-sort] { @apply text-ink; cursor: pointer; }
+  .data-table tbody tr { @apply border-b border-surface-border/70; transition: background-color var(--dur-instant); }
+  .data-table tbody tr:last-child { border-bottom: 0; }
+  .data-table tbody tr:hover { background-color: rgb(var(--sec) / 0.05); }
+  .data-table tbody tr.cursor-pointer:hover, .data-table tbody tr[role='button']:hover { background-color: rgb(var(--sec) / 0.08); }
+  .data-table tbody tr[aria-selected='true'] { background-color: rgb(var(--sec) / 0.10); box-shadow: inset 3px 0 0 rgb(var(--sec)); }
+  .data-table tbody td { @apply px-3 align-middle; height: var(--row-h); padding-block: 0.25rem; }
+  .data-table td.num-col, .data-table td.text-right { text-align: right; }
+  /* Master-detail: while a PeekDrawer is open below 1700px, secondary columns (.col-extra) collapse so the list stays usable beside the 480px drawer. */
+  @media (max-width: 1699px) { [data-peek='open'] .col-extra { display: none; } }
+  @media (max-width: 1699px) { [data-peek='open'] .kpi-strip > :nth-child(n+4) { display: none; } [data-peek='open'] .kpi-strip { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; } }
+
+  /* Phones: a KPI strip becomes a horizontal scroll-snap row of <=96px tiles instead of a tall 2-column grid. */
+  @media (max-width: 639px) {
+    .kpi-strip { display: flex !important; overflow-x: auto; scroll-snap-type: x proximity; gap: 0.75rem; scrollbar-width: none;
+                 margin-inline: calc(var(--space-page-x) * -1); padding-inline: var(--space-page-x); padding-bottom: 2px; }
+    .kpi-strip::-webkit-scrollbar { display: none; }
+    .kpi-strip > * { flex: 0 0 10.75rem; scroll-snap-align: start; grid-column: auto !important; }
+  }
+  .data-table-zebra tbody tr:nth-child(even) { background-color: rgb(var(--surface-muted) / 0.6); }
+  .data-table-group td { @apply bg-surface-muted text-gray-400 font-medium; height: 2rem; font-size: 0.75rem; }   /* "Zerodha · 2 · ₹6,58,264" group rows */
+  .data-table tfoot td { @apply font-semibold border-t border-surface-border bg-surface-muted; height: 2.5rem; }
+  .table-scroll { @apply overflow-auto border border-surface-border bg-surface-card; border-radius: var(--radius-lg); max-height: 28rem; box-shadow: var(--shadow-xs); }
+  .table-scroll .data-table { @apply border-separate; border-spacing: 0; }
+  .table-scroll .data-table tfoot td { position: sticky; bottom: 0; z-index: 1; }
+  .data-table thead th[aria-sort='none'] { cursor: pointer; }
+  .data-table thead th[aria-sort='none'] svg { opacity: 0; }
+  .data-table thead th[aria-sort='none']:hover svg, .data-table thead th[aria-sort='none'] button:focus-visible svg { opacity: 1; }
+  @media (max-width: 1279px) { .col-extra { display: none; } }
+  @media (max-width: 639px) {
+    .table-stack thead { @apply sr-only; }
+    .table-stack, .table-stack tbody, .table-stack tr, .table-stack td { display: block; width: 100%; }
+    .table-stack tbody tr { @apply border border-surface-border bg-surface-card mb-2 p-2; border-radius: var(--radius-md); height: auto; }
+    .table-stack tbody td { @apply flex items-center justify-between gap-3 py-1 px-1 text-right; height: auto; }
+    .table-stack tbody td::before { content: attr(data-label); @apply text-gray-500 font-medium text-left shrink-0; font-size: 0.75rem; }
+    .table-stack tbody td[data-label='']::before, .table-stack tbody td:not([data-label])::before { content: none; }
+  }
+
+  /* ── Segmented control + underline tabs ─────────────────────────────────── */
+  .segmented { @apply inline-flex items-center gap-0.5 p-0.5 bg-surface-hover; border-radius: var(--radius-md); }
+  .segmented-item {
+    @apply inline-flex items-center gap-1.5 px-3 text-gray-500 font-medium cursor-pointer whitespace-nowrap;
+    min-height: 2rem; font-size: 0.8125rem; border-radius: calc(var(--radius-md) - 2px);
+    transition: color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .segmented-item:hover { @apply text-ink; }
+  @media (pointer: coarse) { .segmented-item { min-height: 2.5rem; } }
+  .segmented-item[aria-selected='true'], .segmented-item[aria-pressed='true'] {
+    @apply bg-surface-card font-semibold; color: rgb(var(--sec-ink));
+    box-shadow: var(--shadow-sm), 0 0 0 1px rgb(var(--sec) / 0.18);
+  }
+
+  .tabs-underline { @apply flex items-end gap-1 overflow-x-auto scrollbar-none border-b border-surface-border; }
+  .tabs-underline [role='tab'], .tabs-underline a {
+    @apply relative inline-flex items-center gap-1.5 px-3 text-gray-500 font-medium whitespace-nowrap cursor-pointer;
+    height: 2.5rem; font-size: 0.8125rem; transition: color var(--dur-fast);
+  }
+  .tabs-underline [role='tab']:hover, .tabs-underline a:hover { @apply text-ink; }
+  .tabs-underline [aria-selected='true'], .tabs-underline [aria-current] { @apply font-semibold; color: rgb(var(--sec-ink)); }
+  .tabs-underline [aria-selected='true']::after, .tabs-underline [aria-current]::after {
+    content: ''; position: absolute; left: 0.5rem; right: 0.5rem; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0;
+    background: linear-gradient(90deg, rgb(var(--sec-from)), rgb(var(--sec-to)));
+  }
+
+  /* ── Navigation (dual-pane sidebar) ─────────────────────────────────────── */
+  .nav-rail-item {
+    @apply relative flex flex-col items-center justify-center gap-0.5 text-gray-500 cursor-pointer;
+    width: 3.5rem; height: 3.5rem; border-radius: var(--radius-lg); font-size: 0.6875rem; font-weight: 600;
+    transition: background-color var(--dur-fast), color var(--dur-fast);
+  }
+  .nav-rail-item:hover { @apply text-ink bg-surface-hover; }
+  .nav-rail-item[aria-current='true'] { @apply text-brand-light bg-brand/[0.10]; }
+  .nav-rail-item[aria-current='true']::before { content: ''; position: absolute; left: -0.5rem; top: 0.75rem; bottom: 0.75rem; width: 3px; border-radius: 0 3px 3px 0; background: rgb(var(--brand)); }
+  .nav-item {
+    @apply relative flex items-center gap-2.5 w-full px-2.5 text-gray-400 font-medium cursor-pointer;
+    height: 2.25rem; border-radius: var(--radius-md); font-size: 0.875rem;
+    transition: background-color var(--dur-instant), color var(--dur-instant);
+  }
+  .nav-item:hover { @apply text-ink bg-surface-hover; }
+  .nav-item[aria-current='page'] { @apply text-ink bg-brand/[0.10] font-semibold; }
+  .nav-item[aria-current='page'] > svg:first-child { @apply text-brand-light; }
+  .nav-item .nav-badge { @apply ml-auto inline-flex items-center justify-center text-white bg-bear-vivid font-semibold; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 9999px; font-size: 0.6875rem; }
+  .nav-subitem { @apply flex items-center text-gray-500 font-medium cursor-pointer w-full; height: 2rem; padding-left: 2.25rem; padding-right: 0.5rem; border-radius: var(--radius-sm); font-size: 0.8125rem; }
+  .nav-subitem:hover { @apply text-ink bg-surface-hover; }
+  .nav-subitem[aria-current='page'] { @apply text-brand-light font-semibold; }
+  /* Sidebar links. Each carries its section's tone (tone-*); the glyph sits in a soft chip of that hue and the
+     current page becomes a gradient pill with white text (both gradient stops >= 4.5:1 against white). */
+  .side-link {
+    @apply relative flex items-center gap-2.5 w-full px-1.5 text-gray-400 font-medium cursor-pointer;
+    min-height: 2.5rem; border-radius: 0.75rem; font-size: 0.875rem;
+    transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast);
+  }
+  .side-link:hover { @apply text-ink; background-color: rgb(var(--tone) / 0.08); }
+  .side-link:hover .side-glyph { transform: scale(1.06); }
+  .side-glyph {
+    @apply inline-flex items-center justify-center shrink-0;
+    width: 1.75rem; height: 1.75rem; border-radius: 0.5rem;
+    color: rgb(var(--tone-ink)); background-color: rgb(var(--tone) / 0.13);
+    transition: transform var(--dur-fast) var(--ease-emphasized), background-color var(--dur-fast), color var(--dur-fast);
+  }
+  .side-link[aria-current='page'], .side-link[data-active='true'] {
+    @apply text-white font-semibold;
+    background-image: linear-gradient(120deg, rgb(var(--tone-from)), rgb(var(--tone-to)));
+    box-shadow: 0 8px 18px -8px rgb(var(--tone-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
+  }
+  .side-link[aria-current='page'] .side-glyph, .side-link[data-active='true'] .side-glyph { color: #fff; background-color: rgb(255 255 255 / 0.2); }
+  .side-link[aria-current='page'] .side-chevron, .side-link[data-active='true'] .side-chevron { color: rgb(255 255 255 / 0.85); }
+  .side-sublink {
+    @apply flex items-center gap-2 w-full px-2.5 text-gray-500 cursor-pointer;
+    min-height: 2.125rem; border-radius: 0.5rem; font-size: 0.8125rem;
+    transition: background-color var(--dur-fast), color var(--dur-fast);
+  }
+  .side-sublink:hover { @apply text-ink; background-color: rgb(var(--tone) / 0.08); }
+  .side-sublink[aria-current='page'] { @apply font-semibold; color: rgb(var(--tone-ink)); background-color: rgb(var(--tone) / 0.12); }
+  .side-sublink[aria-current='page']::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: rgb(var(--tone)); flex-shrink: 0; }
+  .rail-btn {
+    @apply relative flex items-center justify-center w-11 h-11 cursor-pointer;
+    border-radius: 0.875rem; color: rgb(var(--tone-ink)); background-color: transparent;
+    transition: background-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast);
+  }
+  .rail-btn:hover { background-color: rgb(var(--tone) / 0.12); transform: translateY(-1px); }
+  .rail-btn[data-active='true'] {
+    @apply text-white;
+    background-image: linear-gradient(135deg, rgb(var(--tone-from)), rgb(var(--tone-to)));
+    box-shadow: 0 8px 18px -8px rgb(var(--tone-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
+  }
+  .kbd { @apply inline-flex items-center justify-center border border-surface-border bg-surface-muted text-gray-500 font-medium; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 5px; font-size: 0.6875rem; font-family: var(--font-sans); }
+
+  /* ── Overlays ───────────────────────────────────────────────────────────── */
+  .scrim { background: rgb(var(--ink) / 0.35); backdrop-filter: blur(2px); }
+  .dark .scrim { background: rgb(0 0 0 / 0.6); }
+  .drawer { @apply bg-surface-panel border-l border-surface-border flex flex-col; width: min(30rem, 100vw); box-shadow: var(--shadow-lg); animation: slide-in-right 0.24s var(--ease-emphasized) both; }
+  .drawer-head { @apply flex items-center gap-3 px-4 border-b border-surface-border; height: 3.5rem; }
+  .toast { @apply bg-surface-panel border border-surface-border flex items-start gap-3 p-3; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); min-width: 18rem; max-width: 26rem; animation: sheet-up 0.24s var(--ease-emphasized) both; }
+
+  /* ── Avatars / logos ────────────────────────────────────────────────────── */
+  .avatar { @apply inline-flex items-center justify-center shrink-0 font-semibold select-none overflow-hidden; width: 2.25rem; height: 2.25rem; border-radius: var(--radius-md); font-size: 0.75rem; letter-spacing: 0.02em; }
+  .avatar-round { border-radius: 9999px; }
+  .avatar-sm { width: 2rem; height: 2rem; font-size: 0.6875rem; }
+  .avatar-lg { width: 3rem; height: 3rem; font-size: 0.875rem; border-radius: var(--radius-lg); }
+
+  /* ── Status ─────────────────────────────────────────────────────────────── */
+  .dot-live { @apply inline-block rounded-full bg-bull-vivid; width: 8px; height: 8px; animation: pulse-ring 1.6s ease-out infinite; }
+  .dot-idle { @apply inline-block rounded-full bg-gray-700; width: 8px; height: 8px; }
+  .tick-up { @apply text-bull; } .tick-down { @apply text-bear; }
+
+  /* ── Skeleton ───────────────────────────────────────────────────────────── */
+  .skeleton { @apply bg-surface-hover rounded-md; position: relative; overflow: hidden; }
+  .skeleton::after { content: ''; position: absolute; inset: 0; background-image: linear-gradient(90deg, transparent 0%, rgb(var(--surface-card) / 0.65) 50%, transparent 100%); background-size: 200% 100%; animation: shimmer 1.6s linear infinite; }
+  .skeleton-shimmer { }   /* legacy no-op: shimmer is built in */
+
+  /* Small glyphs (16px) are drawn finer than lucide's 2px default. */
+  svg.lucide[width='16'] { stroke-width: 1.75; }
 }
 
 @layer utilities {
-  .text-2xs { font-size: 0.72rem; line-height: 1.05rem; }
-  .tabular-nums { font-variant-numeric: tabular-nums; }
+  .text-2xs { font-size: var(--text-2xs); line-height: 1rem; }
+  .num-col { text-align: right; }
+  .row-split { @apply flex flex-wrap items-center justify-between gap-x-3 gap-y-2; }
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+  .tabular { font-variant-numeric: tabular-nums; }
 }

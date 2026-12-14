@@ -3,6 +3,8 @@ import { marketApi } from '../../api/market';
 import type { NewsItem } from '../../types';
 import { ExternalLink, TrendingUp, TrendingDown, AlertTriangle, RefreshCw, Newspaper } from 'lucide-react';
 import { format } from 'date-fns';
+import { PageHeader } from '../../components/shared/PageHeader';
+import { LoadFailure } from '../../components/shared/LoadFailure';
 
 const RISK_LABELS: Record<string, { label: string; cls: string; Icon: any }> = {
   POSITIVE: { label: 'Bullish', cls: 'badge-bull', Icon: TrendingUp },
@@ -32,11 +34,11 @@ function NewsCard({ item }: { item: NewsItem }) {
               </span>
             )}
             <span className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${risk.cls}`}>
-              <Icon size={10} /> {risk.label}
+              <Icon size={16} /> {risk.label}
             </span>
           </div>
         </div>
-        <ExternalLink size={14} className="text-gray-600 shrink-0 mt-0.5 group-hover:text-brand" />
+        <ExternalLink size={16} className="text-gray-600 shrink-0 mt-0.5 group-hover:text-brand" />
       </div>
     </a>
   );
@@ -47,13 +49,15 @@ export function Tab5NewsAndCatalysts() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<'ALL' | 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL'>('ALL');
   const [page, setPage] = useState(0);
+  const [failed, setFailed] = useState(false);
 
   const load = (p = 0) => {
     setLoading(true);
+    setFailed(false);
     marketApi.getNews(p).then(r => {
       const items = r.data.content ?? [];
       setNews(prev => p === 0 ? items : [...prev, ...items]);
-    }).finally(() => setLoading(false));
+    }).catch(() => setFailed(true)).finally(() => setLoading(false));
   };
 
   useEffect(() => { load(0); }, []);
@@ -66,19 +70,13 @@ export function Tab5NewsAndCatalysts() {
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-11 h-11 rounded-2xl bg-neutral/10 border border-neutral/25 flex items-center justify-center text-neutral shrink-0">
-            <Newspaper size={20} />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-ink mb-0.5">News &amp; Catalysts</h2>
-            <p className="text-gray-500 text-sm">Weekly micro/macro events with sentiment tagging</p>
-          </div>
-        </div>
+        <PageHeader art="news" Icon={Newspaper} title="News &amp; Catalysts" subtitle="Weekly micro/macro events with sentiment tagging" />
         <button onClick={() => load(0)} className="btn-secondary flex items-center gap-2">
-          <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh
+          <RefreshCw size={20} className={loading ? 'animate-spin' : ''} /> Refresh
         </button>
       </div>
+
+      {failed && <LoadFailure what="the news feed" onRetry={() => load(0)} />}
 
       {/* Sentiment summary */}
       <div className="grid grid-cols-3 gap-3">
@@ -101,7 +99,7 @@ export function Tab5NewsAndCatalysts() {
         {(['ALL', 'POSITIVE', 'NEGATIVE', 'NEUTRAL'] as const).map(f => (
           <button key={f} onClick={() => setFilter(f)}
             className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all ${
-              filter === f ? 'bg-brand text-white' : 'bg-surface-card border border-surface-border text-gray-400 hover:text-ink'
+              filter === f ? 'bg-brand-dark text-white' : 'bg-surface-card border border-surface-border text-gray-400 hover:text-ink'
             }`}>
             {f === 'POSITIVE' ? 'Bullish' : f === 'NEGATIVE' ? 'Bearish' : f === 'NEUTRAL' ? 'Neutral' : 'All'}
           </button>

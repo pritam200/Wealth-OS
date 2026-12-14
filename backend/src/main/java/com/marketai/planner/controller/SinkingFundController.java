@@ -3,6 +3,7 @@ package com.marketai.planner.controller;
 import com.marketai.auth.entity.User;
 import com.marketai.planner.dto.PlannerDtos.*;
 import com.marketai.planner.service.SinkingFundService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,13 +26,13 @@ public class SinkingFundController {
     }
 
     @PostMapping
-    public ResponseEntity<SinkingFundResponse> add(@AuthenticationPrincipal User user, @RequestBody SinkingFundRequest req) {
+    public ResponseEntity<SinkingFundResponse> add(@AuthenticationPrincipal User user, @Valid @RequestBody SinkingFundRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(sinkingFundService.addFund(user.getId(), req));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<SinkingFundResponse> update(@AuthenticationPrincipal User user, @PathVariable Long id,
-                                                       @RequestBody SinkingFundRequest req) {
+                                                       @Valid @RequestBody SinkingFundRequest req) {
         return ResponseEntity.ok(sinkingFundService.updateFund(user.getId(), id, req));
     }
 
@@ -44,7 +45,7 @@ public class SinkingFundController {
 
     @PutMapping("/{id}/ledger")
     public ResponseEntity<SinkingFundLedgerResponse> upsertEntry(@AuthenticationPrincipal User user, @PathVariable Long id,
-                                                                  @RequestBody SinkingFundEntryRequest req) {
+                                                                  @Valid @RequestBody SinkingFundEntryRequest req) {
         return ResponseEntity.ok(sinkingFundService.upsertEntry(user.getId(), id, req));
     }
 }

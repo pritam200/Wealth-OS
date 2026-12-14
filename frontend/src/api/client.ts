@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { invalidate, invalidateAll } from '../data/queryCache';
 
 // Same-origin by default: the Vite dev server (see vite.config.ts) and nginx/Caddy in production both
 // forward /api to the backend. A hard-coded http://localhost:8080 would point a browser on any other
@@ -19,25 +20,59 @@ apiClient.interceptors.request.use(config => {
   return config;
 });
 
+// Single-flight mutex so concurrent 401 responses share one refresh call and never race
+// against backend refresh-token rotation.
+let refreshPromise: Promise<string> | null = null;
+
+function clearAuthAndRedirect() {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('auth-store');
+  window.location.href = '/login';
+}
+
 // Auto-refresh on 401
 apiClient.interceptors.response.use(
   res => res,
   async error => {
     const original = error.config;
-    if (error.response?.status === 401 && !original._retry) {
+    const url = String(original?.url ?? '');
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retry &&
+      !url.includes('/api/auth/refresh') &&
+      !url.includes('/api/auth/login') &&
+      !url.includes('/api/auth/register')
+    ) {
       original._retry = true;
       const refreshToken = localStorage.getItem('refresh_token');
       if (refreshToken) {
         try {
-          const { data } = await axios.post(`${API_BASE}/api/auth/refresh`, { refreshToken }, {
-            headers: { 'ngrok-skip-browser-warning': 'true' },
-          });
-          localStorage.setItem('access_token', data.accessToken);
-          original.headers.Authorization = `Bearer ${data.accessToken}`;
+          if (!refreshPromise) {
+            refreshPromise = axios
+              .post(
+                `${API_BASE}/api/auth/refresh`,
+                { refreshToken },
+                { headers: { 'ngrok-skip-browser-warning': 'true' } },
+              )
+              .then(({ data }) => {
+                localStorage.setItem('access_token', data.accessToken);
+                if (data.refreshToken) {
+                  localStorage.setItem('refresh_token', data.refreshToken);
+                }
+                return data.accessToken as string;
+              })
+              .finally(() => {
+                refreshPromise = null;
+              });
+          }
+          const nextAccessToken = await refreshPromise;
+          original.headers = original.headers ?? {};
+          original.headers.Authorization = `Bearer ${nextAccessToken}`;
           return apiClient(original);
         } catch {
-          localStorage.clear();
-          window.location.href = '/login';
+          clearAuthAndRedirect();
         }
       }
     }
@@ -89,8 +124,18 @@ apiClient.interceptors.request.use(config => {
 });
 
 // And again once the change has landed, so a summary read while it ran is not kept.
-const afterChange = (method?: string) => { if (method && method.toLowerCase() !== 'get') reused.clear(); };
+// Recording today's net-worth point is a side effect of opening a screen, not an edit: it only
+// touches the net-worth series, so it must not make every other screen's data look outdated.
+const BACKGROUND_WRITES: ReadonlyArray<{ path: string; invalidates: string }> = [
+  { path: '/api/networth/snapshot', invalidates: '/api/networth' },
+];
+const afterChange = (method?: string, url?: string) => {
+  if (!method || method.toLowerCase() === 'get') return;
+  reused.clear();
+  const quiet = BACKGROUND_WRITES.find(w => url?.split('?')[0].endsWith(w.path));
+  if (quiet) invalidate(quiet.invalidates); else invalidateAll();
+};
 apiClient.interceptors.response.use(
-  res => { afterChange(res.config?.method); return res; },
-  error => { afterChange(error.config?.method); return Promise.reject(error); },
+  res => { afterChange(res.config?.method, res.config?.url); return res; },
+  error => { afterChange(error.config?.method, error.config?.url); return Promise.reject(error); },
 );

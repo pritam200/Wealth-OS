@@ -40,6 +40,13 @@ public class EmailReviewService {
     private final ParsedEmailImporter importer;
     private final com.marketai.gmail.ledger.FinancialEventLedger ledger;
 
+    /** Late-added and optional, so the queue works unchanged where learning is not wired in (and in older tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.ReviewLearningService learning;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.ParserGapService parserGaps;
+
     private static final com.fasterxml.jackson.databind.ObjectMapper PAYLOAD_JSON =
         new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules()
             .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -114,6 +121,23 @@ public class EmailReviewService {
                 gmailMessageId, stale.size(), userId);
         }
         return stale.size();
+    }
+
+    /**
+     * Clears a single superseded PENDING review item when a re-read imported, deduplicated or
+     * resolved that exact item index — even when another chunk of a multi-part PDF was incomplete
+     * so {@link #finishAttachmentReread} could not sweep the whole attachment.
+     */
+    @Transactional
+    public void resolveSuperseded(Long userId, String gmailMessageId, int itemIndex) {
+        if (userId == null || gmailMessageId == null) return;
+        repo.findByUserIdAndGmailMessageIdAndItemIndex(userId, gmailMessageId, itemIndex)
+            .filter(i -> i.getStatus() == ReviewStatus.PENDING)
+            .ifPresent(stale -> {
+                repo.delete(stale);
+                log.info("Re-read of {} cleared superseded review item #{} (index {}) for user {}",
+                    gmailMessageId, stale.getId(), itemIndex, userId);
+            });
     }
 
     /** Queues a whole-email placeholder (the extractor could not read it). Idempotent per gmail
@@ -200,7 +224,28 @@ public class EmailReviewService {
             item.setTransactionDate(result.getParsed().getTradeDate());
             item.setCounterparty(trim(result.getParsed().getMerchant(), 200));
         }
+        EmailReviewItem saved = repo.save(item);
+        groupRepeatedFailure(saved);
+    }
+
+    /**
+     * The same failure from the same sender template, over and over, waits as one item: the first stays in the queue
+     * and the others are closed as grouped under it, to be read again when it is decided or a rule is learned.
+     */
+    private void groupRepeatedFailure(EmailReviewItem saved) {
+        if (parserGaps == null || saved.getStatus() != ReviewStatus.PENDING) return;
+        parserGaps.observe(saved.getUserId(), saved.getGmailMessageId(), saved.getId(), saved.getSender(), saved.getSubject(),
+            saved.getReviewReason(), saved.getEvidence(),
+            id -> repo.findById(id).map(i -> i.getStatus() == ReviewStatus.PENDING).orElse(false))
+            .ifPresent(g -> autoIgnoreGrouped(saved, g.note()));
+    }
+
+    private void autoIgnoreGrouped(EmailReviewItem item, String note) {
+        item.setStatus(ReviewStatus.REJECTED);
+        item.setResolvedAt(LocalDateTime.now());
+        item.setResolutionNote(trim(AUTO_IGNORED + note, 500));
         repo.save(item);
+        ledger.resolveItemRange(item.getUserId(), item.getGmailMessageId(), item.getItemIndex(), item.getItemIndex() + 1, AUTO_IGNORED + note);
     }
 
     public List<EmailReviewItem> listPending(Long userId) {
@@ -239,6 +284,8 @@ public class EmailReviewService {
         }
 
         String decision = req.getDecision() == null ? "" : req.getDecision().trim().toUpperCase();
+        com.marketai.learning.LearnedFieldRuleService.Before before = new com.marketai.learning.LearnedFieldRuleService.Before(
+            EmailIntelType.fromLabel(item.getProposedType()), item.getAmount(), item.getTransactionDate(), item.getCounterparty());
         switch (decision) {
             case "REJECT":
                 item.setStatus(ReviewStatus.REJECTED);
@@ -279,6 +326,7 @@ public class EmailReviewService {
         // The events behind this item are now accounted for, by a person.
         ledger.onReviewDecision(user.getId(), item.getGmailMessageId(), item.getItemIndex(),
             item.getStatus() != ReviewStatus.REJECTED, req.getNote());
+        if (learning != null) learning.afterDecision(user.getId(), saved, decision, req, before);
         return saved;
     }
 
@@ -309,6 +357,121 @@ public class EmailReviewService {
         if (category != null) b.category(ExpenseCategory.fromLabel(category).getLabel());
         runImport(user, item, b.build());
         return true;
+    }
+
+    /** Prefix of the note on an item the system closed itself, so it can be told from a person's decision. */
+    public static final String AUTO_IGNORED = "Auto-ignored: ";
+
+    /**
+     * Closes a pending item the system can tell is nothing to book (promotion, security notice,
+     * a figure the extractor invented, a bill payment on a card). The item is kept, as rejected,
+     * with the reason in its note, so it can be audited but never waits for the user. No decision
+     * is remembered as a rule: this is not the user's judgement.
+     *
+     * @return false when the item was no longer pending
+     */
+    @Transactional
+    public boolean autoIgnore(EmailReviewItem item, String reason) {
+        EmailReviewItem fresh = repo.findById(item.getId()).orElse(null);
+        if (fresh == null || fresh.getStatus() != ReviewStatus.PENDING) return false;
+        fresh.setStatus(ReviewStatus.REJECTED);
+        fresh.setResolvedAt(LocalDateTime.now());
+        fresh.setResolutionNote(trim(AUTO_IGNORED + reason, 500));
+        repo.save(fresh);
+        ledger.resolveItemRange(fresh.getUserId(), fresh.getGmailMessageId(), fresh.getItemIndex(), fresh.getItemIndex() + 1,
+            AUTO_IGNORED + reason);
+        log.info("Review item {} for user {} auto-ignored: {}", fresh.getId(), fresh.getUserId(), reason);
+        return true;
+    }
+
+    /**
+     * Puts back in the queue an item the system itself closed (never one a person decided), when the policy that
+     * closed it has been withdrawn. The item is then read again like any waiting item.
+     */
+    @Transactional
+    public boolean reopenAutoClosed(EmailReviewItem item, String why) {
+        EmailReviewItem fresh = repo.findById(item.getId()).orElse(null);
+        if (fresh == null || fresh.getStatus() != ReviewStatus.REJECTED || fresh.getResolutionNote() == null
+                || !fresh.getResolutionNote().startsWith(AUTO_IGNORED)) return false;
+        fresh.setStatus(ReviewStatus.PENDING);
+        fresh.setResolvedAt(null);
+        fresh.setResolutionNote(trim("Reopened: " + why, 500));
+        repo.save(fresh);
+        ledger.reopenItemRange(fresh.getUserId(), fresh.getGmailMessageId(), fresh.getItemIndex(), fresh.getItemIndex() + 1,
+            "Reopened: " + why);
+        log.info("Review item {} for user {} reopened: {}", fresh.getId(), fresh.getUserId(), why);
+        return true;
+    }
+
+    public enum RetryResult { BOOKED, ALREADY_RECORDED, STILL_HELD, NO_RECORD }
+
+    /**
+     * Tries again to book the record a failed auto-save left in the queue — exactly the record the
+     * extractor read, without a person's confirmation, so every check that held other items back
+     * still applies. A line the importer now recognises as already recorded is closed; one it still
+     * cannot book keeps waiting, with the importer's current reason.
+     */
+    public RetryResult retryBooking(User user, EmailReviewItem item) {
+        return retryBooking(user, item, false);
+    }
+
+    /**
+     * @param assumeOpening a sale whose history is still short after every source was tried: booked
+     *        against a flagged, assumed opening position for the shortfall, which a later real purchase replaces
+     */
+    public RetryResult retryBooking(User user, EmailReviewItem item, boolean assumeOpening) {
+        ParsedEmail stored = readPayload(item.getParsedPayload());
+        if (stored == null || stored.getType() == null || stored.getType() == ParsedEmail.Type.UNKNOWN) return RetryResult.NO_RECORD;
+        try {
+            var outcome = importer.importParsedEmail(user.getId(), user,
+                stored.toBuilder().userConfirmed(false).assumeOpening(assumeOpening).build(), item.getGmailMessageId());
+            RetryResult result = markRetried(item.getId(), outcome == ParsedEmailImporter.ImportOutcome.IMPORTED
+                ? RetryResult.BOOKED : RetryResult.ALREADY_RECORDED, null);
+            if (assumeOpening && result == RetryResult.BOOKED) {
+                repo.findById(item.getId()).ifPresent(fresh -> {
+                    fresh.setResolutionNote(trim("Saved automatically: the purchase history was short after every source was "
+                        + "tried, so the sale was booked against a flagged assumed opening position (cost assumed equal to the "
+                        + "sale price). The real purchase replaces it when it is recorded.", 500));
+                    repo.save(fresh);
+                });
+            }
+            return result;
+        } catch (com.marketai.gmail.service.ImportRejectedException e) {
+            return markRetried(item.getId(), RetryResult.STILL_HELD, e.getMessage());
+        } catch (Exception e) {
+            log.info("Retry of review item {} failed again: {}", item.getId(), e.toString());
+            return RetryResult.STILL_HELD;
+        }
+    }
+
+    private RetryResult markRetried(Long itemId, RetryResult result, String newReason) {
+        EmailReviewItem fresh = repo.findById(itemId).orElse(null);
+        if (fresh == null || fresh.getStatus() != ReviewStatus.PENDING) return result;
+        switch (result) {
+            case BOOKED -> {
+                fresh.setStatus(ReviewStatus.ACCEPTED);
+                fresh.setResolutionNote("Saved automatically on retry.");
+            }
+            case ALREADY_RECORDED -> {
+                fresh.setStatus(ReviewStatus.REJECTED);
+                fresh.setResolutionNote(AUTO_IGNORED + "already recorded, so nothing more was added.");
+            }
+            case STILL_HELD -> {
+                if (newReason != null) {
+                    fresh.setReviewReason(trim(newReason, 500));
+                    repo.save(fresh);
+                }
+                return result;
+            }
+            default -> {
+                return result;
+            }
+        }
+        fresh.setResolvedAt(LocalDateTime.now());
+        repo.save(fresh);
+        ledger.onReviewDecision(fresh.getUserId(), fresh.getGmailMessageId(), fresh.getItemIndex(),
+            result == RetryResult.BOOKED, fresh.getResolutionNote());
+        return result;
     }
 
     private static String writePayload(ParsedEmail pe) {

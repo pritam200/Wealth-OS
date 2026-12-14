@@ -30,11 +30,11 @@ export function AnalysisDetails({ symbol, tech, assessment, research }: {
     <div className="card">
       <button onClick={() => setOpen(o => !o)} className="w-full flex items-center justify-between text-left">
         <span className="flex items-center gap-2">
-          <FileSearch size={15} className="text-brand" />
+          <FileSearch size={16} className="text-brand" />
           <span className="font-semibold text-ink text-sm">Analysis details</span>
           <span className="text-2xs text-gray-500">data, formulas, evidence and track record behind this page</span>
         </span>
-        {open ? <ChevronUp size={15} className="text-gray-500" /> : <ChevronDown size={15} className="text-gray-500" />}
+        {open ? <ChevronUp size={16} className="text-gray-500" /> : <ChevronDown size={16} className="text-gray-500" />}
       </button>
 
       {open && (
@@ -86,7 +86,7 @@ function DataSection({ tech }: { tech: TechnicalAnalysis }) {
       </div>
       {[...warnings.slice(-6), ...info.slice(-4)].map((i, k) => (
         <div key={k} className={`mt-1 flex gap-1 ${i.warning ? 'text-amber-400/90' : 'text-gray-500'}`}>
-          {i.warning && <AlertTriangle size={10} className="mt-0.5 shrink-0" />}
+          {i.warning && <AlertTriangle size={16} className="mt-0.5 shrink-0" />}
           <span><span className="font-mono">{i.code}</span>{i.date ? ` ${i.date}` : ''}: {i.detail}</span>
         </div>
       ))}

@@ -29,6 +29,8 @@ public class DataPlatformController {
     private final ResolutionService resolution;
     private final TransactionQueryService transactions;
     private final CsvImportService csvImport;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.statement.service.StatementIntake statementIntake;
     private final LegacyBackfillService backfill;
     private final FamilyAccessService family;
 
@@ -145,11 +147,44 @@ public class DataPlatformController {
         if (file.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file is empty");
         if (file.getSize() > 5_000_000) throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE, "The file is too large");
         String name = file.getOriginalFilename() == null ? "" : file.getOriginalFilename().toLowerCase();
-        String csv;
-        if (name.endsWith(".xlsx") || name.endsWith(".xls")) csv = ExcelCsvConverter.toCsv(file.getBytes());
-        else if (name.endsWith(".csv") || name.endsWith(".txt")) csv = new String(file.getBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        else throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Upload a .csv, .xlsx or .xls file");
-        return csvImport.importCsv(user.getId(), csv, new CsvImportService.Options(institution, accountId, sourceType, assetClass, "file-import", completeStatement));
+        if (!(name.endsWith(".xlsx") || name.endsWith(".xls") || name.endsWith(".csv") || name.endsWith(".txt")))
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Upload a .csv, .xlsx or .xls file");
+        Long statementId = null;
+        if (statementIntake != null) {
+            var req = com.marketai.statement.service.StatementRecorder.Request.upload(user.getId(), file.getBytes(), file.getOriginalFilename())
+                .withHints(statementTypeFor(assetClass), institution, null);
+            statementId = statementIntake.begin(req).orElse(null);
+        }
+        var touched = new com.marketai.dataplatform.service.IngestionPipeline.Result[1];
+        CsvImportService.Summary summary;
+        try {
+            String csv = name.endsWith(".xlsx") || name.endsWith(".xls") ? ExcelCsvConverter.toCsv(file.getBytes())
+                : new String(file.getBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            var options = new CsvImportService.Options(institution, accountId, sourceType, assetClass, "file-import", completeStatement);
+            summary = statementIntake == null ? csvImport.importCsv(user.getId(), csv, options)
+                : csvImport.importCsv(user.getId(), csv, options, r -> touched[0] = r);
+        } catch (ResponseStatusException e) {
+            if (statementIntake != null && statementId != null)
+                statementIntake.complete(user.getId(), statementId, statementIntake.failureOutcome(e.getReason()));
+            throw e;
+        }
+        if (statementIntake != null && statementId != null) {
+            final CsvImportService.Summary done = summary;
+            statementIntake.completeWhenCommitted(user.getId(), statementId, () -> statementIntake.csvOutcome(user.getId(), done,
+                touched[0] == null ? java.util.Set.of() : touched[0].touchedEntryIds, statementTypeFor(assetClass)));
+        }
+        return summary;
+    }
+
+    private static com.marketai.statement.domain.StatementType statementTypeFor(AssetClass assetClass) {
+        if (assetClass == null) return com.marketai.statement.domain.StatementType.OTHER;
+        return switch (assetClass) {
+            case MUTUAL_FUND -> com.marketai.statement.domain.StatementType.MF_CAS;
+            case STOCK -> com.marketai.statement.domain.StatementType.BROKER;
+            case FD, RD -> com.marketai.statement.domain.StatementType.FD;
+            case LOAN -> com.marketai.statement.domain.StatementType.LOAN;
+            default -> com.marketai.statement.domain.StatementType.OTHER;
+        };
     }
 
     @PostMapping("/backfill")

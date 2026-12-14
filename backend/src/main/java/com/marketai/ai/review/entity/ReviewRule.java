@@ -43,6 +43,10 @@ public class ReviewRule {
     @Column(name = "proposed_type", length = 40)
     private String proposedType;
 
+    /** A stable code for the reason, so a rule survives the reason's wording changing. Null on rules made before it existed. */
+    @Column(name = "reason_code", length = 60)
+    private String reasonCode;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 }

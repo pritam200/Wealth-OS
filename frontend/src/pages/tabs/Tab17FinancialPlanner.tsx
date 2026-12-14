@@ -14,7 +14,9 @@ import type {
 import { expenseApi } from '../../api/expense';
 import { ledgerApi } from '../../api/ledger';
 import type { CashAccount } from '../../api/ledger';
-import { useMaskedText } from '../../components/shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { SectionNav } from '../../components/shared/SectionNav';
+import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -41,10 +43,10 @@ const STATUS_TONE_ON_HERO: Record<PlanStatus, string> = {
 interface Tone { badge: string; bar: string; text: string; soft: string; edge: string; Icon: any }
 
 const TONES: Record<string, Tone> = {
-  indigo:  { badge: 'bg-brand-gradient',  bar: 'bg-brand-gradient',  text: 'text-brand-light', soft: 'bg-brand/10',        edge: '#22C55E', Icon: HomeIcon },
+  indigo:  { badge: 'bg-brand-gradient',  bar: 'bg-brand-gradient',  text: 'text-brand-light', soft: 'bg-brand/10',        edge: '#6366F1', Icon: HomeIcon },
   emerald: { badge: 'bg-bull-gradient',   bar: 'bg-bull-gradient',   text: 'text-bull',        soft: 'bg-bull/10',         edge: '#10B981', Icon: ShoppingCart },
   cyan:    { badge: 'bg-accent-gradient', bar: 'bg-accent-gradient', text: 'text-accent',      soft: 'bg-accent/10',       edge: '#06B6D4', Icon: Fuel },
-  violet:  { badge: 'bg-teal-gradient', bar: 'bg-teal-gradient', text: 'text-brand-pink',  soft: 'bg-brand-pink/10',   edge: '#34D399', Icon: Sofa },
+  violet:  { badge: 'bg-violet-gradient', bar: 'bg-violet-gradient', text: 'text-brand-pink',  soft: 'bg-brand-pink/10',   edge: '#8B5CF6', Icon: Sofa },
   amber:   { badge: 'bg-gold-gradient',   bar: 'bg-gold-gradient',   text: 'text-gold',        soft: 'bg-gold/10',         edge: '#F59E0B', Icon: HeartPulse },
   // Savings sections deliberately avoid the bear/rose family: a travel fund sitting at 100%
   // of its planned contribution is good news, and red would read as an overspend alarm.
@@ -102,7 +104,7 @@ export function Tab17FinancialPlanner() {
   if (!ready) {
     return initError ? (
       <div className="card text-xs text-bear flex items-center gap-2">
-        <AlertCircle size={14} /> Could not set up your household plan.
+        <AlertCircle size={16} /> Could not set up your household plan.
         <button onClick={init} className="btn-secondary text-2xs px-2 py-1">Retry</button>
       </div>
     ) : <div className="h-40 rounded-3xl bg-surface-hover animate-pulse" />;
@@ -110,12 +112,19 @@ export function Tab17FinancialPlanner() {
 
   return (
     <div className="space-y-6 animate-fade-rise">
-      <PlanHeaderSection year={year} month={month} monthLabel={`${MONTH_NAMES[month - 1]} ${year}`}
-        onPrev={goPrev} onNext={goNext} refreshToken={refreshToken} />
-      <QuickAddSpendCard year={year} month={month} onAdded={bumpRefresh} />
-      <CategoryBoxGrid year={year} month={month} refreshToken={refreshToken} />
-      <TravelFundTracker />
-      <MonthEndReview year={year} month={month} refreshToken={refreshToken} />
+      <SectionNav items={PAGE_ANCHORS[17]} />
+      <div id="household-overview" className="scroll-mt-anchor">
+        <PlanHeaderSection year={year} month={month} monthLabel={`${MONTH_NAMES[month - 1]} ${year}`}
+          onPrev={goPrev} onNext={goNext} refreshToken={refreshToken} />
+      </div>
+      <div id="household-spend" className="scroll-mt-anchor empty:hidden">
+        <QuickAddSpendCard year={year} month={month} onAdded={bumpRefresh} />
+      </div>
+      <div id="household-categories" className="scroll-mt-anchor">
+        <CategoryBoxGrid year={year} month={month} refreshToken={refreshToken} />
+      </div>
+      <div id="household-travel" className="scroll-mt-anchor"><TravelFundTracker /></div>
+      <div id="household-review" className="scroll-mt-anchor"><MonthEndReview year={year} month={month} refreshToken={refreshToken} /></div>
     </div>
   );
 }
@@ -191,7 +200,7 @@ function QuickAddSpendCard({ year, month, onAdded }: { year: number; month: numb
   return (
     <div className="card">
       <div className="flex items-center gap-2.5 mb-3">
-        <div className="icon-badge-bear"><Receipt size={15} /></div>
+        <div className="icon-badge-bear"><Receipt size={16} /></div>
         <div>
           <h3 className="font-bold text-sm text-ink">Log a Spend</h3>
           <p className="text-2xs text-gray-500">Pick the plan category and record what you spent — it counts against that box immediately</p>
@@ -242,12 +251,12 @@ function QuickAddSpendCard({ year, month, onAdded }: { year: number; month: numb
 
       {error && (
         <div className="text-2xs text-bear flex items-center gap-1.5 mb-2">
-          <AlertCircle size={12} /> {error}
+          <AlertCircle size={16} /> {error}
         </div>
       )}
 
       <button onClick={submit} disabled={saving} className="btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-        <Plus size={12} /> {saving ? 'Saving…' : 'Add Spend'}
+        <Plus size={16} /> {saving ? 'Saving…' : 'Add Spend'}
       </button>
     </div>
   );
@@ -264,9 +273,11 @@ function PlanHeaderSection({ year, month, monthLabel, onPrev, onNext, refreshTok
 
   const load = useCallback(async () => {
     try { setPlan((await plannerApi.getPlan(year, month)).data); } catch { /* ignore */ }
-  }, [year, month, refreshToken]);
+  }, [year, month]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (refreshToken === undefined || refreshToken >= 0) load();
+  }, [load, refreshToken]);
 
   const saveLimit = async () => {
     const v = parseFloat(limitInput);
@@ -293,7 +304,7 @@ function PlanHeaderSection({ year, month, monthLabel, onPrev, onNext, refreshTok
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-2xl bg-white/20 border border-white/30 backdrop-blur flex items-center justify-center shrink-0">
-              <ClipboardList size={22} className="text-white" />
+              <ClipboardList size={24} className="text-white" />
             </div>
             <div>
               <h2 className="text-2xl font-extrabold tracking-tight leading-tight">Household Financial Plan</h2>
@@ -309,12 +320,12 @@ function PlanHeaderSection({ year, month, monthLabel, onPrev, onNext, refreshTok
                 {STATUS_LABEL[plan.status]}
               </span>
             )}
-            <div className="flex items-center gap-1 rounded-full bg-white/20 border border-white/25 backdrop-blur px-1.5 py-1">
-              <button onClick={onPrev} className="p-1.5 rounded-full text-white/80 hover:text-white hover:bg-white/20 transition-colors">
+            <div className="flex items-center gap-2 rounded-full bg-white/20 border border-white/25 backdrop-blur px-1.5 py-1">
+              <button onClick={onPrev} aria-label="Previous month" className="hit-target p-1.5 rounded-full text-white/80 hover:text-white hover:bg-white/20 transition-colors">
                 <ChevronLeft size={16} />
               </button>
               <span className="text-sm font-bold w-32 text-center tracking-tight">{monthLabel}</span>
-              <button onClick={onNext} className="p-1.5 rounded-full text-white/80 hover:text-white hover:bg-white/20 transition-colors">
+              <button onClick={onNext} aria-label="Next month" className="hit-target p-1.5 rounded-full text-white/80 hover:text-white hover:bg-white/20 transition-colors">
                 <ChevronRight size={16} />
               </button>
             </div>
@@ -352,7 +363,7 @@ function PlanHeaderSection({ year, month, monthLabel, onPrev, onNext, refreshTok
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-2xs text-white/80 mt-1">
                 <span>{spentPct}% of limit used</span>
                 <span className="inline-flex items-center gap-1">
-                  <Sparkles size={11} /> Buffer {maskText(fmtINR(plan.buffer))}
+                  <Sparkles size={16} /> Buffer {maskText(fmtINR(plan.buffer))}
                 </span>
                 {plan.biggestExpenseCategory && (
                   <span>Biggest so far: <span className="font-semibold text-white">{plan.biggestExpenseCategory}</span></span>
@@ -367,11 +378,11 @@ function PlanHeaderSection({ year, month, monthLabel, onPrev, onNext, refreshTok
             <span className="text-xs text-white/80">New monthly limit ₹</span>
             <input autoFocus type="number" value={limitInput} onChange={e => setLimitInput(e.target.value)}
               className="w-32 text-sm rounded-lg bg-white/90 text-ink px-2.5 py-1.5 outline-none" />
-            <button className="p-1.5 rounded-lg bg-white text-brand-light hover:bg-white/90 transition-colors" onClick={saveLimit}>
-              <Check size={14} />
+            <button aria-label="Save limit" className="hit-target p-1.5 rounded-lg bg-white text-brand-light hover:bg-white/90 transition-colors" onClick={saveLimit}>
+              <Check size={16} />
             </button>
-            <button className="p-1.5 rounded-lg text-white/80 hover:bg-white/20 transition-colors" onClick={() => setEditingLimit(false)}>
-              <X size={14} />
+            <button aria-label="Cancel" className="hit-target p-1.5 rounded-lg text-white/80 hover:bg-white/20 transition-colors" onClick={() => setEditingLimit(false)}>
+              <X size={16} />
             </button>
           </div>
         )}
@@ -385,14 +396,14 @@ function HeroMetric({ Icon, label, value, emphasis, onEdit }: {
 }) {
   return (
     <div className="rounded-2xl bg-white/10 border border-white/20 backdrop-blur p-3 transition-colors hover:bg-white/20">
-      <div className="flex items-center justify-between">
+      <div className="row-split">
         <div className="flex items-center gap-1.5 text-2xs uppercase tracking-wider text-white/75 font-semibold">
-          <Icon size={12} /> {label}
+          <Icon size={16} /> {label}
         </div>
         {onEdit && (
-          <button onClick={onEdit} title="Edit monthly limit"
-            className="p-0.5 rounded text-white/70 hover:text-white hover:bg-white/20 transition-colors">
-            <Pencil size={11} />
+          <button onClick={onEdit} title="Edit monthly limit" aria-label="Edit monthly limit"
+            className="hit-target p-0.5 rounded text-white/70 hover:text-white hover:bg-white/20 transition-colors">
+            <Pencil size={16} />
           </button>
         )}
       </div>
@@ -419,9 +430,11 @@ function CategoryBoxGrid({ year, month, refreshToken }: { year: number; month: n
       setCategoriesByKey(Object.fromEntries(catRes.data.map(c => [c.key, c])));
       setLoadError(false);
     } catch { setLoadError(true); }
-  }, [year, month, refreshToken]);
+  }, [year, month]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (refreshToken === undefined || refreshToken >= 0) load();
+  }, [load, refreshToken]);
 
   const grouped = useMemo(() => {
     if (!plan) return [];
@@ -437,7 +450,7 @@ function CategoryBoxGrid({ year, month, refreshToken }: { year: number; month: n
   if (!plan) {
     return loadError ? (
       <div className="card text-xs text-bear flex items-center gap-2">
-        <AlertCircle size={14} /> Could not load your plan.
+        <AlertCircle size={16} /> Could not load your plan.
         <button onClick={load} className="btn-secondary text-2xs px-2 py-1">Retry</button>
       </div>
     ) : null;
@@ -453,7 +466,7 @@ function CategoryBoxGrid({ year, month, refreshToken }: { year: number; month: n
           <div key={groupName}>
             <div className="flex items-center gap-2.5 mb-2.5">
               <div className={`icon-badge icon-badge-sm ${tone.badge}`}>
-                <tone.Icon size={12} />
+                <tone.Icon size={16} />
               </div>
               <h3 className="text-sm font-bold text-ink tracking-tight">{groupName}</h3>
               <div className="h-px flex-1" style={{ background: `linear-gradient(90deg, ${tone.edge}55, transparent)` }} />
@@ -489,7 +502,7 @@ function AddCategoryTile({ groupName, onAdded }: { groupName: string; onAdded: (
     return (
       <button type="button" onClick={() => setOpen(true)}
         className="card border-dashed flex items-center justify-center gap-1.5 text-xs text-gray-500 hover:text-ink hover:border-brand/50 min-h-[7rem]">
-        <Plus size={14} /> Add block to {groupName}
+        <Plus size={16} /> Add block to {groupName}
       </button>
     );
   }
@@ -504,7 +517,7 @@ function AddSectionBlock({ existingGroups, onAdded }: { existingGroups: string[]
     return (
       <button type="button" onClick={() => setOpen(true)}
         className="card border-dashed w-full flex items-center justify-center gap-1.5 text-xs text-gray-500 hover:text-ink hover:border-brand/50 py-4">
-        <Plus size={14} /> Add new section
+        <Plus size={16} /> Add new section
       </button>
     );
   }
@@ -589,7 +602,7 @@ function CategoryBox({ line, tone, expanded, onToggle, allCategories, categoryMe
         <div className="flex items-start justify-between gap-2 mb-2.5">
           <div className="flex items-center gap-2 min-w-0">
             <div className={`icon-badge ${over ? 'bg-bear-gradient' : tone.badge}`}>
-              <tone.Icon size={14} />
+              <tone.Icon size={16} />
             </div>
             <div className="min-w-0">
               <div className="font-bold text-sm text-ink truncate">{line.name}</div>
@@ -600,7 +613,7 @@ function CategoryBox({ line, tone, expanded, onToggle, allCategories, categoryMe
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <span className={`text-2xs font-bold px-1.5 py-0.5 rounded-md ${
               over ? 'bg-bear/10 text-bear' : nearLimit ? 'bg-gold/10 text-gold' : `${tone.soft} ${tone.text}`}`}>
               {pct}%
@@ -608,12 +621,12 @@ function CategoryBox({ line, tone, expanded, onToggle, allCategories, categoryMe
             {!line.linkedToSinkingFund && categoryMeta && (
               <button className="btn-icon p-1" onClick={() => setEditingKeywords(v => !v)}
                 title="Teach this category which merchants/descriptions belong to it">
-                <Pencil size={12} />
+                <Pencil size={20} />
               </button>
             )}
             {!line.linkedToSinkingFund && line.transactions.length > 0 && (
               <button className="btn-icon p-1" onClick={onToggle} title={expanded ? 'Hide transactions' : 'Show transactions'}>
-                {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
               </button>
             )}
           </div>
@@ -635,14 +648,14 @@ function CategoryBox({ line, tone, expanded, onToggle, allCategories, categoryMe
 
         {line.linkedToSinkingFund && line.accumulatedBalance != null && (
           <div className="mt-2.5 rounded-lg bg-brand-pink/10 px-2.5 py-1.5 flex items-center justify-between">
-            <span className="text-2xs text-gray-500 flex items-center gap-1"><PiggyBank size={11} className="text-brand-pink" /> Saved so far</span>
+            <span className="text-2xs text-gray-500 flex items-center gap-1"><PiggyBank size={16} className="text-brand-pink" /> Saved so far</span>
             <span className="font-mono text-xs font-bold tabular-nums text-ink">{maskText(fmtINR(line.accumulatedBalance))}</span>
           </div>
         )}
 
         {line.linkedToSinkingFund && (
           <div className="mt-2.5 text-2xs text-gray-500 flex items-center gap-1">
-            <PiggyBank size={11} className="text-brand-pink" /> Tracked in the Annual Travel Fund Tracker below
+            <PiggyBank size={16} className="text-brand-pink" /> Tracked in the Annual Travel Fund Tracker below
           </div>
         )}
 
@@ -734,7 +747,7 @@ function PlannedStat({ line, categoryId, onSaved }: { line: CategoryPlanLine; ca
       <button type="button" disabled={categoryId == null}
         onClick={() => { setValue(String(line.planned)); setEditing(true); }}
         title="Edit planned amount" className="text-left rounded-lg bg-surface-hover/70 px-2 py-1.5 hover:ring-1 hover:ring-brand/40">
-        <div className="text-2xs text-gray-600 flex items-center gap-1">Planned <Pencil size={9} /></div>
+        <div className="text-2xs text-gray-600 flex items-center gap-1">Planned <Pencil size={16} /></div>
         <div className="font-mono text-xs font-bold tabular-nums truncate text-ink">{maskText(fmtINR(line.planned))}</div>
       </button>
     );
@@ -745,9 +758,9 @@ function PlannedStat({ line, categoryId, onSaved }: { line: CategoryPlanLine; ca
       <input autoFocus type="number" min={0} className={`input-field text-xs py-0.5 w-full ${error ? 'border-bear' : ''}`}
         value={value} onChange={e => setValue(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }} />
-      <div className="flex gap-1 mt-1">
-        <button onClick={save} disabled={saving} className="btn-icon p-0.5" title="Save"><Check size={12} /></button>
-        <button onClick={() => { setEditing(false); setError(false); }} className="btn-icon p-0.5" title="Cancel"><X size={12} /></button>
+      <div className="flex gap-2 mt-1">
+        <button onClick={save} disabled={saving} className="btn-icon p-0.5" title="Save"><Check size={20} /></button>
+        <button onClick={() => { setEditing(false); setError(false); }} className="btn-icon p-0.5" title="Cancel"><X size={20} /></button>
       </div>
     </div>
   );
@@ -799,7 +812,7 @@ function TransactionRow({ txn, currentKey, allCategories, onChanged }: {
         </select>
       ) : (
         <button className="btn-icon p-1 shrink-0" title="Move to a different section" onClick={() => setMoving(true)}>
-          <ArrowRightLeft size={12} />
+          <ArrowRightLeft size={20} />
         </button>
       )}
     </div>
@@ -839,7 +852,7 @@ function TravelFundTracker() {
   return (
     <div className="card-elevated">
       <div className="flex items-center gap-2.5 mb-4">
-        <div className="icon-badge icon-badge-violet"><PiggyBank size={15} /></div>
+        <div className="icon-badge icon-badge-violet"><PiggyBank size={16} /></div>
         <div>
           <h3 className="font-bold text-sm text-ink">Annual Travel Fund Tracker</h3>
           <p className="text-2xs text-gray-500">Multi-month ledger for dedicated annual savings — not monthly consumption spend</p>
@@ -861,7 +874,7 @@ function TravelFundTracker() {
               <div className="p-3.5" style={{ background: `linear-gradient(180deg, ${tone.edge}0D, transparent 60%)` }}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className={`icon-badge icon-badge-sm ${tone.badge}`}><Plane size={12} /></div>
+                    <div className={`icon-badge icon-badge-sm ${tone.badge}`}><Plane size={16} /></div>
                     <div className="min-w-0">
                       <div className="font-bold text-sm text-ink truncate">{fund.name}</div>
                       <div className="text-2xs text-gray-600">
@@ -871,7 +884,7 @@ function TravelFundTracker() {
                   </div>
                   <button className="btn-icon p-1 shrink-0" onClick={() => setExpandedFund(expanded ? null : fund.id)}
                     title={expanded ? 'Hide 12-month ledger' : 'Show 12-month ledger'}>
-                    {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    {expanded ? <ChevronUp size={20} /> : <ChevronDown size={20} />}
                   </button>
                 </div>
 
@@ -951,9 +964,9 @@ function FundMonthRow({ fundId, row, editable, onSave, maskText }: {
       <td className="text-right px-2 font-mono font-bold text-ink">{maskText(fmtINR(row.balance))}</td>
       <td className="pr-1 w-6">
         {editable && (editing ? (
-          <button aria-label="Confirm" className="btn-icon p-0.5" onClick={() => { setEditing(false); onSave(fundId, row.yearMonth, added, used); }}><Check size={11} /></button>
+          <button aria-label="Confirm" className="btn-icon p-0.5" onClick={() => { setEditing(false); onSave(fundId, row.yearMonth, added, used); }}><Check size={16} /></button>
         ) : (
-          <button className="btn-icon p-0.5" onClick={() => setEditing(true)}><Pencil size={11} /></button>
+          <button className="btn-icon p-0.5" onClick={() => setEditing(true)}><Pencil size={16} /></button>
         ))}
       </td>
     </tr>
@@ -989,9 +1002,11 @@ function MonthEndReview({ year, month, refreshToken }: { year: number; month: nu
         finalStatus: reflRes.data.finalStatus || reflRes.data.suggestedStatus,
       });
     } catch { /* ignore */ }
-  }, [year, month, refreshToken]);
+  }, [year, month]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (refreshToken === undefined || refreshToken >= 0) load();
+  }, [load, refreshToken]);
 
   const save = async () => {
     setSaving(true);
@@ -1005,7 +1020,7 @@ function MonthEndReview({ year, month, refreshToken }: { year: number; month: nu
   return (
     <div className="card-elevated">
       <div className="flex items-center gap-2.5 mb-4">
-        <div className="icon-badge icon-badge-brand"><Target size={15} /></div>
+        <div className="icon-badge icon-badge-brand"><Target size={16} /></div>
         <div>
           <h3 className="font-bold text-sm text-ink">Month-End Review</h3>
           <p className="text-2xs text-gray-500">Group rollup, reflection notes and the month's final verdict</p>
@@ -1041,7 +1056,7 @@ function MonthEndReview({ year, month, refreshToken }: { year: number; month: nu
                 </tr>
               );
             })}
-            <tr className="border-t-2 font-bold bg-brand/5" style={{ borderColor: 'rgba(34,197,94,0.3)' }}>
+            <tr className="border-t-2 font-bold bg-brand/5" style={{ borderColor: 'rgba(99,102,241,0.3)' }}>
               <td className="py-2.5 px-3 text-ink">Total Monthly Limit</td>
               <td className="py-2.5 px-3 text-right font-mono text-ink">{maskText(fmtINR(plan.monthlyLimit))}</td>
               <td className="py-2.5 px-3 text-right font-mono text-ink">{maskText(fmtINR(plan.actualTotal))}</td>

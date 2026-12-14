@@ -5,6 +5,8 @@ import type { EmailFinancialEvent, EventState, UnresolvedEventsView } from '../.
 import { Amount, MaskedSentence } from '../shared/Amount';
 import { LoadFailure } from '../shared/LoadFailure';
 import { usePrivacyStore } from '../../store/privacyStore';
+import { formatDay, formatInr } from '../sync/format';
+import { kindLabel } from '../sync/reviewGrouping';
 
 const STATE_LABEL: Record<EventState, string> = {
   IMPORTED: 'Imported',
@@ -76,8 +78,10 @@ export function UnresolvedEmailEventsCard() {
   return (
     <div className="card space-y-3">
       <h2 className="text-sm font-bold text-ink flex items-center gap-2">
-        {data.unresolved ? <AlertTriangle size={14} className="text-neutral" /> : <CheckCircle2 size={14} className="text-bull" />}
-        <Inbox size={14} /> Unresolved email events ({data.unresolved})
+        <span className={`icon-badge icon-badge-sm ${data.unresolved ? 'tone-amber' : 'tone-bull'}`} aria-hidden>
+          {data.unresolved ? <AlertTriangle size={16} /> : <CheckCircle2 size={16} />}
+        </span>
+        <Inbox size={16} className="text-gray-500" /> Unresolved email events ({data.unresolved})
       </h2>
       <p className="text-2xs text-gray-500">
         {data.total} financial event(s) found in email so far: {accounted} accounted for
@@ -93,9 +97,9 @@ export function UnresolvedEmailEventsCard() {
         const expanded = open[msgId] ?? groups.length <= 3;
         return (
           <div key={msgId} className="border-t border-surface-border/40 pt-2">
-            <button className="w-full flex items-center gap-1.5 text-left text-xs text-ink"
+            <button className="w-full flex items-center gap-1.5 text-left text-xs text-ink" aria-expanded={expanded}
                     onClick={() => setOpen(o => ({ ...o, [msgId]: !expanded }))}>
-              {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
               <span className="truncate">{g.subject || g.sender || msgId}</span>
               <span className="pill-neutral ml-auto shrink-0">{g.events.length} open</span>
             </button>
@@ -106,9 +110,9 @@ export function UnresolvedEmailEventsCard() {
                     <div className="flex flex-wrap items-center gap-x-2 text-gray-400">
                       <span className="text-ink">{STATE_LABEL[e.state]}</span>
                       <span>· {SOURCE_LABEL[e.sourceKind]}{e.attachmentName ? ` (${e.attachmentName})` : ''}</span>
-                      {e.eventType && e.eventType !== 'DOCUMENT' && e.eventType !== 'ATTACHMENT' && <span>· {e.eventType}</span>}
-                      {e.amount != null && <span>· <Amount value={`${e.currency && e.currency !== 'INR' ? e.currency + ' ' : '₹'}${e.amount.toLocaleString('en-IN')}`} /></span>}
-                      {e.eventDate && <span>· {e.eventDate}</span>}
+                      {e.eventType && e.eventType !== 'DOCUMENT' && e.eventType !== 'ATTACHMENT' && <span>· {kindLabel(e.eventType)}</span>}
+                      {e.amount != null && <span>· <Amount value={e.currency && e.currency !== 'INR' ? `${e.currency} ${e.amount.toLocaleString('en-IN')}` : formatInr(e.amount)} /></span>}
+                      {e.eventDate && <span>· {formatDay(e.eventDate)}</span>}
                       {e.merchant && e.sourceKind !== 'EMAIL' && <span>· {e.merchant}</span>}
                     </div>
                     <div className="text-gray-300"><MaskedSentence text={e.reason} /></div>

@@ -61,7 +61,10 @@ public class FinancialEventLedger {
             }
             existing.setLastSeenAt(now);
             boolean keep = EmailFinancialEvent.BY_USER.equals(existing.getResolvedBy())
-                || (existing.getState() == EventState.IMPORTED && incoming.getState() != EventState.IMPORTED);
+                || (existing.getState() == EventState.IMPORTED && incoming.getState() != EventState.IMPORTED)
+                // A redemption request already settled by its proceeds is not reopened by re-reading the request.
+                || (incoming.getState() == EventState.RESOLVED && existing.getReason() != null
+                    && existing.getReason().startsWith("Redemption completed"));
             if (!keep) {
                 incoming.setId(existing.getId());
                 incoming.setFirstSeenAt(existing.getFirstSeenAt());
@@ -114,6 +117,25 @@ public class FinancialEventLedger {
         } catch (Exception e) {
             FAILURES.get()[0]++;
             log.warn("Could not close the events of an attachment of message {}: {}", gmailMessageId, e.getMessage());
+        }
+    }
+
+    /** Puts the system-closed rows of an item range back in the queue's books, once the rule that closed them no longer applies. */
+    public void reopenItemRange(Long userId, String gmailMessageId, int fromIndex, int toIndex, String reason) {
+        if (userId == null || gmailMessageId == null) return;
+        try {
+            for (EmailFinancialEvent row : repo.findByUserIdAndGmailMessageIdOrderByIdAsc(userId, gmailMessageId)) {
+                Integer idx = row.getItemIndex();
+                if (idx == null || idx < fromIndex || idx >= toIndex) continue;
+                if (row.getState() != EventState.RESOLVED || EmailFinancialEvent.BY_USER.equals(row.getResolvedBy())) continue;
+                row.setState(EventState.REQUIRES_REVIEW);
+                row.setReason(truncate(reason, 1000));
+                row.setLastSeenAt(LocalDateTime.now());
+                repo.save(row);
+            }
+        } catch (Exception e) {
+            FAILURES.get()[0]++;
+            log.warn("Could not reopen the events of message {}: {}", gmailMessageId, e.getMessage());
         }
     }
 

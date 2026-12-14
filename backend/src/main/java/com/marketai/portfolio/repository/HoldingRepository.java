@@ -46,6 +46,10 @@ public interface HoldingRepository extends JpaRepository<Holding, Long> {
     /** Every holding linked to a given AMFI scheme code, across all users — for NAV write-back. */
     List<Holding> findByAmfiSchemeCode(String amfiSchemeCode);
 
+    /** The symbols any holding carries for an ISIN — an ISIN names one security, so this resolves a document's ISIN to its ticker. */
+    @Query("SELECT DISTINCT h.symbol FROM Holding h WHERE h.isin IS NOT NULL AND UPPER(h.isin) = UPPER(:isin) AND h.symbol NOT LIKE '%.MF'")
+    List<String> findEquitySymbolsByIsin(@Param("isin") String isin);
+
     /** A user's holdings for a given MF folio — used to match a CAS statement's closing balance
      *  back to the holding it's asserting a unit count for. */
     @Query("SELECT h FROM Holding h WHERE h.portfolio.user.id = :userId AND h.folio = :folio")

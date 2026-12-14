@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Award, Plus } from 'lucide-react';
 import { cardApi } from '../../api/card';
 import type { CatalogRanking, CatalogEntry } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number | null | undefined) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -27,7 +27,7 @@ export function BestCardToGet({ catalog, onAdd }: { catalog: CatalogEntry[]; onA
   return (
     <div className="card border border-brand/20">
       <div className="flex items-center gap-2 mb-1">
-        <Award size={14} className="text-brand" />
+        <span className="icon-badge icon-badge-sm tone-violet" aria-hidden><Award size={16} /></span>
         <h3 className="font-semibold text-ink text-sm">Best card to get, from your spending</h3>
       </div>
       {failed && <p className="text-2xs text-gray-500">Could not work out suggestions right now.</p>}
@@ -43,7 +43,7 @@ export function BestCardToGet({ catalog, onAdd }: { catalog: CatalogEntry[]; onA
           ) : (
             <div className="space-y-2">
               {top.map((c, i) => (
-                <div key={c.cardName} className="bg-surface-hover rounded-lg p-2.5">
+                <div key={c.cardName} className={`tint-surface p-2.5 ${i === 0 ? 'tone-bull ring-1 ring-bull/25' : 'tone-muted'}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-ink text-xs font-medium">{i === 0 && <span className="text-bull mr-1">Best ·</span>}{c.cardName}</span>
                     <span className={`text-xs font-mono font-bold ${(c.netValue ?? 0) > 0 ? 'text-bull' : 'text-gray-500'}`}>
@@ -55,7 +55,7 @@ export function BestCardToGet({ catalog, onAdd }: { catalog: CatalogEntry[]; onA
                     {bestFor(c.cardName) ? ` · best for ${bestFor(c.cardName)}` : ''}
                   </p>
                   <button onClick={() => onAdd(c.cardName)} className="btn-ghost text-2xs flex items-center gap-1 text-brand mt-1">
-                    <Plus size={10} /> Add to my cards
+                    <Plus size={16} /> Add to my cards
                   </button>
                 </div>
               ))}

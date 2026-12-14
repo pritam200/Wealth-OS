@@ -88,6 +88,17 @@ public class ParsedEmail {
     @Builder.Default
     private boolean userConfirmed = false;
 
+    // EXPENSE only: the bank stated no payee, so the debit is booked as an uncategorised outflow
+    // and tagged for the user to categorise later, instead of being held for a question.
+    @Builder.Default
+    private boolean needsCategory = false;
+
+    // SELL only: the history is short of the units sold and every source has been tried. The sale
+    // is booked against a flagged, assumed opening position for the shortfall (replaced when the
+    // real purchase arrives) so holdings never go negative.
+    @Builder.Default
+    private boolean assumeOpening = false;
+
     // Corporate actions: SPLIT | BONUS | MERGER | DEMERGER. A ratio "from:to" — a 1:5 split
     // turns 1 share into 5; a 1:1 bonus gives 1 new share per 1 held; a merger gives "to" shares
     // of newSymbol for every "from" held.

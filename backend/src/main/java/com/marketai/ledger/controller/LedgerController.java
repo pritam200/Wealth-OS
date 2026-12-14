@@ -7,6 +7,9 @@ import com.marketai.ledger.entity.CashAccount;
 import com.marketai.ledger.entity.LedgerTransfer;
 import com.marketai.ledger.repository.CashAccountRepository;
 import com.marketai.ledger.service.LedgerTransferService;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Positive;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -30,6 +33,7 @@ public class LedgerController {
 
     @Data
     public static class CashAccountRequest {
+        @NotBlank
         private String name;
         private String bank;
         private String lastFour;
@@ -42,8 +46,10 @@ public class LedgerController {
     public static class TransferRequest {
         private Long sourceAccountId;
         private Long destinationAccountId;
+        @NotBlank
         private String destinationType;   // CASH_ACCOUNT | MUTUAL_FUND | STOCK | FD | RD | EPF | EXTERNAL
         private String destinationRef;
+        @Positive
         private BigDecimal amount;
         private LocalDate transferDate;
         private String note;
@@ -57,7 +63,7 @@ public class LedgerController {
 
     @PostMapping("/accounts")
     public ResponseEntity<CashAccountResponse> addAccount(@AuthenticationPrincipal User user,
-                                                  @RequestBody CashAccountRequest req) {
+                                                  @Valid @RequestBody CashAccountRequest req) {
         return ResponseEntity.ok(toResponse(accountRepo.save(CashAccount.builder()
             .user(user)
             .name(req.getName())
@@ -91,7 +97,7 @@ public class LedgerController {
 
     @PostMapping("/transfers")
     public ResponseEntity<LedgerTransferResponse> transfer(@AuthenticationPrincipal User user,
-                                                   @RequestBody TransferRequest req) {
+                                                   @Valid @RequestBody TransferRequest req) {
         return ResponseEntity.ok(toResponse(transferService.record(user,
             req.getSourceAccountId(), req.getDestinationAccountId(),
             req.getDestinationType(), req.getDestinationRef(),

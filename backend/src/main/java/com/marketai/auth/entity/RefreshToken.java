@@ -6,7 +6,9 @@ import lombok.*;
 import java.time.Instant;
 
 @Entity
-@Table(name = "refresh_tokens")
+@Table(name = "refresh_tokens", indexes = {
+    @Index(name = "idx_rt_user", columnList = "user_id")
+})
 // Lombok's @Data generates equals, hashCode and toString over *every* field, including JPA
 // relations. On an entity with a bidirectional mapping that recurses forever:
 // Holding.hashCode() reads its portfolio, Portfolio.hashCode() reads its holdings list, which

@@ -37,6 +37,8 @@ public interface ProcessedEmailRepository extends JpaRepository<ProcessedEmail, 
     // three-valued NULL <> 'x' logic.
     @Query("select p.gmailMessageId from ProcessedEmail p where p.userId = :userId "
         + "and p.status <> 'IMPORTED' "
+        + "and p.status <> 'GONE' "
+        + "and (p.type is null or p.type <> 'DELETED') "
         + "and not (p.status = 'SKIPPED' and p.type = 'EXCLUDED') "
         + "and (p.matchedParser is null or p.matchedParser <> 'PendingPdf')")
     List<String> findRetryableMessageIds(@Param("userId") Long userId);
@@ -44,10 +46,24 @@ public interface ProcessedEmailRepository extends JpaRepository<ProcessedEmail, 
     /** The same backlog as {@link #findRetryableMessageIds}, whole rows, newest first. */
     @Query("select p from ProcessedEmail p where p.userId = :userId "
         + "and p.status <> 'IMPORTED' "
+        + "and p.status <> 'GONE' "
+        + "and (p.type is null or p.type <> 'DELETED') "
         + "and not (p.status = 'SKIPPED' and p.type = 'EXCLUDED') "
         + "and (p.matchedParser is null or p.matchedParser <> 'PendingPdf') "
         + "order by p.processedAt desc")
     List<ProcessedEmail> findRetryable(@Param("userId") Long userId);
+
+    /** Count of retry-eligible backlog rows whose exponential-backoff window is now due. */
+    @Query("select count(p) from ProcessedEmail p where p.userId = :userId "
+        + "and p.status <> 'IMPORTED' "
+        + "and p.status <> 'GONE' "
+        + "and (p.type is null or p.type <> 'DELETED') "
+        + "and not (p.status = 'SKIPPED' and p.type = 'EXCLUDED') "
+        + "and (p.matchedParser is null or p.matchedParser <> 'PendingPdf') "
+        + "and (p.status <> 'FAILED' or ((p.retryCount is null or p.retryCount < :maxRetries) "
+        + "and (p.nextRetryAt is null or p.nextRetryAt <= :now)))")
+    long countRetryableDue(@Param("userId") Long userId, @Param("now") java.time.LocalDateTime now,
+                           @Param("maxRetries") int maxRetries);
 
     List<ProcessedEmail> findByUserIdAndCounts_TotalsCheck(Long userId, String totalsCheck);
 

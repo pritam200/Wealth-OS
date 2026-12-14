@@ -48,7 +48,7 @@ function CapabilityChips({ caps, labels, required }: { caps: LlmCapability[]; la
         return (
           <span key={c} title={labels[c]}
             className={has ? 'pill-bull' : needed ? 'pill-bear' : 'pill-muted'}>
-            {has ? <Check size={9} /> : <X size={9} />} {labels[c] ?? c}
+            {has ? <Check size={16} /> : <X size={16} />} {labels[c] ?? c}
           </span>
         );
       })}
@@ -61,7 +61,7 @@ function TestSteps({ result }: { result: TestResult }) {
     <ul className="space-y-1 text-xs">
       {result.steps.map(s => (
         <li key={s.label} className="flex items-start gap-1.5">
-          {s.ok ? <Check size={13} className="text-bull shrink-0 mt-0.5" /> : <X size={13} className="text-bear shrink-0 mt-0.5" />}
+          {s.ok ? <Check size={16} className="text-bull shrink-0 mt-0.5" /> : <X size={16} className="text-bear shrink-0 mt-0.5" />}
           <span><span className={s.ok ? 'text-ink' : 'text-bear'}>{s.label}</span>
             <span className="text-gray-500"> — {s.detail}</span></span>
         </li>
@@ -207,7 +207,7 @@ export function LlmConfigurationPanel() {
   }, [mode, routes, gemini, ollama, view]);
 
   if (loadError) {
-    return <div className="card text-xs text-bear flex items-center gap-1.5"><AlertCircle size={13} /> {loadError}</div>;
+    return <div className="card text-xs text-bear flex items-center gap-1.5"><AlertCircle size={16} /> {loadError}</div>;
   }
   if (!view || !gemini || !ollama) return <div className="card animate-pulse h-64 bg-surface-hover" />;
 
@@ -228,36 +228,36 @@ export function LlmConfigurationPanel() {
             <div><div className="stat-label">Status</div>
               <div className="text-xs mt-0.5">
                 {healthLoading ? <span className="text-gray-500">Checking…</span>
-                  : activeStatus?.connected ? <span className="text-bull flex items-center gap-1"><Check size={12} /> {activeStatus.detail}</span>
-                  : activeStatus ? <span className="text-bear flex items-center gap-1"><X size={12} /> {activeStatus.detail}</span>
+                  : activeStatus?.connected ? <span className="text-bull flex items-center gap-1"><Check size={16} /> {activeStatus.detail}</span>
+                  : activeStatus ? <span className="text-bear flex items-center gap-1"><X size={16} /> {activeStatus.detail}</span>
                   : <span className="text-gray-500">—</span>}
               </div></div>
           </div>
           <div className="flex flex-wrap gap-2">
             <button onClick={() => extraction && test(extraction.provider)} disabled={!extraction || testing !== null}
               className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-              {testing ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />} Test Connection
+              {testing ? <Loader2 size={16} className="animate-spin" /> : <Zap size={16} />} Test Connection
             </button>
             <button onClick={() => { refreshModels(mode === 'LOCAL' ? 'OLLAMA' : undefined); loadHealth(); }} disabled={refreshing}
               className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-              <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} /> Refresh Models
+              <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /> Refresh Models
             </button>
             <button onClick={save} disabled={saving} className="btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5">
-              {saving ? <Loader2 size={12} className="animate-spin" /> : <Save size={12} />} Save Configuration
+              {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Save Configuration
             </button>
           </div>
         </div>
         {!view.saved && (
           <p className="text-2xs text-gray-500 mt-3">Not saved yet — these are the values from the server's environment settings.</p>
         )}
-        {saveError && <div className="text-xs text-bear flex items-start gap-1.5 mt-3"><AlertCircle size={13} className="shrink-0 mt-0.5" /> {saveError}</div>}
+        {saveError && <div className="text-xs text-bear flex items-start gap-1.5 mt-3"><AlertCircle size={16} className="shrink-0 mt-0.5" /> {saveError}</div>}
         {saveNotes && <ul className="text-xs text-gray-400 mt-3 space-y-0.5">{saveNotes.map(n => <li key={n}>• {n}</li>)}</ul>}
       </div>
 
       {/* Privacy mode */}
       <div className="card">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-bold text-ink flex items-center gap-2"><ShieldCheck size={15} className="text-brand-light" /> Privacy mode</h3>
+        <div className="row-split mb-3">
+          <h3 className="text-sm font-bold text-ink flex items-center gap-2"><ShieldCheck size={16} className="text-brand-light" /> Privacy mode</h3>
           <label className="flex items-center gap-2 text-xs text-gray-400">
             <input type="checkbox" checked={aiEnabled} onChange={e => setAiEnabled(e.target.checked)} /> AI enabled
           </label>
@@ -287,8 +287,8 @@ export function LlmConfigurationPanel() {
           const blocked = id === 'GEMINI' && mode === 'LOCAL';
           return (
             <div key={id} className={`card space-y-3 ${blocked ? 'opacity-60' : ''}`}>
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-ink flex items-center gap-2"><Cpu size={15} className="text-brand-light" /> {pv.label}</h3>
+              <div className="row-split">
+                <h3 className="text-sm font-bold text-ink flex items-center gap-2"><Cpu size={16} className="text-brand-light" /> {pv.label}</h3>
                 <span className={pv.cloud ? 'pill-neutral' : 'pill-bull'}>{pv.cloud ? 'Cloud' : 'On this machine'}</span>
               </div>
               {blocked && <p className="text-2xs text-gray-500">Not used in Local AI mode.</p>}
@@ -299,7 +299,7 @@ export function LlmConfigurationPanel() {
                   <input type="password" autoComplete="off" value={newKey} onChange={e => { setNewKey(e.target.value); setRemoveKey(false); }}
                     placeholder={pv.apiKeySet ? `${pv.apiKeyHint ?? '••••'} ${pv.apiKeySource === 'ENVIRONMENT' ? '(from environment)' : 'saved'} — type to replace` : 'Paste an API key'}
                     className="input-field font-mono" />
-                  <div className="flex items-center justify-between mt-1">
+                  <div className="row-split mt-1">
                     <p className="text-2xs text-gray-500">Stored encrypted. Never shown again after saving.</p>
                     {pv.apiKeySource === 'SAVED' && (
                       <label className="text-2xs text-gray-400 flex items-center gap-1">
@@ -354,11 +354,11 @@ export function LlmConfigurationPanel() {
               <div className="flex items-center gap-2">
                 <button onClick={() => test(id)} disabled={testing !== null || blocked}
                   className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-                  {testing === id ? <Loader2 size={12} className="animate-spin" /> : <Zap size={12} />} Test Connection
+                  {testing === id ? <Loader2 size={16} className="animate-spin" /> : <Zap size={16} />} Test Connection
                 </button>
                 <button onClick={() => refreshModels(id)} disabled={refreshing || blocked}
                   className="btn-ghost text-xs px-2 py-1.5 flex items-center gap-1.5 disabled:opacity-50">
-                  <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} /> Refresh models
+                  <RefreshCw size={16} className={refreshing ? 'animate-spin' : ''} /> Refresh models
                 </button>
               </div>
               {result && (
@@ -423,7 +423,7 @@ export function LlmConfigurationPanel() {
                     <td className="py-2">
                       {!provider ? <span className="text-gray-500">—</span>
                         : !info ? <span className="text-gray-500" title="Capabilities not known until the provider is reachable">?</span>
-                        : missing.length === 0 ? <span className="text-bull flex items-center gap-1"><Check size={12} /> OK</span>
+                        : missing.length === 0 ? <span className="text-bull flex items-center gap-1"><Check size={16} /> OK</span>
                         : <span className="text-bear">Lacks {missing.map(c => labels[c]?.split(' ')[0] ?? c).join(', ')}</span>}
                       {fallback && provider && <div className="text-2xs text-gray-500">fallback: {mode === 'LOCAL' && provider === 'OLLAMA' ? 'none (local only)' : PROVIDER_LABEL[provider === 'GEMINI' ? 'OLLAMA' : 'GEMINI']}</div>}
                     </td>
@@ -453,10 +453,10 @@ export function LlmConfigurationPanel() {
 
       {/* Health */}
       <div className="card">
-        <div className="flex items-center justify-between mb-3">
+        <div className="row-split mb-3">
           <h3 className="text-sm font-bold text-ink">LLM processing — today</h3>
           <button onClick={loadHealth} disabled={healthLoading} className="btn-ghost text-xs px-2 py-1 flex items-center gap-1">
-            <RefreshCw size={11} className={healthLoading ? 'animate-spin' : ''} /> Refresh
+            <RefreshCw size={16} className={healthLoading ? 'animate-spin' : ''} /> Refresh
           </button>
         </div>
         <div className="grid sm:grid-cols-2 gap-2 mb-4">
@@ -464,7 +464,9 @@ export function LlmConfigurationPanel() {
             <div key={p.provider} className="rounded-lg border border-surface-border p-2.5 text-xs flex items-center justify-between">
               <span className="text-ink font-semibold">{PROVIDER_LABEL[p.provider]}</span>
               <span className={p.connected ? 'text-bull' : p.connected === false ? 'text-bear' : 'text-gray-500'}>
-                {p.connected ? '✓ ' : p.connected === false ? '✗ ' : ''}{p.detail}</span>
+                <span className="inline-flex items-center gap-1">
+                  {p.connected ? <Check size={16} aria-hidden /> : p.connected === false ? <X size={16} aria-hidden /> : null}{p.detail}
+                </span></span>
             </div>
           ))}
         </div>

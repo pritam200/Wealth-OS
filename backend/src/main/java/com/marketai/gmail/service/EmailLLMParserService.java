@@ -25,6 +25,8 @@ import com.marketai.gmail.ledger.EmailFinancialEvent;
 import com.marketai.gmail.ledger.EventState;
 import com.marketai.gmail.ledger.FinancialEventLedger;
 import com.marketai.gmail.parser.BankAlertParsers;
+import com.marketai.gmail.parser.DocumentDates;
+import com.marketai.gmail.parser.NonTransactionalMail;
 import com.marketai.gmail.parser.ParsedEmail;
 import com.marketai.gmail.parser.SpendCategorizer;
 import com.marketai.identity.service.PasswordStrategy;
@@ -101,6 +103,8 @@ public class EmailLLMParserService {
     private DepositoryMovementService depositoryMovements;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.scheduled.service.SipNoticeRecorder sipNoticeRecorder;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.portfolio.repository.HoldingRepository holdingRepository;
 
     private static final TransactionFingerprinter FINGERPRINTER = new TransactionFingerprinter();
 
@@ -169,6 +173,7 @@ public class EmailLLMParserService {
      */
     public boolean readsWithoutModel(Long userId, User user, String from, String subject, String body) {
         if (!looksFinancial(from, subject, body)) return true;
+        if (NonTransactionalMail.reasonFor(from, subject, body).isPresent()) return true;
         String domain = ClassificationCandidate.email(from, subject, null).senderDomain();
         if (isExchangeTradeAlert(domain, subject) || isDepositoryMovementNotice(domain, subject)) return true;
         if (body == null || chunk(body, MAX_CHARS).size() != 1) return false;
@@ -403,10 +408,121 @@ public class EmailLLMParserService {
      *
      * @param extractionMethod recorded on each event; null means email body, or PDF when there is an attachment
      */
-    public record SourceDoc(String attachmentId, String name, String documentHash, String extractionMethod) {
+    public record SourceDoc(String attachmentId, String name, String documentHash, String extractionMethod,
+                            java.util.function.Supplier<LocalDate> receivedOn) {
+        public SourceDoc(String attachmentId, String name, String documentHash, String extractionMethod) {
+            this(attachmentId, name, documentHash, extractionMethod, null);
+        }
+
         public static final SourceDoc BODY = new SourceDoc(null, null, null, null);
 
         boolean isDocument() { return attachmentId != null || extractionMethod != null; }
+
+        /** The day the email carrying this source arrived (India), or null when not known. */
+        LocalDate receivedDate() {
+            try {
+                return receivedOn == null ? null : receivedOn.get();
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+    }
+
+    /**
+     * What a stored re-evaluation feeds the reader: the exact chunks of an earlier read and the
+     * extractor output kept for each (by prompt). The model is never called while it is set.
+     */
+    public record StoredRead(List<String> chunks, java.util.Map<String, String> outputsByPrompt) {}
+
+    private static final ThreadLocal<StoredRead> STORED = new ThreadLocal<>();
+    /** The user whose mail is being read, for the holdings a scheme name may refer to; unset outside {@link #read}. */
+    private static final ThreadLocal<Long> READING_USER = new ThreadLocal<>();
+
+    /** Late-added and optional, so parsers built without the holdings still work. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.mf.service.HeldFundResolver heldFunds;
+
+    /** What the person has taught the importer, all optional: reading works the same without any of it. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.InstrumentAliasService aliasService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.DocKindRuleService docKindRules;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.LearnedFieldRuleService fieldRuleService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.learning.ExtractionExampleService exampleService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.gmail.holder.LockedStatementHolderService statementHolders;
+
+    /** A statement row's fields as the person has corrected them for this template, applied before the checks. */
+    private void applyLearnedFields(Long userId, String from, String subject, JsonNode t, SourceDoc src, String sourceText) {
+        if (fieldRuleService == null || userId == null || !(t instanceof com.fasterxml.jackson.databind.node.ObjectNode node)) return;
+        String evidence = json.str(t, "evidence");
+        java.util.function.Predicate<LocalDate> supported = d ->
+            SpanVerifier.containsDate(evidence, d) || SpanVerifier.containsDate(sourceText, d);
+        List<Long> applied = fieldRuleService.apply(userId, from, subject, node, sourceText, supported);
+        if (!applied.isEmpty()) log.info("Learned corrections {} applied to a line from {}", applied, domainOf(from));
+        LocalDate date = parseDate(json.str(t, "transaction_date"));
+        if (src != null && src.isDocument() && (date == null || !supported.test(date))) {
+            com.marketai.learning.LearnedFieldRuleService.attachHeaderDates(node, sourceText);
+        }
+    }
+
+    private static String domainOf(String from) {
+        return com.marketai.learning.TemplateShape.domain(from);
+    }
+
+    /** The extractor's instructions, with the readings already confirmed for this sender's template appended. */
+    private com.marketai.ai.prompt.PromptTemplate extractionTemplate(Long userId, String from, String subject) {
+        com.marketai.ai.prompt.PromptTemplate base = PromptLibrary.TRANSACTION_EXTRACTION;
+        if (exampleService == null || userId == null) return base;
+        String block = exampleService.promptBlock(userId, from, subject);
+        return block.isEmpty() ? base : new com.marketai.ai.prompt.PromptTemplate(base.id(), base.version(), base.system() + block);
+    }
+
+    /**
+     * A statement row whose amount is not among the figures the model quoted for it, or whose
+     * quoted evidence was stitched across a chunk boundary: the row's own printed amount, date
+     * and the direction its running balance shows replace the model's, or nothing changes.
+     */
+    private void repairStatementRow(JsonNode t, SourceDoc src, String sourceText) {
+        if (!src.isDocument() || !(t instanceof com.fasterxml.jackson.databind.node.ObjectNode node)) return;
+        String evidence = json.str(t, "evidence");
+        if (evidence == null) return;
+        if (!SpanVerifier.appearsIn(sourceText, evidence)
+                && com.marketai.gmail.parser.StatementRowRepair.repairSplitRow(node, evidence, sourceText)) {
+            log.info("Statement row repaired from split-chunk span: date={}, amount={}",
+                json.str(t, "transaction_date"), json.decimal(t, "amount_inr"));
+            evidence = json.str(t, "evidence");
+        }
+        BigDecimal amount = json.decimal(t, "amount_inr");
+        if (amount == null || SpanVerifier.containsAmount(evidence, amount)) return;
+        if (com.marketai.gmail.parser.StatementRowRepair.repair(node, evidence, sourceText)) {
+            log.info("Statement row read again from its own printed figures: {} -> {}", amount, json.decimal(t, "amount_inr"));
+        }
+    }
+
+    /**
+     * Reads a source again from what the audit trail kept of an earlier read — the same chunks and
+     * the extractor's own output — under today's rules and checks. No Gmail call, no model call:
+     * a chunk with no stored output is left unread and the result says so.
+     */
+    public Result reprocessStored(Long userId, User user, String from, String subject, String gmailMessageId,
+                                  int itemIndexBase, SourceDoc src, StoredRead stored) {
+        STORED.set(stored);
+        try {
+            return process(userId, user, from, subject, String.join("\n", stored.chunks()), gmailMessageId, null,
+                itemIndexBase, src == null ? SourceDoc.BODY : src);
+        } finally {
+            STORED.remove();
+        }
+    }
+
+    /** An email body, with the day it arrived so an alert that states no date can still be dated. */
+    public Result processBody(Long userId, User user, String from, String subject, String body,
+                              String gmailMessageId, Classification classification, LocalDate receivedOn) {
+        return process(userId, user, from, subject, body, gmailMessageId, classification, 0,
+            new SourceDoc(null, null, null, null, receivedOn == null ? null : () -> receivedOn));
     }
 
     public Result process(Long userId, User user, String from, String subject, String sourceText,
@@ -430,6 +546,20 @@ public class EmailLLMParserService {
     private Result read(Long userId, User user, String from, String subject, String sourceText,
                         String gmailMessageId, Classification classification, int itemIndexBase, SourceDoc src) {
         if (src == null) src = SourceDoc.BODY;
+        if (docKindRules != null && userId != null) {
+            Optional<String> learnedSkip = docKindRules.reasonFor(userId, from, subject);
+            if (learnedSkip.isPresent()) {
+                return Result.builder().outcome(Outcome.NOT_FINANCIAL).detail(learnedSkip.get()).build();
+            }
+        }
+        if (statementHolders != null && userId != null) {
+            Optional<String> family = statementHolders.familyHolderReason(
+                userId, from, subject, src.name(), sourceText, null, null);
+            if (family.isPresent()) {
+                log.info("Skipping family-member email {} for user {}: {}", gmailMessageId, userId, family.get());
+                return Result.builder().outcome(Outcome.NOT_FINANCIAL).resolved(1).detail(family.get()).build();
+            }
+        }
         String attachmentId = src.attachmentId();
         String documentHash = src.documentHash();
         String extractionMethod = src.extractionMethod();
@@ -440,6 +570,13 @@ public class EmailLLMParserService {
             return Result.builder().outcome(Outcome.NOT_FINANCIAL)
                 .detail("Screened out before extraction: no amount, account, payment, bill or known "
                     + "financial sender in the subject or body").build();
+        }
+
+        if (!src.isDocument()) {
+            Optional<String> notATransaction = NonTransactionalMail.reasonFor(from, subject, sourceText);
+            if (notATransaction.isPresent()) {
+                return Result.builder().outcome(Outcome.NOT_FINANCIAL).detail(notATransaction.get()).build();
+            }
         }
 
         // --- Sender-trust gate. Runs once per email, ahead of any per-transaction decision (and
@@ -456,13 +593,21 @@ public class EmailLLMParserService {
         String domain = ClassificationCandidate.email(from, subject, null).senderDomain();
         boolean llmClaimMismatch = classification != null
             && issuerNotSupportedByDomain(classification.statementProvider(), domain);
-        boolean senderBlocked = !trust.permitsAutoImport() || llmClaimMismatch;
-        String senderBlockReason = !trust.permitsAutoImport() ? trust.detail()
-            : llmClaimMismatch ? "The model identified this as a " + classification.statementProvider()
-                + " statement, but the sending domain " + domain + " does not belong to that issuer"
-            : null;
-        String statementProvider = classification != null && classification.statementProvider() != null
-            ? classification.statementProvider() : domain;
+        // The domain decides who the sender is. When the model names a different issuer than the
+        // one the domain belongs to, the domain wins and the mail is attributed to its own issuer:
+        // an ICICI Prudential email the model called HDFC_AMC is still an ICICI Prudential email,
+        // and nothing about it is in doubt. Only the header check (a display name claiming one
+        // issuer from another's domain) holds a mail back.
+        String reattributedTo = llmClaimMismatch ? IssuerDomainRegistry.issuerFor(domain).orElse(null) : null;
+        if (reattributedTo != null) {
+            log.info("Model named {} for a mail from {}; attributing it to {}, the issuer that domain belongs to",
+                classification.statementProvider(), domain, reattributedTo);
+        }
+        boolean senderBlocked = !trust.permitsAutoImport();
+        String senderBlockReason = senderBlocked ? trust.detail() : null;
+        String statementProvider = reattributedTo != null ? reattributedTo
+            : classification != null && classification.statementProvider() != null
+                ? classification.statementProvider() : domain;
         boolean exchangeTradeAlert = isExchangeTradeAlert(domain, subject);
 
         // A "your SIP is due" notice states no completed transaction, so the extractor finds nothing
@@ -522,13 +667,15 @@ public class EmailLLMParserService {
         // it is not split into chunks for the extractor.
         Optional<BankAlertParsers.Result> fixedDocument = src.isDocument()
             ? com.marketai.gmail.parser.ContractNoteParsers.parse(domain, subject, sourceText) : Optional.empty();
-        List<String> chunks = fixedDocument.isPresent() ? List.of(sourceText) : chunk(sourceText, MAX_CHARS);
+        StoredRead stored = STORED.get();
+        List<String> chunks = fixedDocument.isPresent() ? List.of(sourceText)
+            : stored != null ? stored.chunks() : chunk(sourceText, MAX_CHARS);
         java.time.LocalDateTime readStartedAt = java.time.LocalDateTime.now();
         // An attachment or a transcribed scan is a document; a plain alert body is routine email.
         // Both run the same prompt and the same validation below — only the configured model differs.
         LlmTask extractTask = src.isDocument() ? LlmTask.DOCUMENT_EXTRACTION : LlmTask.EMAIL_EXTRACTION;
         int imported = 0, duplicates = 0, conflicts = 0, extracted = 0, queuedForReview = 0, rejected = 0, resolved = 0;
-        StatementTotals totals = new StatementTotals();
+        StatementTotals totals = new StatementTotals(isCreditCardDocument(subject, src.name()));
         JsonNode cardStatementNode = null;
         List<JsonNode> allTxns = new ArrayList<>();
         List<String> summaries = new ArrayList<>();
@@ -556,8 +703,18 @@ public class EmailLLMParserService {
             if (fixed.isPresent()) {
                 completion = LlmCompletion.builder().text(fixed.get().json())
                     .provider("rules").model(fixed.get().parser()).promptVersion("v1").build();
+            } else if (stored != null) {
+                String kept = stored.outputsByPrompt().get(prompt);
+                if (kept == null || kept.isBlank()) {
+                    // This part never produced an answer: the result stays incomplete, so nothing is cleared on its account.
+                    extractorUnavailable = true;
+                    unreadParts.add(chunks.size() == 1 ? "the " + (src.isDocument() ? "document" : "email") : "part " + (c + 1) + " of " + chunks.size());
+                    continue;
+                }
+                completion = LlmCompletion.builder().text(kept).provider("stored").model("audit-trail")
+                    .promptVersion("stored").build();
             } else try {
-                completion = llm.complete(extractTask, PromptLibrary.TRANSACTION_EXTRACTION, prompt);
+                completion = llm.complete(extractTask, extractionTemplate(userId, from, subject), prompt);
             } catch (LlmUnavailableException e) {
                 audit.recordFailure(userId, EXTRACT_TASK, gmailMessageId, PromptLibrary.TRANSACTION_EXTRACTION.system(), prompt,
                     "UNAVAILABLE", "No LLM provider available: " + e.getMessage());
@@ -610,7 +767,11 @@ public class EmailLLMParserService {
 
             int chunkImported = 0, chunkQueued = 0;
             extracted += txns.size();
-            for (JsonNode tNode : txns) {
+            boolean singleAlert = chunks.size() == 1 && txns.size() == 1;
+            for (JsonNode tNode : buysBeforeSells(txns)) {
+                applyDateFallback(tNode, singleAlert, src, sourceText);
+                repairStatementRow(tNode, src, sourceText);
+                applyLearnedFields(userId, from, subject, tNode, src, sourceText);
                 // Every event the model reported gets a ledger row, whatever happens to it below.
                 String rawKey = rawEventKey(tNode);
                 int rawN = rawOccurrences.merge(rawKey, 1, Integer::sum) - 1;
@@ -632,7 +793,12 @@ public class EmailLLMParserService {
                     why = extraction.reason();
                 } else if (why == null) {
                     markOwnTransfer(tNode, user != null ? user.getName() : null);
-                    extraction = toParsedEmail(tNode, sourceText);
+                    READING_USER.set(userId);
+                    try {
+                        extraction = toParsedEmail(tNode, sourceText);
+                    } finally {
+                        READING_USER.remove();
+                    }
                     pe = extraction.parsed();
                     why = extraction.reason();
                 }
@@ -640,8 +806,11 @@ public class EmailLLMParserService {
                     pe.setSourceAttachmentId(attachmentId);
                     pe.setSourceDocumentHash(documentHash);
                     pe.setBroker(com.marketai.document.classify.IssuerDomainRegistry.brokerFor(domain).orElse(null));
-                    pe.setExtractionMethod(extractionMethod != null ? extractionMethod : attachmentId != null
-                        ? com.marketai.common.ledger.Provenance.PDF_LLM : com.marketai.common.ledger.Provenance.EMAIL_LLM);
+                    String method = "rules".equals(completion.getProvider())
+                        ? (attachmentId != null ? "PDF_RULES" : "EMAIL_RULES")
+                        : (extractionMethod != null ? extractionMethod : attachmentId != null
+                            ? com.marketai.common.ledger.Provenance.PDF_LLM : com.marketai.common.ledger.Provenance.EMAIL_LLM);
+                    pe.setExtractionMethod(method);
                     pe.setExtractionConfidence(overallConfidence);
                     pe.setExtractionVersion(completion.extractionVersion());
                     pe.setReadStartedAt(readStartedAt);
@@ -657,6 +826,7 @@ public class EmailLLMParserService {
                     // A failed or cancelled payment: nothing to book, and the reason is kept.
                     ledger.record(event.toBuilder().state(EventState.RESOLVED).reason(why)
                         .validationStatus(VERIFIED).dedupStatus(NOT_CHECKED).build());
+                    emailReviewService.resolveSuperseded(userId, gmailMessageId, itemIndex);
                     summaries.add("Not booked — " + why);
                     resolved++;
                     itemIndex++;
@@ -692,7 +862,7 @@ public class EmailLLMParserService {
                 // the email was then marked IMPORTED and never looked at again.
                 try {
                     ParsedEmailImporter.ImportOutcome booked =
-                        importer.importParsedEmail(userId, user, pe, gmailMessageId, referenceText);
+                        importWithRetry(userId, user, pe, gmailMessageId, referenceText);
                     if (booked == ParsedEmailImporter.ImportOutcome.DUPLICATE) {
                         if (learnable) learnedTemplates.learn(userId, domain, subject, sourceText, tNode, txns.size());
                         // Counted, never reported as a fresh import: a sync that re-reads a
@@ -702,6 +872,7 @@ public class EmailLLMParserService {
                         ledger.record(event.toBuilder().state(EventState.DUPLICATE_OF_EXISTING)
                             .reason("Already on record — " + pe.getSourceDescription())
                             .validationStatus(VERIFIED).dedupStatus("DUPLICATE").build());
+                        emailReviewService.resolveSuperseded(userId, gmailMessageId, itemIndex);
                     } else if (booked == ParsedEmailImporter.ImportOutcome.CONFLICT) {
                         conflicts++;
                         summaries.add("Conflicts with a recorded transaction: " + pe.getSourceDescription());
@@ -715,6 +886,7 @@ public class EmailLLMParserService {
                         chunkImported++;
                         ledger.record(event.toBuilder().state(EventState.IMPORTED).reason(pe.getSourceDescription())
                             .validationStatus(VERIFIED).dedupStatus("NEW").build());
+                        emailReviewService.resolveSuperseded(userId, gmailMessageId, itemIndex);
                     }
                 } catch (ImportRejectedException e) {
                     enqueueItemForReview(userId, gmailMessageId, itemIndex, from, subject, overallConfidence, tNode, pe, e.getMessage());
@@ -724,7 +896,10 @@ public class EmailLLMParserService {
                     rejected++;
                 } catch (Exception e) {
                     log.error("Import failed for {}: {}", pe.getSourceDescription(), e.getMessage(), e);
-                    String reason = "Could not be saved automatically (" + e.getMessage() + ") — accept to retry.";
+                    String reason = isTransientStorageFailure(e)
+                        ? "Could not be saved automatically — a temporary storage error (" + firstLine(e.getMessage())
+                            + "). It will be retried automatically on the next sync."
+                        : "Could not be saved automatically (" + firstLine(e.getMessage()) + ") — it will be retried automatically; accept to retry now.";
                     enqueueItemForReview(userId, gmailMessageId, itemIndex, from, subject, overallConfidence, tNode, pe, reason);
                     ledger.record(event.toBuilder().state(EventState.FAILED_WITH_REASON).reason(reason)
                         .validationStatus(VERIFIED).dedupStatus(NOT_CHECKED).build());
@@ -908,6 +1083,11 @@ public class EmailLLMParserService {
         return 1_000_000 + Math.floorMod(filename == null ? 0 : filename.hashCode(), 1000) * 1000;
     }
 
+    /** Line starting a new statement row with a date, so multi-line rows are never sliced across chunks. */
+    private static final Pattern ROW_START_DATE = Pattern.compile(
+        "(?m)^[ \\t]*(?:\\d{1,2}[-/]\\d{1,2}[-/]\\d{2,4}|\\d{1,2}[ \\t]+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*[ \\t]+\\d{2,4}|\\d{4}-\\d{2}-\\d{2})\\b",
+        Pattern.CASE_INSENSITIVE);
+
     static List<String> chunk(String text, int max) {
         List<String> out = new ArrayList<>();
         if (text == null || text.length() <= max) {
@@ -918,10 +1098,19 @@ public class EmailLLMParserService {
         while (start < text.length()) {
             int end = Math.min(start + max, text.length());
             if (end < text.length()) {
-                int cut = text.lastIndexOf('\n', end);
-                if (cut <= start + max / 2) cut = Math.max(text.lastIndexOf(". ", end), text.lastIndexOf(" | ", end));
-                if (cut <= start + max / 2) cut = text.lastIndexOf(' ', end);
-                if (cut > start + max / 2) end = cut + 1;
+                int cut = -1;
+                Matcher dm = ROW_START_DATE.matcher(text.substring(start, end));
+                while (dm.find()) {
+                    if (dm.start() > max / 3) cut = start + dm.start();
+                }
+                if (cut > start) {
+                    end = cut;
+                } else {
+                    int nl = text.lastIndexOf('\n', end);
+                    if (nl <= start + max / 2) nl = Math.max(text.lastIndexOf(". ", end), text.lastIndexOf(" | ", end));
+                    if (nl <= start + max / 2) nl = text.lastIndexOf(' ', end);
+                    if (nl > start + max / 2) end = nl + 1;
+                }
             }
             out.add(text.substring(start, end));
             start = end;
@@ -1193,8 +1382,15 @@ public class EmailLLMParserService {
         return i.matches("IN[A-Z0-9]{9}[0-9]") && sourceText.toUpperCase(Locale.ROOT).contains(i) ? i : null;
     }
 
+    private static boolean isCreditCardDocument(String subject, String filename) {
+        String combined = ((subject == null ? "" : subject) + " " + (filename == null ? "" : filename))
+            .toLowerCase(Locale.ROOT);
+        return combined.contains("credit card") || combined.contains("creditcard")
+            || combined.contains("card statement") || combined.contains("cc_stmt");
+    }
+
     /**
-     * A bank statement's own stated totals against the lines extracted from it: the check that
+     * A statement's own stated totals against the lines extracted from it: the check that
      * catches a line the model skipped. Only span-verified totals are used — a total that isn't
      * written in the cited line is ignored, never compared.
      */
@@ -1202,12 +1398,20 @@ public class EmailLLMParserService {
         /** Rounding across many lines; anything larger is a missing or misread line. */
         private static final BigDecimal TOLERANCE = new BigDecimal("1.00");
 
+        private final boolean creditCard;
         private BigDecimal statedDebits, statedCredits, opening, closing;
         private BigDecimal lineDebits = BigDecimal.ZERO, lineCredits = BigDecimal.ZERO;
         private int bankLines;
         /** The number of transactions (or trades) the document says it lists, and how many were read. */
         private Integer statedCount;
         private int lines;
+
+        StatementTotals() { this(false); }
+        StatementTotals(boolean creditCard) { this.creditCard = creditCard; }
+
+        /** Detects PDFBox right-to-left glued summary columns like "211 Credit CountDebit Count" (2 + 11 = 13). */
+        private static final Pattern GLUED_COUNT_HEADER = Pattern.compile(
+            "(?i)credit\\s*countdebit\\s*count|debit\\s*countcredit\\s*count");
 
         void readStated(JsonNode node, String sourceText) {
             if (node == null || !node.isObject()) return;
@@ -1219,7 +1423,9 @@ public class EmailLLMParserService {
             closing = first(closing, grounded(node, "closing_balance", evidence));
             if (statedCount == null) {
                 Integer count = json.integer(node, "transaction_count");
-                if (count != null && count >= 0 && SpanVerifier.containsAmount(evidence, BigDecimal.valueOf(count))) {
+                if (count != null && count >= 0
+                        && !GLUED_COUNT_HEADER.matcher(evidence).find()
+                        && SpanVerifier.containsAmount(evidence, BigDecimal.valueOf(count))) {
                     statedCount = count;
                 }
             }
@@ -1238,7 +1444,9 @@ public class EmailLLMParserService {
             lines += txns.size();
             for (JsonNode t : txns) {
                 String instrument = up(json.str(t, "instrument_type"));
-                if (!"BANK".equals(instrument) && !"UPI".equals(instrument)) continue;
+                boolean eligible = "BANK".equals(instrument) || "UPI".equals(instrument)
+                    || (creditCard && ("CREDIT_CARD".equals(instrument) || "CARD".equals(instrument)));
+                if (!eligible) continue;
                 BigDecimal amount = json.decimal(t, "amount_inr");
                 if (amount == null) continue;
                 bankLines++;
@@ -1266,10 +1474,15 @@ public class EmailLLMParserService {
         /** What didn't add up, or null when everything stated matched. */
         String detail() {
             List<String> gaps = new ArrayList<>();
-            if (statedCount != null && statedCount != lines) {
+            List<String> amountGaps = new ArrayList<>();
+            if (bankLines > 0) addAmountGaps(amountGaps);
+            boolean allMoneyMatched = bankLines > 0 && amountGaps.isEmpty()
+                && statedDebits != null && statedCredits != null && opening != null && closing != null;
+            if (statedCount != null && statedCount != lines
+                    && !(allMoneyMatched && statedCount > Math.max(lines, 1) * 3)) {
                 gaps.add("count: the document says " + statedCount + " transaction(s), " + lines + " were read");
             }
-            if (bankLines > 0) addAmountGaps(gaps);
+            gaps.addAll(amountGaps);
             return gaps.isEmpty() ? null
                 : "The statement's totals don't match the lines read from it (" + String.join("; ", gaps)
                     + ") — a line may have been missed or misread.";
@@ -1283,9 +1496,14 @@ public class EmailLLMParserService {
                 gaps.add("credits: statement says ₹" + statedCredits.toPlainString() + ", lines add up to ₹" + lineCredits.toPlainString());
             }
             if (opening != null && closing != null) {
-                BigDecimal expected = opening.add(lineCredits).subtract(lineDebits);
-                if (off(closing, expected)) {
-                    gaps.add("balance: opening ₹" + opening.toPlainString() + " + credits − debits = ₹"
+                BigDecimal expected = creditCard
+                    ? opening.add(lineDebits).subtract(lineCredits)
+                    : opening.add(lineCredits).subtract(lineDebits);
+                // Card issuers print Total Amount Due = ₹0 when the card is overpaid (negative balance).
+                boolean overpaidZeroDue = creditCard && expected.signum() < 0 && closing.compareTo(BigDecimal.ZERO) == 0;
+                if (!overpaidZeroDue && off(closing, expected)) {
+                    String formula = creditCard ? " + debits − credits" : " + credits − debits";
+                    gaps.add("balance: opening ₹" + opening.toPlainString() + formula + " = ₹"
                         + expected.toPlainString() + ", but the closing balance is ₹" + closing.toPlainString());
                 }
             }
@@ -1317,6 +1535,7 @@ public class EmailLLMParserService {
         String evidence = json.str(t, "evidence");
         BigDecimal amount = json.decimal(t, "amount_inr");
         LocalDate date = parseDate(json.str(t, "transaction_date"));
+        boolean dateDerived = t.path(DATE_DERIVED).asBoolean(false);
 
         // Grounding: every transaction must cite the verbatim source text its amount and date
         // came from. A field with no span is untraceable by construction (ExtractedField
@@ -1331,6 +1550,28 @@ public class EmailLLMParserService {
             // Futures and options are not tracked as holdings; recorded so the trade is accounted for.
             return Extraction.noMoneyMoved("A futures & options trade (" + json.str(t, "symbol")
                 + ") — F&O positions are not tracked by this app.");
+        }
+        if (amount == null && "MF".equals(instrumentType)
+                && ("REDEMPTION".equals(transactionType) || "SWITCH_OUT".equals(transactionType))) {
+            // A redemption request or "processed" notice states no rupee figure. With no units either
+            // ("all units", "processed with a value date") there is nothing to book from it; the fund
+            // house's statement of account carries the units and proceeds. With units it is valued
+            // at the published NAV when it is booked.
+            BigDecimal units = json.decimal(t, "units");
+            if (units == null || units.signum() <= 0) {
+                // Not closed and forgotten: the request stays on record as pending and is completed by a
+                // confirmation with units or an amount, or by the bank credit narrated as a redemption.
+                return Extraction.noMoneyMoved(MfRedemptionRequests.pendingReason(
+                    "a request or processing notice for " + (json.str(t, "scheme_name") != null ? json.str(t, "scheme_name") : "a fund")
+                        + (date != null ? " dated " + date : "") + " that states neither units nor an amount. The units are booked "
+                        + "when a confirmation states them or when the proceeds are credited to your bank.", sourceText));
+            }
+            if (date == null) return Extraction.review("No transaction date could be read for this transaction.");
+            if (!SpanVerifier.containsAmount(sourceText, units)) {
+                return Extraction.review("The units " + units.toPlainString() + " are not stated in the email, so they were not trusted.");
+            }
+            return Extraction.orReview(toMfParsedEmail(t, transactionType, null, date),
+                "The mutual fund scheme could not be matched to an AMFI scheme, or the transaction type was unclear.");
         }
         if (amount == null) {
             String currency = up(json.str(t, "currency"));
@@ -1347,13 +1588,18 @@ public class EmailLLMParserService {
         if (date == null) {
             return Extraction.review("No transaction date could be read for this transaction.");
         }
+        if (!SpanVerifier.containsAmount(evidence, amount) && !SpanVerifier.containsAmount(sourceText, amount)
+                && !statesAnyAmount(evidence) && !statesAnyAmount(sourceText)) {
+            return Extraction.noMoneyMoved("The extractor reported ₹" + amount.toPlainString()
+                + ", but no amount appears anywhere in the email — nothing usable to book, so it was dropped.");
+        }
         List<ExtractedField> fields = new ArrayList<>();
         try {
             fields.add(ExtractedField.ofEmail("amount_inr", amount.toPlainString(), evidence));
             // The prompt requires "evidence" to be the sentence/line the amount AND date were
             // both read from, so the date is grounded against the same span rather than trusted
             // on the model's say-so — same rule as the amount.
-            fields.add(ExtractedField.ofEmail("transaction_date", date.toString(), evidence));
+            if (!dateDerived) fields.add(ExtractedField.ofEmail("transaction_date", date.toString(), evidence));
         } catch (IllegalArgumentException e) {
             return Extraction.review("The cited source line could not be used to verify the figures.");
         }
@@ -1372,7 +1618,7 @@ public class EmailLLMParserService {
         }
         // The date must be in the cited line, or at least stated in the document (an alert
         // often gives the date once, apart from the amount line).
-        if (!SpanVerifier.containsDate(evidence, date) && !SpanVerifier.containsDate(sourceText, date)) {
+        if (!dateDerived && !SpanVerifier.containsDate(evidence, date) && !SpanVerifier.containsDate(sourceText, date)) {
             return Extraction.review("The date " + date + " is not stated in the document, so it was not trusted.");
         }
 
@@ -1393,8 +1639,8 @@ public class EmailLLMParserService {
                         + status.toLowerCase(Locale.ROOT) + ", but the line it quoted does not say so — confirm whether money moved.");
                 }
                 case "PENDING" -> {
-                    return Extraction.review("The payment of " + what + " is still pending — accept it once it has "
-                        + "gone through, or reject it if it failed.");
+                    return Extraction.noMoneyMoved("The payment of " + what + " is still pending — nothing was booked; "
+                        + "it is recorded when the bank's debit alert or statement confirms it went through.");
                 }
                 default -> {
                     return Extraction.review("It is unclear whether the payment of " + what + " went through (status "
@@ -1408,7 +1654,7 @@ public class EmailLLMParserService {
         if (instrumentType == null && ("DEBIT".equals(transactionType) || "CREDIT".equals(transactionType))) {
             instrumentType = "BANK";
         }
-        return switch (instrumentType == null ? "" : instrumentType) {
+        Extraction built = switch (instrumentType == null ? "" : instrumentType) {
             case "MF" -> Extraction.orReview(toMfParsedEmail(t, transactionType, amount, date),
                 "The mutual fund scheme could not be matched to an AMFI scheme, or the transaction type was unclear.");
             case "EQUITY" -> {
@@ -1421,6 +1667,163 @@ public class EmailLLMParserService {
             case "BANK", "UPI" -> toBankOrUpiParsedEmail(t, transactionType, amount, date, evidence);
             default -> Extraction.review("The kind of transaction (" + instrumentType + ") could not be determined.");
         };
+        if (dateDerived && built.parsed() != null) {
+            ParsedEmail pe = built.parsed();
+            pe.setSourceDescription((pe.getSourceDescription() == null ? "" : pe.getSourceDescription() + " ")
+                + "(dated from the email's received date)");
+        }
+        return built;
+    }
+
+
+    /**
+     * A contract note lists trades in the order the exchange executed them, and a sale can come
+     * before a purchase of the same share made later in the day. Booking in that order refuses the
+     * sale ("only 22 are held") although the day's net position is fine, so each such sale is
+     * moved to just after the last purchase of the same security on its date. Nothing else moves.
+     */
+    static List<JsonNode> buysBeforeSells(JsonNode txns) {
+        List<JsonNode> rows = new ArrayList<>();
+        txns.forEach(rows::add);
+        List<JsonNode> out = new ArrayList<>();
+        List<JsonNode> sells = new ArrayList<>();
+        for (int i = 0; i < rows.size(); i++) {
+            JsonNode row = rows.get(i);
+            boolean laterBuy = false;
+            if (isEquityLeg(row, "SELL")) {
+                for (int j = i + 1; j < rows.size() && !laterBuy; j++) {
+                    laterBuy = isEquityLeg(rows.get(j), "BUY") && sameSecurityAndDay(row, rows.get(j));
+                }
+            }
+            (laterBuy ? sells : out).add(row);
+        }
+        if (sells.isEmpty()) return rows;
+        for (JsonNode sell : sells) {
+            int at = -1;
+            for (int k = 0; k < out.size(); k++) {
+                if (isEquityLeg(out.get(k), "BUY") && sameSecurityAndDay(sell, out.get(k))) at = k;
+            }
+            out.add(Math.min(at + 1, out.size()), sell);
+        }
+        return out;
+    }
+
+    private static boolean isEquityLeg(JsonNode t, String side) {
+        return t != null && "EQUITY".equalsIgnoreCase(textOf(t, "instrument_type")) && side.equalsIgnoreCase(textOf(t, "transaction_type"));
+    }
+
+    private static boolean sameSecurityAndDay(JsonNode a, JsonNode b) {
+        String da = textOf(a, "transaction_date"), db = textOf(b, "transaction_date");
+        if (da == null || !da.equals(db)) return false;
+        String ia = textOf(a, "isin"), ib = textOf(b, "isin");
+        if (ia != null && ib != null) return ia.equalsIgnoreCase(ib);
+        String sa = textOf(a, "symbol"), sb = textOf(b, "symbol");
+        return sa != null && sa.equalsIgnoreCase(sb);
+    }
+
+    private static String textOf(JsonNode t, String field) {
+        JsonNode n = t.get(field);
+        return n == null || n.isNull() || n.asText().isBlank() ? null : n.asText().trim();
+    }
+
+    static final String DATE_DERIVED = "date_derived";
+
+    private static final int IMPORT_ATTEMPTS = 3;
+
+    /**
+     * Books one line, trying again when the database rather than the line was the problem: a
+     * dropped connection or a failed rollback leaves nothing written, and a retry that finds the
+     * first attempt did commit is recognised as already recorded, so it cannot double-book.
+     */
+    ParsedEmailImporter.ImportOutcome importWithRetry(Long userId, User user, ParsedEmail pe, String gmailMessageId,
+                                                      String referenceText) throws Exception {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return importer.importParsedEmail(userId, user, pe, gmailMessageId, referenceText);
+            } catch (ImportRejectedException e) {
+                throw e;
+            } catch (Exception e) {
+                if (attempt >= IMPORT_ATTEMPTS || !isTransientStorageFailure(e)) throw e;
+                log.warn("Storage error booking {} (attempt {} of {}), trying again: {}", pe.getSourceDescription(),
+                    attempt, IMPORT_ATTEMPTS, firstLine(e.getMessage()));
+                try {
+                    Thread.sleep(250L * attempt);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
+        }
+    }
+
+    /** A failure of the connection or transaction itself, which says nothing about the line being saved. */
+    static boolean isTransientStorageFailure(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+            if (t instanceof org.springframework.dao.TransientDataAccessException
+                    || t instanceof org.springframework.transaction.TransactionSystemException
+                    || t instanceof org.springframework.transaction.CannotCreateTransactionException
+                    || t instanceof org.springframework.dao.DataAccessResourceFailureException
+                    || t instanceof java.sql.SQLTransientException || t instanceof java.sql.SQLRecoverableException
+                    || t instanceof org.hibernate.exception.JDBCConnectionException
+                    || t instanceof org.hibernate.TransactionException) return true;
+            String m = t.getMessage() == null ? "" : t.getMessage().toLowerCase(Locale.ROOT);
+            if (m.contains("unable to rollback") || m.contains("unable to commit") || m.contains("connection is closed")
+                    || m.contains("has been closed") || m.contains("connection reset") || m.contains("terminating connection")
+                    || m.contains("connection is not available") || m.contains("i/o error") || m.contains("broken pipe")
+                    || m.contains("could not open jpa entitymanager") || m.contains("deadlock")) return true;
+        }
+        return false;
+    }
+
+    private static String firstLine(String s) {
+        if (s == null) return "no message";
+        String line = s.strip().split("\\R", 2)[0];
+        return line.length() > 160 ? line.substring(0, 160) + "…" : line;
+    }
+
+    private static final Pattern ANY_AMOUNT = Pattern.compile(
+        "(?i)(?:rs\\.?|inr|₹)\\s?\\d|\\d[\\d,]*\\.\\d{1,2}(?!\\d)|\\b\\d{1,3}(?:,\\d{2,3})+\\b");
+
+    /** Whether the text states any money figure at all. */
+    static boolean statesAnyAmount(String text) {
+        return text != null && ANY_AMOUNT.matcher(text).find();
+    }
+
+    /**
+     * Gives a transaction the date the document itself supports when the extractor's is missing
+     * or not in the text: a dividend notice's stated payment (or record) date, or, for a
+     * single-transaction alert or a dividend payment the text clearly states, the day the email
+     * arrived. An alert is sent when the thing happens, so its arrival day is the transaction day;
+     * the node is marked so the date is not "verified" against text that never contained it.
+     */
+    void applyDateFallback(JsonNode t, boolean singleAlert, SourceDoc src, String sourceText) {
+        if (!(t instanceof com.fasterxml.jackson.databind.node.ObjectNode node)) return;
+        String evidence = json.str(t, "evidence");
+        LocalDate date = parseDate(json.str(t, "transaction_date"));
+        if (date != null && (SpanVerifier.containsDate(evidence, date) || SpanVerifier.containsDate(sourceText, date))) return;
+
+        String tt = up(json.str(t, "transaction_type"));
+        boolean dividend = "DIVIDEND".equals(tt) || "IDCW_PAYOUT".equals(tt);
+        if (dividend) {
+            Optional<LocalDate> stated = DocumentDates.dividendDate(sourceText);
+            if (stated.isPresent()) {
+                node.put("transaction_date", stated.get().toString());
+                return;
+            }
+            LocalDate received = src == null ? null : src.receivedDate();
+            if (received != null && DocumentDates.statesDividendPayment(sourceText)) {
+                node.put("transaction_date", received.toString());
+                node.put(DATE_DERIVED, true);
+            }
+            return;
+        }
+        if (singleAlert && (src == null || !src.isDocument())) {
+            LocalDate received = src == null ? null : src.receivedDate();
+            if (received != null) {
+                node.put("transaction_date", received.toString());
+                node.put(DATE_DERIVED, true);
+            }
+        }
     }
 
     private Extraction toDepositParsedEmail(JsonNode t, String instrumentType, String transactionType,
@@ -1467,7 +1870,9 @@ public class EmailLLMParserService {
         }
         BigDecimal rate = json.decimal(t, "rate");
         if (rate == null) {
-            return Extraction.review("A new deposit at " + bank + " was found but its interest rate could not be read.");
+            return Extraction.noMoneyMoved("A new deposit at " + bank + " ₹" + amount.toPlainString()
+                + " is listed without its interest rate (the statement keeps rates in a separate table) — informational; "
+                + "the deposit is created from the deposit advice, which states the rate.");
         }
         if ("FD".equals(instrumentType)) {
             return Extraction.ok(ParsedEmail.builder()
@@ -1495,6 +1900,19 @@ public class EmailLLMParserService {
             .build());
     }
 
+    static String withPlanAndOption(String name, String plan, String option) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(name.trim());
+        if (plan != null && !plan.isBlank() && !lower.contains("direct") && !lower.contains("regular")) {
+            sb.append(' ').append(plan.trim()).append(" Plan");
+        }
+        if (option != null && !option.isBlank() && !lower.contains("growth") && !lower.contains("idcw")
+                && !lower.contains("dividend")) {
+            sb.append(' ').append(option.trim());
+        }
+        return sb.toString();
+    }
+
     private ParsedEmail toMfParsedEmail(JsonNode t, String transactionType, BigDecimal amount, LocalDate date) {
         String schemeName = json.str(t, "scheme_name");
         if (schemeName == null) return null;
@@ -1502,7 +1920,46 @@ public class EmailLLMParserService {
         // Never book against a scheme name the AMFI master can't confidently confirm — a
         // fabricated or approximate scheme name would otherwise create (or contribute to) a
         // holding with no real fund behind it.
-        Optional<String> schemeCode = mfSchemeLinkService.resolveSchemeCodeByFundName(schemeName);
+        Optional<String> schemeCode = Optional.empty();
+        String heldIsin = null;
+        Optional<com.marketai.learning.InstrumentAlias> alias = READING_USER.get() == null || aliasService == null ? Optional.empty()
+            : aliasService.lookup(READING_USER.get(), com.marketai.learning.InstrumentAlias.Kind.SCHEME, schemeName, json.str(t, "folio_number"));
+        String statedIsin = json.str(t, "isin");
+        if (alias.isPresent() && statedIsin != null && alias.get().getIsin() != null
+                && !statedIsin.equalsIgnoreCase(alias.get().getIsin())) {
+            alias = Optional.empty();
+        }
+        if (alias.isPresent()) {
+            // How the person settled this spelling before. A document that states a different ISIN is read on its own.
+            schemeName = alias.get().getResolvedName() != null ? alias.get().getResolvedName() : schemeName;
+            schemeCode = Optional.of(alias.get().getResolvedCode() != null ? alias.get().getResolvedCode() : "HELD");
+            heldIsin = alias.get().getIsin();
+        }
+        if (schemeCode.isEmpty()) schemeCode = mfSchemeLinkService.resolveSchemeCodeByFundName(schemeName);
+        if (schemeCode.isEmpty()) {
+            // Registrars print the plan and option in their own fields ("SBI Aggressive Hybrid Fund",
+            // Direct, Growth); AMFI lists the scheme with both, so they are put back before matching.
+            String full = withPlanAndOption(schemeName, json.str(t, "plan_type"), json.str(t, "option_type"));
+            if (!full.equals(schemeName)) {
+                schemeCode = mfSchemeLinkService.resolveSchemeCodeByFundName(full);
+                if (schemeCode.isPresent()) schemeName = full;
+            }
+        }
+        if (schemeCode.isEmpty()) {
+            // A name that states no plan is settled by the NAV the document prints.
+            schemeCode = mfSchemeLinkService.resolveSchemeCodeByFundName(schemeName, json.decimal(t, "nav"));
+        }
+        if (schemeCode.isEmpty() && heldFunds != null && READING_USER.get() != null) {
+            // AMFI's name is only one spelling of the scheme. The user's own holdings are another:
+            // "HDFC Flexi Cap Fund DP Growth" on a bank statement is the one fund of that name held.
+            var held = heldFunds.find(READING_USER.get(), schemeName, json.str(t, "folio_number"), json.str(t, "isin"),
+                json.decimal(t, "nav"));
+            if (held.isPresent()) {
+                schemeName = held.get().holding().getName();
+                heldIsin = held.get().holding().getIsin();
+                schemeCode = Optional.ofNullable(held.get().holding().getAmfiSchemeCode()).or(() -> Optional.of("HELD"));
+            }
+        }
         if (schemeCode.isEmpty()) {
             log.info("Could not confidently resolve MF scheme name '{}' against AMFI — routing to review", schemeName);
             return null;
@@ -1538,13 +1995,13 @@ public class EmailLLMParserService {
             .tds(json.decimal(t, "tds_inr"))
             .fundName(schemeName)
             .folio(json.str(t, "folio_number"))
-            .isin(json.str(t, "isin"))
+            .isin(json.str(t, "isin") != null ? json.str(t, "isin") : heldIsin)
             .nav(json.decimal(t, "nav"))
             .units(json.decimal(t, "units"))
             .amount(amount)
             .tradeDate(date)
             .sourceDescription("AI-extracted " + (isSwitch ? tt.replace('_', ' ').toLowerCase(Locale.ROOT) : type)
-                + ": " + schemeName + " ₹" + amount)
+                + ": " + schemeName + (amount != null ? " ₹" + amount : " " + json.decimal(t, "units") + " units"))
             .build();
     }
 
@@ -1556,6 +2013,37 @@ public class EmailLLMParserService {
     /** Wording that says a credit gives back an earlier payment. */
     static final java.util.regex.Pattern REFUND_WORDING = java.util.regex.Pattern.compile(
         "(?i)(refund|revers|chargeback|charge back|returned|cancell?ation credit|credited back|money back)");
+
+    /** Wording on a bank or credit-card statement that marks a refund, cashback, waiver or credit adjustment. */
+    static final java.util.regex.Pattern CARD_CREDIT_WORDING = java.util.regex.Pattern.compile(
+        "(?i)(\\bupicc/cr\\b|\\bgpayref\\b|cash\\s*back|reward\\s*(?:credit|points|redemption)|"
+            + "surcharge\\s*(?:waiv|revers|credit)|fee\\s*(?:waiv|revers|credit)|\\bwaiver\\b|"
+            + "(?:igst|sgst|cgst|gst|tax)\\s*[-–]?\\s*revers|interest\\s*(?:revers|waiv)|"
+            + "statement\\s*credit|credit\\s*adjustment|merchant\\s*credit)");
+
+    /** A CR-marked credit line on a credit card statement (e.g. "197.00 CR" or "+ C 450.00"). */
+    private static final java.util.regex.Pattern CARD_CR_MARKER = java.util.regex.Pattern.compile(
+        "(?i)(?:\\d[\\d,]*(?:\\.\\d+)?\\s*CR\\b|\\+\\s*C\\s+\\d[\\d,]*(?:\\.\\d+)?)");
+
+    private static final java.util.regex.Pattern SALARY_WORDING = java.util.regex.Pattern.compile(
+        "(?i)\\b(salary|payroll|stipend|pension|remuneration)\\b");
+
+    private static final java.util.regex.Pattern CREDIT_CARD_METHOD = java.util.regex.Pattern.compile(
+        "(?i)credit\\s*card|\\bcc\\b|regalia|infinia|millennia|diners|amex|wealth\\s+credit|sapphiro|rubyx|coral|magnus|amazon\\s*pay\\s*icici");
+
+    /**
+     * Whether a CREDIT line labelled REFUND/REVERSAL/CASHBACK/WAIVER is genuinely a card/merchant
+     * credit rather than a mislabelled salary or income credit.
+     */
+    static boolean isSupportedCreditReversal(String paymentMethod, String evidence, String merchant) {
+        String ev = evidence == null ? "" : evidence;
+        String combined = (merchant == null ? "" : merchant + " ") + ev;
+        if (SALARY_WORDING.matcher(combined).find()) return false;
+        if (REFUND_WORDING.matcher(ev).find()) return true;
+        if (CARD_CREDIT_WORDING.matcher(combined).find()) return true;
+        return paymentMethod != null && CREDIT_CARD_METHOD.matcher(paymentMethod).find()
+            && CARD_CR_MARKER.matcher(ev).find();
+    }
 
     static final java.util.Set<String> CORPORATE_ACTIONS = java.util.Set.of("SPLIT", "BONUS", "MERGER", "DEMERGER");
 
@@ -1641,7 +2129,9 @@ public class EmailLLMParserService {
         if (Pattern.compile("(?<![A-Z0-9])" + Pattern.quote(bare) + "(?![A-Z0-9])").matcher(ev).find()) return true;
         String key = companyName(company).replaceAll("[^A-Z0-9]", "");
         if (key.length() < 4) return true;   // too short to tell anything apart
-        return ev.replaceAll("[^A-Z0-9]", "").contains(key.substring(0, Math.min(12, key.length())));
+        String prefix = key.substring(0, Math.min(12, key.length()));
+        return ev.replaceAll("[^A-Z0-9]", "").contains(prefix)
+            || com.marketai.gmail.parser.SecurityNames.squashed(evidence).contains(prefix);
     }
 
     /** The words before BUY/SELL in a contract-note row, for the review's wording. */
@@ -1703,7 +2193,7 @@ public class EmailLLMParserService {
 
     private static final java.util.regex.Pattern BROKER_CONFIRMATION_SUBJECT = java.util.regex.Pattern.compile(
         "(?i)margin statement|register of (funds|securities)|\\b(rof|ros)\\b|retention statement"
-            + "|dp transaction|holding statement|funds statement|ledger statement");
+            + "|dp transaction|holding statement|funds statement|ledger statement|demat account statement");
 
     /** A broker's document that only confirms: never a contract note. */
     static boolean isBrokerConfirmationDocument(String domain, String subject) {
@@ -1724,12 +2214,22 @@ public class EmailLLMParserService {
         if (com.marketai.document.classify.IssuerDomainRegistry.brokerFor(domain).isEmpty()) return false;
         String instrument = t.path("instrument_type").asText("").toUpperCase(Locale.ROOT);
         String type = t.path("transaction_type").asText("").toUpperCase(Locale.ROOT);
-        return (instrument.isEmpty() || instrument.equals("BANK") || instrument.equals("UPI"))
-            && (type.equals("DEBIT") || type.equals("CREDIT"));
+        if ((instrument.isEmpty() || instrument.equals("BANK") || instrument.equals("UPI"))
+                && (type.equals("DEBIT") || type.equals("CREDIT"))) {
+            return true;
+        }
+        // m.Stock's "Fund Transfer" mail names an amount and a status and nothing else: read as a
+        // share purchase it has no ticker, quantity or price. A line with none of a trade's own
+        // fields is cash moving in the trading account, whatever the model called it.
+        boolean noTradeFields = textOf(t, "symbol") == null && textOf(t, "isin") == null
+            && !t.hasNonNull("quantity") && !t.hasNonNull("price") && !t.hasNonNull("units")
+            && textOf(t, "scheme_name") == null;
+        return noTradeFields && (instrument.isEmpty() || instrument.equals("EQUITY"))
+            && (type.equals("BUY") || type.equals("SELL") || type.equals("DEBIT") || type.equals("CREDIT"));
     }
 
     static final String INVESTMENT_MONEY_REASON = "Money paid to or received from a broker or fund house — "
-        + "booked from the contract note or fund confirmation, so it is not counted as spending or income.";
+        + "awaiting the matching contract note, fund confirmation or mandate attribution, so it is not counted as spending or income.";
 
     // Credits that are money you already had moving around, not income. Matched against the
     // transaction's own line only.
@@ -1747,6 +2247,36 @@ public class EmailLLMParserService {
         {"own account", "A transfer between your own accounts — not income."},
     };
 
+    /** Government / Income Tax Department refund (excess TDS/advance tax returned — neither taxable income nor a merchant refund). */
+    private static final Pattern TAX_REFUND_WORDING = Pattern.compile(
+        "(?i)\\b(?:itd\\s*tax\\s*refund|income\\s*tax\\s*refund|itd\\s*refund|cbdt|sbin0000tbu)\\b");
+
+    static boolean isTaxRefund(String text) {
+        return text != null && TAX_REFUND_WORDING.matcher(text).find();
+    }
+
+    /** "Please collect Rs. 1910.36 from agent": the refund is handed over in person, not credited anywhere. */
+    static final Pattern COLLECT_FROM_AGENT = Pattern.compile(
+        "(?i)\\bcollect\\b[^\\n]{0,60}\\bfrom\\s+(the\\s+|your\\s+)?agent\\b");
+
+    static final String CARD_PAYMENT_REASON = "A credit card bill payment received on the card — a transfer, not income.";
+
+    /**
+     * A credit on a card statement that is the bill being paid. Only when the line itself is about
+     * a card payment, so a "payment received" from a client on a bank statement still gets asked.
+     */
+    static boolean isCardBillPaymentCredit(String lowerLine) {
+        return lowerLine.contains("thank you for your payment")
+            || (lowerLine.contains("upicc/cr")
+                && !lowerLine.contains("refund")
+                && !lowerLine.contains("cashback")
+                && !lowerLine.contains("waiver")
+                && !lowerLine.contains("reversal"))
+            || lowerLine.contains("cc payment")
+            || (lowerLine.contains("payment received") && (lowerLine.contains("card") || lowerLine.contains("bbps")
+                || lowerLine.contains("bill payment") || lowerLine.contains("thank you")));
+    }
+
     private Extraction toBankOrUpiParsedEmail(JsonNode t, String transactionType, BigDecimal amount,
                                               LocalDate date, String evidence) {
         String merchant = json.str(t, "merchant");
@@ -1763,6 +2293,10 @@ public class EmailLLMParserService {
         // statement whichever category's keyword happened to appear first anywhere in it.
         String lineText = (merchant != null ? merchant + " " : "") + evidence;
 
+        if ("CREDIT".equals(transactionType) && evidence != null && COLLECT_FROM_AGENT.matcher(evidence).find()) {
+            return Extraction.noMoneyMoved("A cancelled ticket whose refund of ₹" + amount.toPlainString()
+                + " is collected from the booking agent — no credit reaches your account, so nothing is booked.");
+        }
         if ("CREDIT".equals(transactionType)) {
             String lower = lineText.toLowerCase(Locale.ROOT);
             if (lower.contains("opening balance")) {
@@ -1772,8 +2306,42 @@ public class EmailLLMParserService {
                 // Sale or redemption proceeds: the contract note or fund confirmation books them.
                 return Extraction.noMoneyMoved(INVESTMENT_MONEY_REASON);
             }
+            if (isCardBillPaymentCredit(lower)) {
+                return Extraction.noMoneyMoved(CARD_PAYMENT_REASON + " (₹" + amount.toPlainString() + ")");
+            }
+            if (isTaxRefund(lineText)) {
+                return Extraction.noMoneyMoved("An income tax refund (₹" + amount.toPlainString()
+                    + ") — return of excess tax paid, not new taxable income.");
+            }
+            if (paymentMethod != null && CREDIT_CARD_METHOD.matcher(paymentMethod).find()
+                    && !SALARY_WORDING.matcher(lineText).find()
+                    && (CARD_CREDIT_WORDING.matcher(lineText).find() || REFUND_WORDING.matcher(lineText).find())) {
+                return Extraction.ok(ParsedEmail.builder()
+                    .type(ParsedEmail.Type.REFUND)
+                    .merchant(merchant != null ? merchant : SpendCategorizer.extractMerchant(evidence))
+                    .paymentMethod(paymentMethod)
+                    .amount(amount)
+                    .tradeDate(date)
+                    .tradeReference(utr)
+                    .sourceDescription("AI-extracted card credit: ₹" + amount
+                        + (merchant != null ? " from " + merchant : ""))
+                    .build());
+            }
+            if (lower.contains("refund")) {
+                return Extraction.ok(ParsedEmail.builder()
+                    .type(ParsedEmail.Type.REFUND)
+                    .merchant(merchant != null ? merchant : SpendCategorizer.extractMerchant(evidence))
+                    .paymentMethod(paymentMethod)
+                    .amount(amount)
+                    .tradeDate(date)
+                    .tradeReference(utr)
+                    .sourceDescription("AI-extracted refund: ₹" + amount
+                        + (merchant != null ? " from " + merchant : ""))
+                    .build());
+            }
             for (String[] rule : NON_INCOME_CREDITS) {
-                if (lower.contains(rule[0])) return Extraction.review(rule[1] + " (₹" + amount.toPlainString() + ")");
+                if (!lower.contains(rule[0])) continue;
+                return Extraction.review(rule[1] + " (₹" + amount.toPlainString() + ")");
             }
             return Extraction.ok(ParsedEmail.builder()
                 .type(ParsedEmail.Type.INCOME)
@@ -1807,8 +2375,16 @@ public class EmailLLMParserService {
             // spend inflated the month's expenses, so the user is asked instead.
             if (category == ExpenseCategory.UNCATEGORIZED
                     && (resolvedMerchant == null || resolvedMerchant.isBlank())) {
-                return Extraction.review("A debit of ₹" + amount.toPlainString()
-                    + " with no readable payee — confirm whether it is spending, a transfer or an investment.");
+                return Extraction.ok(ParsedEmail.builder()
+                    .type(ParsedEmail.Type.EXPENSE)
+                    .category(category.getLabel())
+                    .merchant("Payee not stated")
+                    .paymentMethod(paymentMethod)
+                    .amount(amount)
+                    .tradeDate(date)
+                    .needsCategory(true)
+                    .sourceDescription("AI-extracted debit: ₹" + amount + " (the bank gave no payee)")
+                    .build());
             }
             return Extraction.ok(ParsedEmail.builder()
                 .type(ParsedEmail.Type.EXPENSE)
@@ -1832,16 +2408,26 @@ public class EmailLLMParserService {
         boolean credit = "CREDIT".equals(direction);
         boolean debit = "DEBIT".equals(direction);
         switch (subType) {
-            case "REFUND", "REVERSAL" -> {
+            case "REFUND", "REVERSAL", "CASHBACK", "REWARD", "WAIVER" -> {
                 if (!credit) return null;
+                if (evidence != null && COLLECT_FROM_AGENT.matcher(evidence).find()) {
+                    return Extraction.noMoneyMoved("A cancelled ticket whose refund of ₹" + amount.toPlainString()
+                        + " is collected from the booking agent — no credit reaches your account, so nothing is booked.");
+                }
+                String line = ((merchant == null ? "" : merchant + " ") + evidence).toLowerCase(Locale.ROOT);
+                if (isCardBillPaymentCredit(line)) {
+                    return Extraction.noMoneyMoved(CARD_PAYMENT_REASON + " (₹" + amount.toPlainString() + ")");
+                }
                 // A refund reduces an earlier purchase instead of counting as income, so the
-                // label must come from the line itself: a model calling a salary credit a
-                // "refund" would otherwise quietly remove it from income.
-                if (!REFUND_WORDING.matcher(evidence).find()) {
+                // label must come from the line itself (or from a CR-marked credit card statement
+                // line): a model calling a bank salary credit a "refund" would otherwise quietly
+                // remove it from income.
+                if (!isSupportedCreditReversal(paymentMethod, evidence, merchant)) {
                     return Extraction.review("The extractor called this ₹" + amount.toPlainString() + " credit a "
                         + subType.toLowerCase(Locale.ROOT) + ", but the line it quoted does not say so — confirm what it is.");
                 }
-                // Linked by the importer to the purchase it reverses, reducing that spend.
+                // Linked by the importer to the purchase it reverses, reducing that spend (or booked
+                // directly as a fee/tax reversal or credit-card statement credit when applicable).
                 return Extraction.ok(ParsedEmail.builder()
                     .type(ParsedEmail.Type.REFUND)
                     .merchant(merchant != null ? merchant : SpendCategorizer.extractMerchant(evidence))
@@ -1912,6 +2498,9 @@ public class EmailLLMParserService {
             }
             case "OWN_TRANSFER" -> {
                 if (!credit && !debit) return null;
+                if (credit && isCardBillPaymentCredit(((merchant == null ? "" : merchant + " ") + evidence).toLowerCase(Locale.ROOT))) {
+                    return Extraction.noMoneyMoved(CARD_PAYMENT_REASON + " (₹" + amount.toPlainString() + ")");
+                }
                 return Extraction.ok(ParsedEmail.builder()
                     .type(ParsedEmail.Type.OWN_TRANSFER)
                     .incoming(credit)
@@ -1942,6 +2531,13 @@ public class EmailLLMParserService {
      * last resort, for the live search to resolve.
      */
     private String resolveSymbol(String candidate, String isin) {
+        if (candidate != null && !candidate.isBlank() && aliasService != null && READING_USER.get() != null) {
+            Optional<com.marketai.learning.InstrumentAlias> alias = aliasService.lookup(READING_USER.get(),
+                com.marketai.learning.InstrumentAlias.Kind.EQUITY, candidate, null);
+            if (alias.isPresent() && alias.get().getResolvedCode() != null && !hasConflictingIsin(alias.get().getResolvedCode(), isin)) {
+                return alias.get().getResolvedCode();
+            }
+        }
         if (candidate != null && !candidate.isBlank()) {
             String upper = candidate.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9&-]", "");
             if (!upper.isEmpty()) {
@@ -1951,17 +2547,85 @@ public class EmailLLMParserService {
                 }
                 if (hits.size() == 1) return hits.get(0).getSymbol();
             }
+            // A one-word company ("BSE LIMITED" → "BSE") is a name too, but is only taken when the
+            // stock master's own name or ticker is that word exactly — never on a partial hit.
             String name = companyName(candidate);
             if (name.contains(" ")) {
                 String byName = pickByName(searchStocks(name), name);
                 if (byName != null) return byName;
+            } else if (name.length() >= 2) {
+                String single = exactSingleWord(searchStocks(name), name);
+                if (single != null) return single;
             }
+            String abbreviated = byAbbreviatedTicker(name);
+            if (abbreviated != null && !hasConflictingIsin(abbreviated, isin)) return abbreviated;
         }
-        if (isin != null && ISIN.matcher(isin.trim().toUpperCase(Locale.ROOT)).matches()) {
-            List<Stock> hits = searchStocks(isin.trim().toUpperCase(Locale.ROOT));
+        String stated = isin == null ? null : isin.trim().toUpperCase(Locale.ROOT);
+        if (stated != null && ISIN.matcher(stated).matches()) {
+            // The ISIN names exactly one security. A contract note prints a company's name cut off
+            // or in an old form ("ATHER ENERGY LIMITED", "GMR INFRASTR"), but the position the
+            // user already holds carries its ISIN, which is the surest way to the ticker.
+            String held = heldSymbolForIsin(stated);
+            if (held != null) return held;
+            List<Stock> hits = searchStocks(stated);
             if (hits.size() == 1) return hits.get(0).getSymbol();
         }
         return null;
+    }
+
+    /**
+     * A ticker that is the company's name with some letters dropped ("PACEDIGITK" for "Pace Digitek
+     * Limited"): the ticker must be at least six characters, start like the name, and be a
+     * subsequence of it, and exactly one listed stock found by the name's first word may qualify.
+     */
+    private String byAbbreviatedTicker(String name) {
+        String squashed = name == null ? "" : name.replaceAll("[^A-Z0-9]", "");
+        String firstWord = name == null || name.isBlank() ? "" : name.trim().split("\\s+")[0];
+        if (squashed.length() < 8 || firstWord.length() < 4) return null;
+        List<Stock> fits = new ArrayList<>();
+        for (Stock s : searchStocks(firstWord)) {
+            String sym = s.getSymbol() == null ? "" : s.getSymbol().toUpperCase(Locale.ROOT).replaceAll("\\.(NS|BO)$", "");
+            if (sym.length() >= 6 && sym.length() < squashed.length() && sym.regionMatches(0, squashed, 0, 4)
+                    && isSubsequence(sym, squashed)) fits.add(s);
+        }
+        return fits.size() == 1 ? fits.get(0).getSymbol() : null;
+    }
+
+    private static boolean isSubsequence(String small, String large) {
+        int at = 0;
+        for (int i = 0; i < large.length() && at < small.length(); i++) if (large.charAt(i) == small.charAt(at)) at++;
+        return at == small.length();
+    }
+
+    /** Whether the holdings already tie this ISIN to a different ticker than the one a name suggested. */
+    private boolean hasConflictingIsin(String symbol, String isin) {
+        String stated = isin == null ? null : isin.trim().toUpperCase(Locale.ROOT);
+        if (stated == null || !ISIN.matcher(stated).matches()) return false;
+        String held = heldSymbolForIsin(stated);
+        return held != null && !held.replaceAll("\\.(NS|BO)$", "").equalsIgnoreCase(symbol.replaceAll("\\.(NS|BO)$", ""));
+    }
+
+    /** The one ticker holdings carry for this ISIN (".NS"/".BO" variants of it count as one), else null. */
+    private String heldSymbolForIsin(String isin) {
+        if (holdingRepository == null) return null;
+        try {
+            java.util.Map<String, String> byBare = new java.util.LinkedHashMap<>();
+            for (String sym : holdingRepository.findEquitySymbolsByIsin(isin)) {
+                if (sym == null || sym.isBlank()) continue;
+                byBare.putIfAbsent(sym.toUpperCase(Locale.ROOT).replaceAll("\\.(NS|BO)$", ""), sym);
+            }
+            return byBare.size() == 1 ? byBare.values().iterator().next() : null;
+        } catch (RuntimeException e) {
+            log.debug("Holding lookup by ISIN {} failed: {}", isin, e.getMessage());
+            return null;
+        }
+    }
+
+    private static String exactSingleWord(List<Stock> hits, String word) {
+        List<Stock> exact = hits.stream()
+            .filter(s -> word.equalsIgnoreCase(s.getSymbol()) || (s.getName() != null && companyName(s.getName()).equals(word)))
+            .toList();
+        return exact.size() == 1 ? exact.get(0).getSymbol() : null;
     }
 
     private static final Pattern ISIN = Pattern.compile("IN[A-Z0-9]{9}[0-9]");
@@ -1972,7 +2636,9 @@ public class EmailLLMParserService {
     /** "Hero MotoCorp Limite" → "HERO MOTOCORP": upper-cased, punctuation dropped, suffix removed. */
     static String companyName(String raw) {
         String s = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9& ]", " ").replaceAll("\\s+", " ").trim();
-        return CORPORATE_SUFFIX.matcher(s).replaceAll("").trim();
+        String stripped = CORPORATE_SUFFIX.matcher(s).replaceAll("").trim();
+        String canonical = com.marketai.gmail.parser.SecurityNames.canonical(stripped);
+        return canonical.isEmpty() ? stripped : canonical;
     }
 
     /** The one hit whose name is, or starts with, the given company name — else none. */
@@ -2033,8 +2699,29 @@ public class EmailLLMParserService {
     static boolean isDepositoryMovementNotice(String domain, String subject) {
         if (domain == null || subject == null) return false;
         String d = domain.toLowerCase(Locale.ROOT);
-        return (d.equals("cdslindia.co.in") || d.endsWith(".cdslindia.co.in") || d.equals("cdslindia.com") || d.endsWith(".cdslindia.com"))
-            && subject.toLowerCase(Locale.ROOT).contains("transactions in your demat account");
+        String s = subject.toLowerCase(Locale.ROOT);
+        // Full monthly NSDL/CDSL Consolidated Account Statements carry holdings/MF summaries and
+        // must still flow through CAS parsing — never suppress them as movement-only alerts.
+        if (s.contains("consolidated account statement") || s.matches(".*\\be?-?cas\\b.*")) {
+            return false;
+        }
+        boolean isCdsl = d.equals("cdslindia.co.in") || d.endsWith(".cdslindia.co.in")
+            || d.equals("cdslindia.com") || d.endsWith(".cdslindia.com");
+        if (isCdsl) {
+            return s.contains("transactions in your demat account")
+                || s.contains("statement of transactions")
+                || (s.contains("demat") && (s.contains("transaction") || s.contains("debit") || s.contains("credit") || s.contains("alert")));
+        }
+        boolean isNsdl = d.equals("nsdl.co.in") || d.endsWith(".nsdl.co.in")
+            || d.equals("nsdl.com") || d.endsWith(".nsdl.com");
+        if (isNsdl) {
+            return (s.contains("demat") && (s.contains("transaction") || s.contains("debit") || s.contains("credit")
+                    || s.contains("movement") || s.contains("alert")))
+                || s.contains("statement of transactions")
+                || s.contains("nsdl sms alert")
+                || s.contains("speed-e");
+        }
+        return false;
     }
 
     static boolean isExchangeTradeAlert(String domain, String subject) {

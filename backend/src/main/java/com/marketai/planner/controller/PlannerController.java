@@ -3,6 +3,7 @@ package com.marketai.planner.controller;
 import com.marketai.auth.entity.User;
 import com.marketai.planner.dto.PlannerDtos.*;
 import com.marketai.planner.service.PlannerService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,13 +26,13 @@ public class PlannerController {
     }
 
     @PostMapping("/categories")
-    public ResponseEntity<CategoryResponse> addCategory(@AuthenticationPrincipal User user, @RequestBody CategoryRequest req) {
+    public ResponseEntity<CategoryResponse> addCategory(@AuthenticationPrincipal User user, @Valid @RequestBody CategoryRequest req) {
         return ResponseEntity.status(HttpStatus.CREATED).body(plannerService.addCategory(user.getId(), req));
     }
 
     @PutMapping("/categories/{id}")
     public ResponseEntity<CategoryResponse> updateCategory(@AuthenticationPrincipal User user, @PathVariable Long id,
-                                                            @RequestBody CategoryRequest req) {
+                                                            @Valid @RequestBody CategoryRequest req) {
         return ResponseEntity.ok(plannerService.updateCategory(user.getId(), id, req));
     }
 
@@ -47,7 +48,7 @@ public class PlannerController {
     }
 
     @PutMapping("/settings")
-    public ResponseEntity<SettingsResponse> updateSettings(@AuthenticationPrincipal User user, @RequestBody SettingsRequest req) {
+    public ResponseEntity<SettingsResponse> updateSettings(@AuthenticationPrincipal User user, @Valid @RequestBody SettingsRequest req) {
         return ResponseEntity.ok(plannerService.updateSettings(user.getId(), req));
     }
 
@@ -75,7 +76,7 @@ public class PlannerController {
     public ResponseEntity<ReflectionResponse> updateReflection(@AuthenticationPrincipal User user,
                                                                 @RequestParam Integer year,
                                                                 @RequestParam Integer month,
-                                                                @RequestBody ReflectionRequest req) {
+                                                                @Valid @RequestBody ReflectionRequest req) {
         return ResponseEntity.ok(plannerService.updateReflection(user.getId(), year, month, req));
     }
 }

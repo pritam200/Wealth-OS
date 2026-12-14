@@ -63,6 +63,44 @@ public class PortfolioContextService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.dataplatform.service.DataQualityService dataQualityService;
 
+    /** Optional: MF redemption proceeds receivable while bank settlement is in transit. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.redemption.repository.MfRedemptionRepository mfRedemptionRepository;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.transaction.PlatformTransactionManager txManager;
+
+    void setMfRedemptionRepository(com.marketai.redemption.repository.MfRedemptionRepository repo) {
+        this.mfRedemptionRepository = repo;
+    }
+
+    /**
+     * Runs an optional read in an isolated {@code REQUIRES_NEW} read-only transaction when not inside
+     * an outer uncommitted write transaction, so a single failing query (e.g. missing column or transient
+     * DB error) rolls back only itself and never aborts or poisons the outer transaction.
+     */
+    private <T> T isolatedRead(java.util.function.Supplier<T> query, T fallback, String label, Long userId,
+                               java.util.function.Consumer<Exception> onError) {
+        try {
+            boolean inWriteTx = org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                && !org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly();
+            T result;
+            if (txManager != null && !inWriteTx) {
+                var tt = new org.springframework.transaction.support.TransactionTemplate(txManager);
+                tt.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+                tt.setReadOnly(true);
+                result = tt.execute(status -> query.get());
+            } else {
+                result = query.get();
+            }
+            return result != null ? result : fallback;
+        } catch (Exception e) {
+            log.warn("{} unavailable for user {}: {}", label, userId, e.getMessage());
+            if (onError != null) onError.accept(e);
+            return fallback;
+        }
+    }
+
     /** The holding's XIRR from its own ledger — the same figure the portfolio screens show. */
     @Transactional(readOnly = true)
     public BigDecimal holdingXirr(Holding h) {
@@ -130,13 +168,12 @@ public class PortfolioContextService {
             }
         }
 
-        TrackingSummaryResponse t = null;
-        try {
-            t = trackingService.getSummary(userId);
-        } catch (Exception e) {
-            log.warn("Tracking summary unavailable for user {}: {}", userId, e.getMessage());
-            gaps.add("Fixed deposits, RDs, EPF and other assets could not be loaded — asset-allocation percentages below cover only stocks and mutual funds.");
-        }
+        TrackingSummaryResponse t = isolatedRead(
+            () -> trackingService.getSummary(userId),
+            null,
+            "Tracking summary",
+            userId,
+            e -> gaps.add("Fixed deposits, RDs, EPF and other assets could not be loaded — asset-allocation percentages below cover only stocks and mutual funds."));
 
         BigDecimal fd    = t != null ? firstNonNull(t.getTotalFdCurrentValue(), t.getTotalFdPrincipal()) : BigDecimal.ZERO;
         BigDecimal rd    = t != null ? nz(t.getTotalRdCurrentValue()) : BigDecimal.ZERO;
@@ -147,25 +184,46 @@ public class PortfolioContextService {
         // Cash is part of total assets. Without it an internal transfer (bank -> MF) raised
         // net worth by the full amount transferred, because the destination asset grew while
         // the funding side was invisible.
-        BigDecimal cash = nz(cashAccountRepository.sumBalanceByUser(userId));
+        BigDecimal cash = nz(isolatedRead(
+            () -> cashAccountRepository.sumBalanceByUser(userId),
+            BigDecimal.ZERO,
+            "Cash balance",
+            userId,
+            e -> gaps.add("Cash account balances could not be loaded, so cash is not included in total assets.")));
 
         // Credit-card balances are debt exactly as a loan is. Leaving them out overstated net
         // worth by whatever was on the cards, and made paying a card bill look like a loss.
         BigDecimal cardDues = BigDecimal.ZERO;
-        try {
-            var dues = cardReconciliationService.outstandingDues(userId);
+        var dues = isolatedRead(
+            () -> cardReconciliationService.outstandingDues(userId),
+            null,
+            "Card dues",
+            userId,
+            e -> gaps.add("Credit-card balances could not be loaded, so they are not deducted from net worth."));
+        if (dues != null) {
             cardDues = dues.total();
             if (dues.fromEnteredFigure() > 0) {
                 gaps.add(String.format("%d credit card%s ha%s no statement on file, so the due amount entered on %s is used.",
                     dues.fromEnteredFigure(), dues.fromEnteredFigure() == 1 ? "" : "s",
                     dues.fromEnteredFigure() == 1 ? "s" : "ve", dues.fromEnteredFigure() == 1 ? "it" : "them"));
             }
-        } catch (Exception e) {
-            log.warn("Card dues unavailable for user {}: {}", userId, e.getMessage());
-            gaps.add("Credit-card balances could not be loaded, so they are not deducted from net worth.");
         }
 
-        BigDecimal totalAssets = stocksValue.add(mfValue).add(fd).add(rd).add(epf).add(other).add(cash);
+        // Redemption proceeds receivable: units have already left the MF holding as of the AMC/RTA
+        // request date, and the bank credit is in transit. Counting the receivable keeps net worth
+        // continuous instead of dropping while the payout settles.
+        BigDecimal redemptionProceedsPending = BigDecimal.ZERO;
+        if (mfRedemptionRepository != null && userId != null) {
+            redemptionProceedsPending = nz(isolatedRead(
+                () -> mfRedemptionRepository.sumPendingProceedsByUser(userId),
+                BigDecimal.ZERO,
+                "Pending redemption proceeds",
+                userId,
+                null));
+        }
+
+        BigDecimal totalAssets = stocksValue.add(mfValue).add(fd).add(rd).add(epf).add(other)
+            .add(cash).add(redemptionProceedsPending);
         BigDecimal liabilities = loans.add(cardDues);
         BigDecimal netWorth = totalAssets.subtract(liabilities);
         BigDecimal equityValue = stocksValue.add(mfValue);
@@ -173,7 +231,7 @@ public class PortfolioContextService {
         Double equityPct = pct(equityValue, totalAssets);
         Double debtPct   = pct(fd.add(rd).add(epf), totalAssets);
         Double otherPct  = pct(other, totalAssets);
-        Double cashPct   = pct(cash, totalAssets);
+        Double cashPct   = pct(cash.add(redemptionProceedsPending), totalAssets);
 
         BigDecimal equityPnl = equityCurrent.subtract(equityInvested);
         Double equityPnlPct = equityInvested.compareTo(BigDecimal.ZERO) > 0
@@ -309,7 +367,9 @@ public class PortfolioContextService {
         return PortfolioContext.builder()
             .stocksValue(scale(stocksValue)).mfValue(scale(mfValue))
             .fdValue(scale(fd)).rdValue(scale(rd)).epfValue(scale(epf))
-            .otherAssetsValue(scale(other)).cashValue(scale(cash)).loansOutstanding(scale(loans))
+            .otherAssetsValue(scale(other)).cashValue(scale(cash))
+            .redemptionProceedsPending(scale(redemptionProceedsPending))
+            .loansOutstanding(scale(loans))
             .cardDues(scale(cardDues)).totalLiabilities(scale(liabilities))
             .totalAssets(scale(totalAssets)).netWorth(scale(netWorth))
             .equityPercent(round1(equityPct)).debtPercent(round1(debtPct)).otherPercent(round1(otherPct)).cashPercent(round1(cashPct))
@@ -331,19 +391,20 @@ public class PortfolioContextService {
     /** Declares what the canonical ledger says is unverified, so advice never treats it as confirmed. */
     private void addLedgerQualityGaps(Long userId, List<String> gaps) {
         if (dataQualityService == null) return;
-        try {
-            var h = dataQualityService.recentHealth(userId);
-            if (h.scorePercent() == null) return;   // no canonical ledger for this user: nothing to declare
-            if (!h.hasAuthoritativeSource()) {
-                gaps.add("No bank, broker or account-aggregator source is connected, so holdings and returns are built from emails and manual entries and are not verified.");
-            } else if (h.scorePercent() < 100.0) {
-                gaps.add(String.format("%.0f%% of recorded transactions are verified by an institution; the rest are unconfirmed, pending or in conflict.", h.scorePercent()));
-            }
-            if (h.missing() > 0) gaps.add(h.missing() + " transaction(s) reported by an institution were missing from your records and await review.");
-            if (h.holdingMismatches() > 0) gaps.add(h.holdingMismatches() + " holding(s) differ from the institution's reported balance, so quantities for them may be wrong.");
-        } catch (Exception e) {
-            log.debug("Ledger data quality unavailable: {}", e.getMessage());
+        var h = isolatedRead(
+            () -> dataQualityService.recentHealth(userId),
+            null,
+            "Ledger data quality",
+            userId,
+            null);
+        if (h == null || h.scorePercent() == null) return;   // no canonical ledger for this user: nothing to declare
+        if (!h.hasAuthoritativeSource()) {
+            gaps.add("No bank, broker or account-aggregator source is connected, so holdings and returns are built from emails and manual entries and are not verified.");
+        } else if (h.scorePercent() < 100.0) {
+            gaps.add(String.format("%.0f%% of recorded transactions are verified by an institution; the rest are unconfirmed, pending or in conflict.", h.scorePercent()));
         }
+        if (h.missing() > 0) gaps.add(h.missing() + " transaction(s) reported by an institution were missing from your records and await review.");
+        if (h.holdingMismatches() > 0) gaps.add(h.holdingMismatches() + " holding(s) differ from the institution's reported balance, so quantities for them may be wrong.");
     }
 
     public static boolean isMf(Holding h) {
@@ -362,16 +423,14 @@ public class PortfolioContextService {
     private Map<String, String> sectorsOf(List<Holding> stocks) {
         Set<String> symbols = new HashSet<>();
         for (Holding h : stocks) if (h.getSymbol() != null) symbols.add(h.getSymbol());
-        Map<String, String> out = new HashMap<>();
-        if (symbols.isEmpty()) return out;
-        try {
+        if (symbols.isEmpty()) return new HashMap<>();
+        return isolatedRead(() -> {
+            Map<String, String> out = new HashMap<>();
             for (Stock s : stockRepository.findBySymbolIn(symbols)) {
                 if (s.getSector() != null) out.putIfAbsent(s.getSymbol(), s.getSector());
             }
-        } catch (Exception e) {
-            log.debug("Sectors unavailable: {}", e.getMessage());
-        }
-        return out;
+            return out;
+        }, new HashMap<>(), "Stock sectors", null, null);
     }
 
     private static BigDecimal nz(BigDecimal v) { return v != null ? v : BigDecimal.ZERO; }

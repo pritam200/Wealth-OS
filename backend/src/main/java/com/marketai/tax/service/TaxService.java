@@ -34,6 +34,9 @@ public class TaxService {
     private final MfRedemptionRepository redemptionRepo;
     private final PortfolioService portfolioService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.tax.lot.LotConsumptionRepository lotConsumptionRepo;
+
     public TaxResponse summary(Long userId, Integer fyStartYearArg) {
         LocalDate today = LocalDate.now();
         int fyStart = fyStartYearArg != null ? fyStartYearArg
@@ -162,32 +165,75 @@ public class TaxService {
         for (PortfolioService.EquityDisposal e : portfolioService.realisedEquity(userId, from, to).disposals()) {
             var d = e.disposal();
             pending.add(new Pending(d.soldOn(), new CapitalGainsExportRow(e.symbol(), e.name(), e.isin(),
-                d.acquiredOn(), d.soldOn(), d.units(), d.cost().setScale(2, RoundingMode.HALF_UP),
-                d.proceeds().setScale(2, RoundingMode.HALF_UP), d.longTerm() ? "LTCG" : "STCG",
-                d.gain().setScale(2, RoundingMode.HALF_UP), BigDecimal.ZERO), d.longTerm(), d.gain()));
+                d.acquisitionDateUnknown() ? null : d.acquiredOn(), d.soldOn(), d.units(),
+                d.cost().setScale(2, RoundingMode.HALF_UP), d.proceeds().setScale(2, RoundingMode.HALF_UP),
+                d.longTerm() ? "LTCG" : "STCG", d.gain().setScale(2, RoundingMode.HALF_UP), BigDecimal.ZERO),
+                d.longTerm(), d.gain()));
         }
 
         for (MfRedemption r : redemptions) {
+            List<com.marketai.tax.lot.LotConsumption> lots = List.of();
+            if (lotConsumptionRepo != null) {
+                if (r.getId() != null) lots = lotConsumptionRepo.findByRedemptionIdOrderByIdAsc(r.getId());
+                if (lots.isEmpty() && r.getSaleTransactionId() != null) {
+                    lots = lotConsumptionRepo.findBySaleTransactionIdOrderByIdAsc(r.getSaleTransactionId());
+                }
+            }
+            if (!lots.isEmpty()) {
+                for (var c : lots) {
+                    pending.add(new Pending(c.getSoldOn(), new CapitalGainsExportRow(
+                        r.getSymbol(), r.getFundName(), r.getIsin(),
+                        c.isAcquisitionDateUnknown() ? null : c.getAcquiredOn(),
+                        c.getSoldOn(), c.getUnitsConsumed(), c.getCostBasis(), c.getSaleProceeds(),
+                        c.isLongTerm() ? "LTCG" : "STCG", c.getGain(), BigDecimal.ZERO),
+                        c.isLongTerm(), c.getGain()));
+                }
+                continue;
+            }
             LocalDate acquiredOn = r.getHoldingPeriodDays() != null
                 ? r.getRedemptionDate().minusDays(r.getHoldingPeriodDays()) : null;
-            // FIFO-booked MIXED rows become two export lines so the ITR tool sees each parcel.
+            // MIXED fallback without persisted LotConsumption rows: avoid duplicating total units
+            // or emitting null acquisition/sale values on both rows.
             if (r.getShortTermGain() != null || r.getLongTermGain() != null) {
                 BigDecimal st = r.getShortTermGain() != null ? r.getShortTermGain() : BigDecimal.ZERO;
                 BigDecimal lt = r.getLongTermGain() != null ? r.getLongTermGain() : BigDecimal.ZERO;
-                if (st.signum() != 0) {
+                boolean hasSt = st.signum() != 0;
+                boolean hasLt = lt.signum() != 0;
+                if (hasSt && hasLt) {
+                    BigDecimal totalAbs = st.abs().add(lt.abs());
+                    BigDecimal ltShare = totalAbs.signum() > 0
+                        ? lt.abs().divide(totalAbs, 6, RoundingMode.HALF_UP)
+                        : new BigDecimal("0.5");
+                    BigDecimal qty = r.getUnitsRedeemed();
+                    BigDecimal cost = r.getInvestedValueAtRedemption();
+                    BigDecimal proceeds = r.getRedeemedAmount();
+                    BigDecimal ltQty = qty != null ? qty.multiply(ltShare).setScale(4, RoundingMode.HALF_UP) : null;
+                    BigDecimal stQty = qty != null ? qty.subtract(ltQty) : null;
+                    BigDecimal ltCost = cost != null ? cost.multiply(ltShare).setScale(2, RoundingMode.HALF_UP) : null;
+                    BigDecimal stCost = cost != null ? cost.subtract(ltCost) : null;
+                    BigDecimal ltProc = proceeds != null ? proceeds.multiply(ltShare).setScale(2, RoundingMode.HALF_UP) : null;
+                    BigDecimal stProc = proceeds != null ? proceeds.subtract(ltProc) : null;
                     pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
-                        r.getSymbol(), r.getFundName(), null, acquiredOn, r.getRedemptionDate(),
-                        r.getUnitsRedeemed(), null, null, "STCG", st, BigDecimal.ZERO), false, st));
-                }
-                if (lt.signum() != 0) {
+                        r.getSymbol(), r.getFundName(), r.getIsin(), null, r.getRedemptionDate(),
+                        stQty, stCost, stProc, "STCG", st, BigDecimal.ZERO), false, st));
                     pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
-                        r.getSymbol(), r.getFundName(), null, acquiredOn, r.getRedemptionDate(),
-                        r.getUnitsRedeemed(), null, null, "LTCG", lt, BigDecimal.ZERO), true, lt));
+                        r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
+                        ltQty, ltCost, ltProc, "LTCG", lt, BigDecimal.ZERO), true, lt));
+                } else if (hasSt) {
+                    pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
+                        r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
+                        r.getUnitsRedeemed(), r.getInvestedValueAtRedemption(), r.getRedeemedAmount(),
+                        "STCG", st, BigDecimal.ZERO), false, st));
+                } else if (hasLt) {
+                    pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
+                        r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
+                        r.getUnitsRedeemed(), r.getInvestedValueAtRedemption(), r.getRedeemedAmount(),
+                        "LTCG", lt, BigDecimal.ZERO), true, lt));
                 }
             } else {
                 BigDecimal gain = r.getCapitalGain() == null ? BigDecimal.ZERO : r.getCapitalGain();
                 pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
-                    r.getSymbol(), r.getFundName(), null,
+                    r.getSymbol(), r.getFundName(), r.getIsin(),
                     acquiredOn, r.getRedemptionDate(),
                     r.getUnitsRedeemed(), r.getInvestedValueAtRedemption(), r.getRedeemedAmount(),
                     r.getGainType(), gain, BigDecimal.ZERO), "LTCG".equals(r.getGainType()), gain));

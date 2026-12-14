@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Calculator, Sparkles, AlertTriangle, Check } from 'lucide-react';
 import { cardApi } from '../../api/card';
 import type { RecommendResult } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -59,7 +59,7 @@ export function CardOptimizer() {
     <div className="card-elevated">
       <div className="flex items-center gap-2.5 mb-4">
         <div className="w-9 h-9 rounded-xl bg-brand/10 border border-brand/25 flex items-center justify-center text-brand-light shrink-0">
-          <Calculator size={17} />
+          <Calculator size={20} />
         </div>
         <div>
           <h3 className="text-base font-bold text-ink">Which card should I use?</h3>
@@ -98,13 +98,13 @@ export function CardOptimizer() {
           </button>
         ))}
         <button onClick={run} disabled={loading} className="btn-primary text-xs ml-auto">
-          {loading ? 'Working…' : <><Sparkles size={13} /> Find best card</>}
+          {loading ? 'Working…' : <><Sparkles size={16} /> Find best card</>}
         </button>
       </div>
 
       {error && (
         <div className="flex items-center gap-2 text-2xs text-bear mb-3">
-          <AlertTriangle size={12} /> {error}
+          <AlertTriangle size={16} /> {error}
         </div>
       )}
 
@@ -122,7 +122,7 @@ export function CardOptimizer() {
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">
-                  <span className="pill-bull"><Check size={11} /> Use this</span>
+                  <span className="pill-bull"><Check size={16} /> Use this</span>
                   <span className="text-ink font-semibold text-sm truncate">{best.cardName}</span>
                   {best.fromCatalog && <span className="pill-muted">Not yet added</span>}
                 </div>

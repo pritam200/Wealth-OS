@@ -28,6 +28,8 @@ public class FinancialSenderService {
     /** Every domain this user's sync reads, sorted. */
     public Set<String> domains(Long userId) {
         Set<String> out = new TreeSet<>(IssuerDomainRegistry.domains());
+        // RBI's bank-only TLD: a bank not listed individually still writes from <name>.bank.in.
+        out.add("bank.in");
         for (FinancialSender s : repo.findByUserIdOrderByCreatedAtDesc(userId)) out.add(s.getDomain());
         return out;
     }

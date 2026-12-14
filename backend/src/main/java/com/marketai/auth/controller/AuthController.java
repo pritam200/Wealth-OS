@@ -61,12 +61,12 @@ public class AuthController {
         return ResponseEntity.ok(authService.refreshToken(request));
     }
 
-    public record DeleteAccountRequest(String password) {}
+    public record DeleteAccountRequest(@jakarta.validation.constraints.NotBlank String password) {}
 
     @DeleteMapping("/account")
     @Operation(summary = "Permanently delete the signed-in account and all its data")
     public ResponseEntity<Void> deleteAccount(@AuthenticationPrincipal UserDetails userDetails,
-                                              @RequestBody DeleteAccountRequest body) {
+                                              @Valid @RequestBody DeleteAccountRequest body) {
         accountDeletion.delete(userDetails.getUsername(), body.password());
         return ResponseEntity.noContent().build();
     }

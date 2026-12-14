@@ -172,8 +172,54 @@ public class PortfolioController {
         BigDecimal price = new BigDecimal(body.get("salePrice").toString());
         java.time.LocalDate date = body.get("tradeDate") != null && !body.get("tradeDate").toString().isBlank()
             ? java.time.LocalDate.parse(body.get("tradeDate").toString()) : null;
-        portfolioService.sellHolding(portfolioId, holdingId, user.getId(), qty, price, date);
+        BigDecimal charges = body.get("charges") != null && !body.get("charges").toString().isBlank()
+            ? new BigDecimal(body.get("charges").toString()) : BigDecimal.ZERO;
+        String redemptionType = body.get("redemptionType") != null ? body.get("redemptionType").toString() : "REDEMPTION";
+        String switchGroup = body.get("switchGroup") != null ? body.get("switchGroup").toString() : null;
+        Long payoutBankAccountId = body.get("payoutBankAccountId") != null && !body.get("payoutBankAccountId").toString().isBlank()
+            ? Long.valueOf(body.get("payoutBankAccountId").toString()) : null;
+        portfolioService.sellHolding(portfolioId, holdingId, user.getId(), qty, price, date,
+            com.marketai.common.ledger.Provenance.manual(), charges, redemptionType, switchGroup, payoutBankAccountId);
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{portfolioId}/holdings/{holdingId}/transfer")
+    @Operation(summary = "Tax-neutral transfer of shares/units to another portfolio owned by the user")
+    public ResponseEntity<Holding> transferHolding(
+            @PathVariable Long portfolioId,
+            @PathVariable Long holdingId,
+            @AuthenticationPrincipal User user,
+            @RequestBody Map<String, Object> body) {
+        if (body.get("toPortfolioId") == null || body.get("quantity") == null) {
+            throw new IllegalArgumentException("toPortfolioId and quantity are required.");
+        }
+        Long toPortfolioId = Long.valueOf(body.get("toPortfolioId").toString());
+        BigDecimal qty = new BigDecimal(body.get("quantity").toString());
+        java.time.LocalDate date = body.get("transferDate") != null && !body.get("transferDate").toString().isBlank()
+            ? java.time.LocalDate.parse(body.get("transferDate").toString()) : null;
+        return ResponseEntity.ok(portfolioService.transferHolding(
+            portfolioId, toPortfolioId, holdingId, user.getId(), qty, date,
+            com.marketai.common.ledger.Provenance.manual()));
+    }
+
+    @PostMapping("/{portfolioId}/corporate-actions/demerger")
+    @Operation(summary = "Record a tax-neutral demerger with statutory cost apportionment (s.49(2C)/(2D))")
+    public ResponseEntity<PortfolioService.CorporateActionResult> recordDemerger(
+            @PathVariable Long portfolioId,
+            @AuthenticationPrincipal User user,
+            @RequestBody Map<String, Object> body) {
+        portfolioService.getPortfolioSummary(portfolioId, user.getId());
+        String symbol = body.get("symbol") != null ? body.get("symbol").toString() : null;
+        String newSymbol = body.get("newSymbol") != null ? body.get("newSymbol").toString() : null;
+        BigDecimal ratioFrom = body.get("ratioFrom") != null ? new BigDecimal(body.get("ratioFrom").toString()) : null;
+        BigDecimal ratioTo = body.get("ratioTo") != null ? new BigDecimal(body.get("ratioTo").toString()) : null;
+        BigDecimal costShare = body.get("costApportionmentShare") != null
+            ? new BigDecimal(body.get("costApportionmentShare").toString()) : null;
+        java.time.LocalDate effectiveDate = body.get("effectiveDate") != null && !body.get("effectiveDate").toString().isBlank()
+            ? java.time.LocalDate.parse(body.get("effectiveDate").toString()) : null;
+        return ResponseEntity.ok(portfolioService.recordDemerger(
+            portfolioId, symbol, newSymbol, ratioFrom, ratioTo, costShare, effectiveDate,
+            com.marketai.common.ledger.Provenance.manual()));
     }
 
     @GetMapping("/{portfolioId}/holdings/{holdingId}/transactions")

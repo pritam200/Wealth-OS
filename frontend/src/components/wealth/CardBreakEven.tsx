@@ -1,48 +1,10 @@
 import { TrendingUp } from 'lucide-react';
 import type { CardResponse } from '../../api/card';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
+import { cardVerdict } from '../../utils/cardVerdict';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
-
-export type CardVerdict = 'KEEP' | 'REPLACE' | 'CONSIDER';
-
-/**
- * Fee viability: Annual spend → Rewards → Net value → Break-even.
- *
- * Break-even is the annual spend at which rewards cancel the annual fee, using the card's own
- * best reward rate. A fee-free card has no break-even at all, which is stated rather than
- * shown as an empty bar.
- */
-export function cardVerdict(card: CardResponse, assumedAnnualSpend: number): {
-  verdict: CardVerdict; bestRate: number; breakEvenSpend: number | null;
-  rewardsAtSpend: number; netValue: number; progress: number;
-} {
-  const rates = Object.values(card.rewardRates ?? {});
-  const bestRate = rates.length > 0 ? Math.max(...rates) : 0;
-  const fee = card.annualFee ?? 0;
-
-  const breakEvenSpend = fee > 0 && bestRate > 0 ? (fee / (bestRate / 100)) : null;
-  const rewardsAtSpend = assumedAnnualSpend * (bestRate / 100);
-  const netValue = rewardsAtSpend - fee;
-
-  // How far the assumed spend gets toward covering the fee.
-  const progress = breakEvenSpend == null ? 100
-    : Math.min((assumedAnnualSpend / breakEvenSpend) * 100, 100);
-
-  let verdict: CardVerdict;
-  if (fee === 0) {
-    verdict = 'KEEP';                       // nothing to justify
-  } else if (netValue > 0) {
-    verdict = 'KEEP';
-  } else if (bestRate === 0) {
-    verdict = 'REPLACE';                    // paying a fee for no earn rate
-  } else {
-    verdict = 'CONSIDER';                   // fee not yet covered at this spend level
-  }
-
-  return { verdict, bestRate, breakEvenSpend, rewardsAtSpend, netValue, progress };
-}
 
 export function CardBreakEven({ card, assumedAnnualSpend }: {
   card: CardResponse; assumedAnnualSpend: number;
@@ -67,7 +29,7 @@ export function CardBreakEven({ card, assumedAnnualSpend }: {
     <div>
       <div className="flex items-center justify-between mb-2">
         <span className="stat-label flex items-center gap-1.5">
-          <TrendingUp size={11} /> Fee viability
+          <TrendingUp size={16} /> Fee viability
         </span>
         <span className={pill}>{label}</span>
       </div>

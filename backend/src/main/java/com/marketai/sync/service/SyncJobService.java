@@ -36,15 +36,29 @@ public class SyncJobService {
      */
     @Transactional
     public SyncJob enqueue(User user, SyncJobType type, SyncTrigger trigger, String parameters) {
+        return enqueueWithDelay(user, type, trigger, parameters, java.time.Duration.ZERO, 3);
+    }
+
+    /**
+     * Queues a job with an optional delay and retry budget unless an equivalent one is already active.
+     */
+    @Transactional
+    public SyncJob enqueueWithDelay(User user, SyncJobType type, SyncTrigger trigger, String parameters,
+                                    java.time.Duration delay, int maxAttempts) {
         if (repo.existsByUser_IdAndTypeAndStatusIn(user.getId(), type, ACTIVE)) {
             log.debug("Sync job {} already active for user {} — not queueing a duplicate", type, user.getId());
             return repo.findFirstByUser_IdOrderByCreatedAtDesc(user.getId()).orElse(null);
         }
+        LocalDateTime nextRetryAt = (delay != null && !delay.isZero() && !delay.isNegative())
+            ? LocalDateTime.now().plus(delay) : null;
         SyncJob job = repo.save(SyncJob.builder()
             .user(user).type(type).trigger(trigger).parameters(parameters)
             .status(SyncJobStatus.QUEUED)
+            .maxAttempts(Math.max(1, maxAttempts))
+            .nextRetryAt(nextRetryAt)
             .build());
-        log.info("Queued sync job {} ({} / {}) for user {}", job.getId(), type, trigger, user.getId());
+        log.info("Queued sync job {} ({} / {}) for user {}{}", job.getId(), type, trigger, user.getId(),
+            nextRetryAt != null ? " (scheduled at " + nextRetryAt + ")" : "");
         return job;
     }
 
@@ -70,14 +84,15 @@ public class SyncJobService {
             if (itemsProcessed != null) job.setItemsProcessed(itemsProcessed);
             job.setFinishedAt(LocalDateTime.now());
             job.setLastError(null);
+            job.setNextRetryAt(null);
             repo.save(job);
         });
     }
 
     /**
-     * Records a failure. Requeues while retries remain, because most failures here are
-     * transient (token refresh, Gmail 5xx, a slow model call) and a permanent FAILED would
-     * silently drop that mailbox window.
+     * Records a failure. Requeues with exponential backoff while retries remain, because most
+     * failures here are transient (token refresh, Gmail 5xx, a slow model call) and an immediate
+     * retry would burn through the attempt budget in seconds instead of letting the transient error clear.
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void fail(Long jobId, String error) {
@@ -88,15 +103,23 @@ public class SyncJobService {
             job.setClaimedBy(null);
             job.setClaimedAt(null);
             if (!retriable) {
+                job.setNextRetryAt(null);
                 job.setFinishedAt(LocalDateTime.now());
                 log.error("Sync job {} failed permanently after {} attempts: {}",
                     jobId, job.getAttempts(), error);
             } else {
-                log.warn("Sync job {} failed (attempt {}/{}), requeued: {}",
-                    jobId, job.getAttempts(), job.getMaxAttempts(), error);
+                long delaySeconds = backoffSeconds(job.getAttempts());
+                job.setNextRetryAt(LocalDateTime.now().plusSeconds(delaySeconds));
+                log.warn("Sync job {} failed (attempt {}/{}), requeued with {}s backoff: {}",
+                    jobId, job.getAttempts(), job.getMaxAttempts(), delaySeconds, error);
             }
             repo.save(job);
         });
+    }
+
+    static long backoffSeconds(int attempts) {
+        int exp = Math.min(Math.max(0, attempts - 1), 7);
+        return Math.min(3600L, 30L * (1L << exp));
     }
 
     /**
@@ -129,8 +152,8 @@ public class SyncJobService {
     }
 
     public List<SyncJob> nextQueued(int limit) {
-        return repo.findByStatusOrderByCreatedAtAsc(
-            SyncJobStatus.QUEUED, org.springframework.data.domain.PageRequest.of(0, limit));
+        return repo.findDueQueued(
+            LocalDateTime.now(), org.springframework.data.domain.PageRequest.of(0, limit));
     }
 
     public Optional<SyncJob> get(Long jobId, Long userId) {
@@ -159,6 +182,7 @@ public class SyncJobService {
                 ? SyncJobStatus.QUEUED : SyncJobStatus.FAILED);
             job.setClaimedBy(null);
             job.setClaimedAt(null);
+            job.setNextRetryAt(null);
             if (job.getStatus() == SyncJobStatus.FAILED) {
                 job.setLastError("Worker did not finish; exceeded retry budget.");
                 job.setFinishedAt(LocalDateTime.now());

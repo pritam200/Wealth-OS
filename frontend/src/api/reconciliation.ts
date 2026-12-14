@@ -133,17 +133,20 @@ export interface RebuildResult {
   summary: string;
 }
 
+export type StatementDiffStatus = 'MATCH' | 'MISSING_IN_APP' | 'MISSING_IN_STATEMENT' | 'QTY_MISMATCH';
+
 export interface StatementResetLine {
   symbol: string;
+  status: StatementDiffStatus;
   appQuantity: number;
   appInvested: number;
   statementQuantity: number;
   statementInvested: number;
-  action: 'KEEP' | 'ADJUST' | 'ADD' | 'REMOVE';
-  merged: string[];
-  laterTrades: number;
+  holdingIds: number[];
+  duplicateListings: string[];
 }
 
+/** How the portfolio differs from a broker statement. Nothing in the ledger is changed by it. */
 export interface StatementResetPreview {
   portfolioId: number;
   portfolioName: string;
@@ -151,10 +154,9 @@ export interface StatementResetPreview {
   lines: StatementResetLine[];
   appInvested: number;
   statementInvested: number;
-  holdingsBefore: number;
-  holdingsAfter: number;
-  tradesReplaced: number;
-  reviewsClosed: number;
+  matching: number;
+  differences: number;
+  duplicateListings: number;
   summary: string | null;
 }
 
@@ -185,7 +187,6 @@ export const reconciliationApi = {
     apiClient.post<RebuildResult>('/api/reconciliation/rebuild', { backupId, confirm: 'REBUILD', remove }),
   statementResetPreview: (file: File, portfolioId: number, asOf: string) =>
     apiClient.post<StatementResetPreview>('/api/reconciliation/statement-reset/preview', statementForm(file, portfolioId, asOf)),
-  statementResetApply: (file: File, portfolioId: number, asOf: string, backupId: number) =>
-    apiClient.post<StatementResetPreview>('/api/reconciliation/statement-reset/apply',
-      statementForm(file, portfolioId, asOf, { backupId: String(backupId), confirm: 'RESET' })),
+  statementResetApply: (file: File, portfolioId: number, asOf: string) =>
+    apiClient.post<StatementResetPreview>('/api/reconciliation/statement-reset/apply', statementForm(file, portfolioId, asOf)),
 };

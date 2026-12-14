@@ -29,6 +29,7 @@ public class QuoteDto {
     // null when Yahoo does not publish the field for the symbol — consumers must render
     // "unavailable" rather than substituting a default.
     private BigDecimal pb;
+    private BigDecimal dividendYield; // fraction, e.g. 0.0150 = 1.50%
     private BigDecimal roe;             // fraction, e.g. 0.184 = 18.4%
     private BigDecimal debtToEquity;    // ratio, e.g. 0.45 = 45% (Yahoo publishes a percentage; converted)
     private BigDecimal revenueGrowth;   // fraction

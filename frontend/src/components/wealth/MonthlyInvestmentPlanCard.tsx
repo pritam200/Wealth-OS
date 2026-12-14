@@ -4,7 +4,7 @@ import { investmentPlanApi, PLAN_INVESTMENT_TYPES } from '../../api/investmentPl
 import type { PlannedInvestmentResponse, PlanInvestmentType } from '../../api/investmentPlan';
 import { ledgerApi } from '../../api/ledger';
 import type { CashAccount } from '../../api/ledger';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -89,17 +89,17 @@ export function MonthlyInvestmentPlanCard() {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bull"><Target size={15} /></div>
+          <div className="icon-badge-bull"><Target size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Monthly Investment Plan</h3>
           {lines.length > 0 && <span className="badge-bull">{lines.length}</span>}
         </div>
         <div className="flex items-center gap-2">
-          <button aria-label="Previous" onClick={prevMonth} className="btn-icon"><ChevronLeft size={12} /></button>
+          <button aria-label="Previous" onClick={prevMonth} className="btn-icon"><ChevronLeft size={20} /></button>
           <span className="text-xs text-gray-400 w-28 text-center">{monthLabel}</span>
-          <button aria-label="Next" onClick={nextMonth} className="btn-icon"><ChevronRight size={12} /></button>
-          <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1 ml-1"><Plus size={11} /> Add</button>
+          <button aria-label="Next" onClick={nextMonth} className="btn-icon"><ChevronRight size={20} /></button>
+          <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1 ml-1"><Plus size={16} /> Add</button>
         </div>
       </div>
 
@@ -190,7 +190,7 @@ export function MonthlyInvestmentPlanCard() {
                         </span>
                       )}
                       {l.status === 'PLANNED' && (
-                        <button aria-label="Delete" onClick={() => del(l.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                        <button aria-label="Delete" onClick={() => del(l.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
                       )}
                     </div>
                   </div>

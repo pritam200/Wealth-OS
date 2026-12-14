@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertCircle, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSpreadsheet, Layers, Loader2, Mail, Plus, Sparkles, Trash2, TrendingUp, Upload,
+  AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSpreadsheet, Layers, Loader2, Mail, Plus, Sparkles, Trash2, TrendingUp, Upload,
 } from 'lucide-react';
 import { inboundApi, onboardingApi } from '../api/onboarding';
 import type { InboundItem, InboundView } from '../api/onboarding';
 import type { Checklist, CasSummary, Guide, SourceKind, SourceStatus, SourceView } from '../api/onboarding';
+import { useConfirm } from '../components/shared/useConfirm';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -90,8 +91,9 @@ function SourceRow({ s, onChanged, onRemoved }: { s: SourceView; onChanged: (s: 
     }
   };
 
+  const confirm = useConfirm();
   const remove = async () => {
-    if (!window.confirm(`Remove ${s.name} from the checklist? Transactions already imported are kept.`)) return;
+    if (!(await confirm({ title: `Remove ${s.name} from the checklist?`, description: 'Transactions already imported are kept.', confirmLabel: 'Remove' }))) return;
     try { await onboardingApi.removeSource(s.id); onRemoved(); } catch (e) { setMsg({ ok: false, text: errText(e, 'Could not remove it.') }); }
   };
 
@@ -106,20 +108,20 @@ function SourceRow({ s, onChanged, onRemoved }: { s: SourceView; onChanged: (s: 
         <div className="flex items-center gap-2 flex-wrap">
           {(s.kind === 'MUTUAL_FUNDS' || s.kind === 'STOCKS') && (
             <label className={`btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5 cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-              {busy ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Upload CAS (PDF)
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Upload CAS (PDF)
               <input type="file" accept=".pdf" className="hidden"
                 onChange={e => { uploadCas(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
           )}
           {s.fileImportable && (
             <label className={`btn-primary text-xs px-3 py-1.5 flex items-center gap-1.5 cursor-pointer ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
-              {busy ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />} Upload file
+              {busy ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />} Upload file
               <input type="file" accept=".csv,.txt,.xlsx,.xls" className="hidden"
                 onChange={e => { upload(e.target.files?.[0]); e.target.value = ''; }} />
             </label>
           )}
           <button className="btn-secondary text-xs px-3 py-1.5" onClick={() => setMarking(v => !v)}>I entered it by hand</button>
-          <button className="btn-icon p-1.5" onClick={remove} title="Remove from checklist"><Trash2 size={13} /></button>
+          <button className="btn-icon p-1.5" onClick={remove} title="Remove from checklist"><Trash2 size={20} /></button>
         </div>
       </div>
 
@@ -135,7 +137,7 @@ function SourceRow({ s, onChanged, onRemoved }: { s: SourceView; onChanged: (s: 
       {cas && (
         <div className="rounded-lg bg-surface-hover/60 p-3 text-xs space-y-1.5">
           <div className="text-bull flex items-center gap-1.5">
-            <CheckCircle2 size={12} /> Read {cas.schemes} {s.kind === 'STOCKS' ? 'holdings' : 'schemes'} ({cas.rows} {s.kind === 'STOCKS' ? 'records' : 'transactions'}): {cas.created} new, {cas.duplicated} already present
+            <CheckCircle2 size={16} /> Read {cas.schemes} {s.kind === 'STOCKS' ? 'holdings' : 'schemes'} ({cas.rows} {s.kind === 'STOCKS' ? 'records' : 'transactions'}): {cas.created} new, {cas.duplicated} already present
             {cas.rejected > 0 && <span className="text-bear">, {cas.rejected} rejected</span>}
             {cas.periodTo && <> · statement through {fmtDate(cas.periodTo)}</>}
           </div>
@@ -144,13 +146,13 @@ function SourceRow({ s, onChanged, onRemoved }: { s: SourceView; onChanged: (s: 
               <div key={`${h.folio}-${h.isin}`} className="flex items-center justify-between gap-2 text-2xs text-gray-400">
                 <span className="truncate">{h.scheme} <span className="text-gray-600">· folio {h.folio}</span></span>
                 <span className="font-mono shrink-0">
-                  {h.closingUnits ?? '—'} units {h.unitsReconcile ? <span className="text-bull">✓</span> : <span className="text-bear">⚠</span>}
+                  {h.closingUnits ?? '—'} units {h.unitsReconcile ? <Check size={16} aria-hidden className="inline text-bull" /> : <AlertTriangle size={16} aria-hidden className="inline text-bear" />}
                 </span>
               </div>
             ))}
           </div>
           {cas.warnings.map(w => (
-            <div key={w} className="text-2xs text-bear flex items-start gap-1.5"><AlertCircle size={12} className="mt-0.5 shrink-0" /> {w}</div>
+            <div key={w} className="text-2xs text-bear flex items-start gap-1.5"><AlertCircle size={16} className="mt-0.5 shrink-0" /> {w}</div>
           ))}
         </div>
       )}
@@ -171,7 +173,7 @@ function SourceRow({ s, onChanged, onRemoved }: { s: SourceView; onChanged: (s: 
       )}
       {msg && (
         <div className={`text-2xs flex items-start gap-1.5 ${msg.ok ? 'text-bull' : 'text-bear'}`}>
-          {msg.ok ? <CheckCircle2 size={12} className="mt-0.5 shrink-0" /> : <AlertCircle size={12} className="mt-0.5 shrink-0" />} {msg.text}
+          {msg.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertCircle size={16} className="mt-0.5 shrink-0" />} {msg.text}
         </div>
       )}
     </div>
@@ -210,14 +212,14 @@ function KindSection({ guide, sources, onAdded, onChanged, onRemoved }: {
           <p className="text-2xs text-gray-500">{guide.best}</p>
         </div>
         <button className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1" onClick={() => setShowGuide(v => !v)}>
-          How to get it {showGuide ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          How to get it {showGuide ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
       </div>
 
       {showGuide && (
         <div className="rounded-lg bg-surface-hover/60 p-3 text-xs text-gray-400 space-y-2">
           <ol className="list-decimal ml-4 space-y-1">{guide.steps.map(t => <li key={t}>{t}</li>)}</ol>
-          <p className="flex items-start gap-1.5"><Clock size={12} className="mt-0.5 shrink-0" /> {guide.ongoing}</p>
+          <p className="flex items-start gap-1.5"><Clock size={16} className="mt-0.5 shrink-0" /> {guide.ongoing}</p>
         </div>
       )}
 
@@ -236,7 +238,7 @@ function KindSection({ guide, sources, onAdded, onChanged, onRemoved }: {
         </div>
       ) : (
         <button className="btn-secondary text-xs px-3 py-1.5 flex items-center gap-1.5" onClick={() => setAdding(true)}>
-          <Plus size={12} /> Add {guide.kind === 'STOCKS' ? 'a broker' : guide.kind === 'CREDIT_CARDS' ? 'a card' : 'a bank or platform'}
+          <Plus size={16} /> Add {guide.kind === 'STOCKS' ? 'a broker' : guide.kind === 'CREDIT_CARDS' ? 'a card' : 'a bank or platform'}
         </button>
       )}
     </div>
@@ -252,6 +254,7 @@ const INBOUND_STATUS: Record<InboundItem['status'], { label: string; cls: string
 
 /** Forward a statement email to a private address and it imports itself — no Gmail needed. */
 function ForwardingInbox({ onImported }: { onImported: () => void }) {
+  const confirm = useConfirm();
   const [data, setData] = useState<InboundView | null>(null);
   const [copied, setCopied] = useState(false);
   const [pw, setPw] = useState('');
@@ -267,7 +270,7 @@ function ForwardingInbox({ onImported }: { onImported: () => void }) {
   if (!data.enabled) {
     return (
       <div className="card text-xs text-gray-500">
-        <h3 className="text-sm font-bold text-ink mb-1 flex items-center gap-2"><Mail size={14} className="text-brand-light" /> Forward statements by email</h3>
+        <h3 className="text-sm font-bold text-ink mb-1 flex items-center gap-2"><Mail size={16} className="text-brand-light" /> Forward statements by email</h3>
         Not set up on this server yet. An administrator needs to configure an inbound-mail domain (INBOUND_MAIL_DOMAIN and INBOUND_WEBHOOK_SECRET).
       </div>
     );
@@ -286,7 +289,7 @@ function ForwardingInbox({ onImported }: { onImported: () => void }) {
   return (
     <div className="card space-y-3">
       <div>
-        <h3 className="text-sm font-bold text-ink flex items-center gap-2"><Mail size={14} className="text-brand-light" /> Forward statements by email</h3>
+        <h3 className="text-sm font-bold text-ink flex items-center gap-2"><Mail size={16} className="text-brand-light" /> Forward statements by email</h3>
         <p className="text-2xs text-gray-500">
           Forward your CAS email (mutual funds from CAMS/KFintech, demat from NSDL/CDSL) to your private address and it is imported automatically.
           Even better: when you request a CAS, enter this address as a recipient too.
@@ -297,7 +300,7 @@ function ForwardingInbox({ onImported }: { onImported: () => void }) {
         <code className="text-xs bg-surface-hover px-2.5 py-1.5 rounded-lg break-all">{data.address}</code>
         <button className="btn-secondary text-xs px-3 py-1.5" onClick={copy}>{copied ? 'Copied' : 'Copy'}</button>
         <button className="btn-ghost text-2xs px-2 py-1.5"
-          onClick={() => { if (window.confirm('Make a new address? The old one stops working.')) act(() => inboundApi.rotate(), 'New address created. The old one no longer works.'); }}>
+          onClick={async () => { if (await confirm({ title: 'Make a new address?', description: 'The old one stops working.', confirmLabel: 'Make new address', tone: 'primary' })) act(() => inboundApi.rotate(), 'New address created. The old one no longer works.'); }}>
           New address
         </button>
       </div>
@@ -333,7 +336,7 @@ function ForwardingInbox({ onImported }: { onImported: () => void }) {
                     <span className="font-semibold text-ink">{i.filename ?? 'attachment'}</span>
                     <span className="text-2xs text-gray-600"> · {new Date(i.receivedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}{i.from ? ` · ${i.from}` : ''}</span>
                   </div>
-                  <button className="btn-icon p-1" title="Remove" onClick={() => act(() => inboundApi.dismiss(i.id))}><Trash2 size={12} /></button>
+                  <button className="btn-icon p-1" title="Remove" onClick={() => act(() => inboundApi.dismiss(i.id))}><Trash2 size={20} /></button>
                 </div>
                 {i.note && <div className="text-2xs text-gray-500">{i.note}</div>}
                 {i.status === 'NEEDS_PASSWORD' && (
@@ -425,25 +428,25 @@ function StartHere({ data, onDone, onShowAll, showAll }: { data: Checklist; onDo
 
       {results.map(r => (
         <div key={r.text} className={`text-2xs flex items-start gap-1.5 ${r.ok ? 'text-bull' : 'text-bear'}`}>
-          {r.ok ? <CheckCircle2 size={12} className="mt-0.5 shrink-0" /> : <AlertCircle size={12} className="mt-0.5 shrink-0" />} {r.text}
+          {r.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <AlertCircle size={16} className="mt-0.5 shrink-0" />} {r.text}
         </div>
       ))}
 
       {done.length > 0 && (
         <div className="text-2xs text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
-          {done.map(s => <span key={s.id}><CheckCircle2 size={11} className="inline text-bull mr-1" />{s.kind === 'STOCKS' ? 'Shares' : 'Mutual funds'}: data through <b className="text-ink">{fmtDate(s.syncedThrough!)}</b></span>)}
+          {done.map(s => <span key={s.id}><CheckCircle2 size={16} className="inline text-bull mr-1" />{s.kind === 'STOCKS' ? 'Shares' : 'Mutual funds'}: data through <b className="text-ink">{fmtDate(s.syncedThrough!)}</b></span>)}
         </div>
       )}
 
       <div className="rounded-xl bg-brand/10 border border-brand/25 p-3 flex items-start gap-2.5 text-xs text-gray-300">
-        <Mail size={14} className="text-brand-light mt-0.5 shrink-0" />
+        <Mail size={16} className="text-brand-light mt-0.5 shrink-0" />
         <div>
           <b className="text-ink">Check your email first.</b> Search your inbox for <b>"Consolidated Account Statement"</b>, <b>"CAS"</b>, <b>"NSDL"</b> or <b>"CDSL"</b>.
           You probably already have one. Save the PDF and drop it above, or forward the email to your private address (see "Stay up to date automatically" below).
         </div>
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-3">
+      <div className="grid gap-2.5 grid-cols-[repeat(auto-fit,minmax(15rem,1fr))]">
         {[
           { icon: Layers, title: 'Mutual funds', fmt: 'PDF', what: 'Consolidated statement (CAS), detailed type', where: 'Emailed by CAMS / KFintech, or request at', href: 'https://www.mfcentral.com', link: 'mfcentral.com' },
           { icon: TrendingUp, title: 'Shares, all brokers', fmt: 'PDF', what: 'Depository CAS. Shows what you hold, not what you paid', where: 'Emailed by NSDL / CDSL, or request at', href: 'https://www.cdslindia.com', link: 'cdslindia.com' },
@@ -451,8 +454,8 @@ function StartHere({ data, onDone, onShowAll, showAll }: { data: Checklist; onDo
         ].map(c => (
           <div key={c.title} className="rounded-xl border border-surface-border p-3 space-y-1.5 hover:border-brand/40 hover:-translate-y-0.5 transition">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-ink flex items-center gap-2"><span className="icon-badge-brand w-7 h-7"><c.icon size={14} /></span>{c.title}</span>
-              <span className="pill-neutral">{c.fmt}</span>
+              <span className="min-w-0 text-xs font-bold text-ink flex items-center gap-2"><span className="icon-badge-brand w-7 h-7 shrink-0"><c.icon size={16} /></span><span className="min-w-0">{c.title}</span></span>
+              <span className="pill-neutral shrink-0">{c.fmt}</span>
             </div>
             <p className="text-2xs text-gray-400">{c.what}</p>
             <p className="text-2xs text-gray-500">
@@ -473,7 +476,7 @@ function StartHere({ data, onDone, onShowAll, showAll }: { data: Checklist; onDo
           <div className="text-2xs text-gray-500">These have no combined statement. Add each one and import its file or enter the details.</div>
         </div>
         <button className="btn-ghost text-2xs px-2 py-1 flex items-center gap-1" onClick={onShowAll}>
-          {showAll ? 'Hide' : 'Show'} {showAll ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          {showAll ? 'Hide' : 'Show'} {showAll ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </button>
       </div>
     </div>
@@ -506,11 +509,11 @@ function Hero({ data, stale }: { data: Checklist; stale: number }) {
         </div>
       </div>
       <div className="relative min-w-0">
-        <div className="flex items-center gap-1.5 text-xs font-medium opacity-90 mb-0.5"><Sparkles size={13} /> Setup</div>
+        <div className="flex items-center gap-1.5 text-xs font-medium opacity-90 mb-0.5"><Sparkles size={16} /> Setup</div>
         <h2 className="text-lg sm:text-xl font-bold leading-tight">{headline}</h2>
         <p className="text-xs opacity-90 mt-1">{sub}</p>
         <div className="mt-2 inline-flex items-center gap-1.5 text-2xs bg-white/15 rounded-full px-2.5 py-1">
-          <Mail size={11} />
+          <Mail size={16} />
           {data.gmail.connected
             ? <>Gmail connected{data.gmail.lastSyncAt ? <> · read through {new Date(data.gmail.lastSyncAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</> : ''}</>
             : 'Gmail not connected (optional)'}
@@ -535,7 +538,7 @@ export function SetupChecklistPage() {
   if (error) {
     return (
       <div className="card text-xs text-bear flex items-center gap-2">
-        <AlertCircle size={14} /> Could not load the setup checklist.
+        <AlertCircle size={16} /> Could not load the setup checklist.
         <button className="btn-secondary text-2xs px-2 py-1" onClick={load}>Retry</button>
       </div>
     );

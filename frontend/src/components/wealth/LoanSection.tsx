@@ -3,7 +3,7 @@ import { CreditCard, Plus, Edit2, Trash2, Calendar } from 'lucide-react';
 import { trackingApi } from '../../api/tracking';
 import type { LoanRequest, LoanResponse } from '../../api/tracking';
 import { StatTile } from '../shared/StatTile';
-import { useMaskedText } from '../shared/Amount';
+import { useMaskedText } from '../../hooks/useMasked';
 
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -48,13 +48,13 @@ export function LoanSection({ onRefresh }: { onRefresh: () => void }) {
 
   return (
     <div className="card">
-      <div className="flex items-center justify-between mb-3">
+      <div className="row-split mb-3">
         <div className="flex items-center gap-2.5">
-          <div className="icon-badge-bear"><CreditCard size={15} /></div>
+          <div className="icon-badge-bear"><CreditCard size={16} /></div>
           <h3 className="font-bold text-ink text-sm">Loans &amp; EMIs</h3>
           {items.length > 0 && <span className="text-xs text-bear font-mono">{maskText(fmtINR(items.reduce((s, x) => s + x.emi, 0)))}/mo</span>}
         </div>
-        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={11} /> Add Loan</button>
+        <button onClick={() => setOpen(o => !o)} className="btn-secondary text-xs flex items-center gap-1"><Plus size={16} /> Add Loan</button>
       </div>
 
       {open && (
@@ -116,8 +116,8 @@ export function LoanSection({ onRefresh }: { onRefresh: () => void }) {
                   <div className="text-bear num text-xs">EMI {maskText(fmtINR(l.emi))}/mo</div>
                   <div className="text-gray-500 num text-2xs">Bal {maskText(fmtINR(l.outstanding))}</div>
                 </div>
-                <button onClick={() => startEdit(l)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit loan"><Edit2 size={11} /></button>
-                <button aria-label="Delete" onClick={() => del(l.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={11} /></button>
+                <button onClick={() => startEdit(l)} className="btn-icon text-gray-500 hover:text-ink p-0.5" title="Edit loan"><Edit2 size={20} /></button>
+                <button aria-label="Delete" onClick={() => del(l.id)} className="btn-icon text-gray-700 hover:text-bear p-0.5"><Trash2 size={20} /></button>
               </div>
             </div>
             {l.outstanding > 0 && l.remainingMonths > 0 && (
