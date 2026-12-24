@@ -1,0 +1,15 @@
+title = "Wealth-OS secret scanning"
+
+[extend]
+useDefault = true
+
+# Test fixtures carry deliberately fake keys (e.g. the H2 test profile's JWT secret). Real
+# credentials only ever live in git-ignored env files or the encrypted config/secrets.tar.gpg.
+[allowlist]
+description = "Fake credentials in tests and mocked e2e fixtures"
+paths = [
+  '''^backend/src/test/''',
+  '''^frontend/e2e/''',
+  '''^frontend/src/.*/__tests__/''',
+  '''^frontend/src/test/''',
+]
