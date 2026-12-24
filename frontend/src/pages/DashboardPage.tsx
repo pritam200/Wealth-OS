@@ -364,7 +364,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
   return (
     <div className="space-y-6">
       {/* ── Hero ── */}
-      <div id="dash-networth" className="scroll-mt-anchor card-hero grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center">
+      <div id="dash-networth" className="scroll-mt-anchor card-hero grid gap-6 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] items-center">
         <div>
           <div className="flex items-center justify-between gap-3 mb-3">
             <h2 className="text-base font-bold text-white">{greeting(now, userName)}</h2>
@@ -395,7 +395,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
           {!failed && wealth && <AllocationStrip wealth={wealth} masked={masked} />}
         </div>
         {!failed && wealth && (
-          <StatGrid cols={3} className="hero-rows !grid-cols-1 min-[520px]:!grid-cols-3 !gap-2 min-[520px]:!gap-3">
+          <StatGrid cols={3} className="hero-rows !grid-cols-1 min-[520px]:!grid-cols-3 lg:!grid-cols-1 !gap-2 min-[520px]:!gap-3 lg:!gap-2">
             <StatTile label="Total assets" value={fmtINR(wealth.totalAssets)} Icon={Wallet} tone="teal" />
             <StatTile label="Liabilities" value={fmtINR(wealth.totalLiabilities ?? wealth.loansOutstanding)} Icon={CreditCard} tone="rose" />
             <StatTile label="Holdings tracked" value={String(holdingCount)} Icon={TrendingUp} tone="green" sensitive={false} />

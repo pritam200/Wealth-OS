@@ -13,13 +13,13 @@ export const SOFT_LIMIT = 3;
 
 /**
  * Tabs whose content is one dense data container: they fill the viewport and only that container
- * scrolls. 'always' fills on every screen; 'lg' fills from the lg breakpoint and flows (page
- * scroll) on phones, where side-by-side columns stack.
+ * scrolls. 'always' fills on every screen; 'lg' / 'xl' fill from that breakpoint and flow (page
+ * scroll) below it, where side-by-side columns stack.
  */
-export const FILL_MODE: Readonly<Record<number, 'always' | 'lg'>> = {
+export const FILL_MODE: Readonly<Record<number, 'always' | 'lg' | 'xl'>> = {
   30: 'always', // Transactions
   14: 'always', // Dividends
-  16: 'lg',     // Action Checklist
+  16: 'xl',     // Action Checklist: three columns need more than lg minus the sidebar
   25: 'lg',     // Statements
   22: 'lg',     // Reconciliation Center
 };
@@ -27,7 +27,7 @@ export const FILL_MODE: Readonly<Record<number, 'always' | 'lg'>> = {
 /** Height classes for the element that hosts a tab, so a fill workspace has a definite height to divide. */
 export function fillClass(tabId: number): string {
   const mode = FILL_MODE[tabId];
-  return mode === 'always' ? 'h-full' : mode === 'lg' ? 'lg:h-full' : '';
+  return mode === 'always' ? 'h-full' : mode === 'lg' ? 'lg:h-full' : mode === 'xl' ? 'xl:h-full' : '';
 }
 
 export type KeepPolicy = 'pinned' | 'soft' | 'other';

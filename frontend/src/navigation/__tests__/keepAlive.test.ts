@@ -33,7 +33,8 @@ describe('keep-alive policy', () => {
 
   it('gives fill workspaces a definite height', () => {
     expect(fillClass(30)).toBe('h-full');
-    expect(fillClass(16)).toBe('lg:h-full');
+    expect(fillClass(16)).toBe('xl:h-full');
+    expect(fillClass(25)).toBe('lg:h-full');
     expect(fillClass(1)).toBe('');
   });
 });

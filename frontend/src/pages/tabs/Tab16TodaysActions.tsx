@@ -360,7 +360,7 @@ export function Tab16TodaysActions() {
   const jump = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   return (
-    <TabWorkspace fill="lg">
+    <TabWorkspace fill="xl">
       <StickyToolbar
         Icon={ListChecks}
         title="Action Checklist"
@@ -392,8 +392,8 @@ export function Tab16TodaysActions() {
       />
 
       {loading && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:flex-1 lg:min-h-0" role="status" aria-busy="true" aria-label="Loading checklist">
-          {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-40 lg:h-full rounded-card" />)}
+        <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 xl:flex-1 xl:min-h-0" role="status" aria-busy="true" aria-label="Loading checklist">
+          {[...Array(3)].map((_, i) => <Skeleton key={i} className="h-40 xl:h-full rounded-card" />)}
         </div>
       )}
 
@@ -418,8 +418,8 @@ export function Tab16TodaysActions() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:flex-1 lg:min-h-0 lg:grid-rows-[minmax(0,1fr)]">
-            <ScrollRegion label="Do today" from="lg" className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 xl:flex-1 xl:min-h-0 xl:grid-rows-[minmax(0,1fr)]">
+            <ScrollRegion label="Do today" from="xl" className="space-y-4">
               <div id="do-today" className="card scroll-mt-2">
                 <h3 className="section-title mb-0 flex items-center gap-2"><ListTodo size={16} className="text-brand-light" /> Do today</h3>
                 <p className="text-xs text-gray-500 mt-1">Mark each one when you have done it with your broker — nothing here changes your holdings by itself.</p>
@@ -454,7 +454,7 @@ export function Tab16TodaysActions() {
               </div>
             </ScrollRegion>
 
-            <ScrollRegion label="New money and holdings" from="lg" className="space-y-4">
+            <ScrollRegion label="New money and holdings" from="xl" className="space-y-4">
               <div id="new-money">
                 <div className="flex items-center gap-2 px-1 mb-2 text-xs text-gray-500"><PiggyBank size={16} className="text-brand-light" /> Want to invest new money today? Enter the amount — the split also suggests new funds you don't hold yet.</div>
                 <InvestSavingsCard />
@@ -477,7 +477,7 @@ export function Tab16TodaysActions() {
               </div>
             </ScrollRegion>
 
-            <ScrollRegion label="Portfolio snapshot" from="lg" className="space-y-4">
+            <ScrollRegion label="Portfolio snapshot" from="xl" className="space-y-4 md:col-span-2 xl:col-span-1">
               <div className="card">
                 <h3 className="section-title"><Wallet size={16} className="text-brand-light" /> Net Worth</h3>
                 <div className="stat-value-hero mb-1">{maskText(fmt(data.portfolioContext.netWorth))}</div>

@@ -71,7 +71,7 @@ export function Tab8MyWealth() {
           ledger below it, which is the record of how it got that way. */}
       <div id="wealth-liquid" className="scroll-mt-anchor">
         <SectionHeader title="Liquid Assets" description="Cash accounts and rebalancing buckets" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <CashAccountsSection />
           <ChunkRebalancingTracker />
         </div>
@@ -92,7 +92,7 @@ export function Tab8MyWealth() {
 
       <div id="wealth-fixed" className="scroll-mt-anchor">
         <SectionHeader title="Fixed Income &amp; Retirement" description="Deposits and provident fund" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <FDSection onRefresh={loadSummary} />
           <RDSection onRefresh={loadSummary} />
           <EpfSection onRefresh={loadSummary} />
@@ -101,7 +101,7 @@ export function Tab8MyWealth() {
 
       <div id="wealth-other" className="scroll-mt-anchor">
         <SectionHeader title="Other Assets &amp; Liabilities" description="Property, loans and insurance" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
           <OtherAssetsSection onRefresh={loadSummary} />
           <LoanSection onRefresh={loadSummary} />
           <InsuranceSection onRefresh={loadSummary} />

@@ -21,19 +21,20 @@ import { useFocusTrap } from '../../hooks/useFocusTrap';
 export interface TabWorkspaceProps extends HTMLAttributes<HTMLDivElement> {
   /**
    * Fill the viewport so only ScrollRegion children scroll: `true`/'always' on every screen, 'lg'
-   * from the lg breakpoint only (phones flow and <main> scrolls). Without it the page flows.
+   * or 'xl' from that breakpoint only (narrower screens flow and <main> scrolls). Without it the page flows.
    */
-  fill?: boolean | 'always' | 'lg';
+  fill?: boolean | 'always' | 'lg' | 'xl';
 }
 
 export function TabWorkspace({ fill, className, children, ...rest }: TabWorkspaceProps) {
-  const mode = fill === 'lg' ? 'lg' : fill ? 'always' : null;
+  const mode = fill === 'lg' || fill === 'xl' ? fill : fill ? 'always' : null;
   return (
     <div
       data-workspace={mode ?? 'flow'}
       className={cx(
         mode === 'always' && 'flex flex-col gap-3 h-full min-h-[30rem]',
         mode === 'lg' && 'space-y-3 lg:space-y-0 lg:flex lg:flex-col lg:gap-3 lg:h-full lg:min-h-[30rem]',
+        mode === 'xl' && 'space-y-3 xl:space-y-0 xl:flex xl:flex-col xl:gap-3 xl:h-full xl:min-h-[30rem]',
         !mode && 'space-y-5',
         className,
       )}
@@ -94,8 +95,8 @@ export interface ScrollRegionProps extends HTMLAttributes<HTMLDivElement> {
   label: string;
   /** Tailwind max-height for regions inside a flowing page (`max-h-[28rem]`). Omit inside a fill workspace. */
   maxHeight?: string;
-  /** 'lg': only scroll internally from the lg breakpoint (a `fill="lg"` workspace); below it the region grows with its content. */
-  from?: 'always' | 'lg';
+  /** 'lg' / 'xl': only scroll internally from that breakpoint (a matching `fill` workspace); below it the region grows with its content. */
+  from?: 'always' | 'lg' | 'xl';
 }
 
 /** The scrolling part of a workspace. `flex-1 min-h-0` fills the space left by the toolbar. */
@@ -111,8 +112,10 @@ export const ScrollRegion = forwardRef<HTMLDivElement, ScrollRegionProps>(functi
       data-scroll-region
       className={cx(
         'rounded-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/60',
-        from === 'lg' ? 'lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain' : 'min-h-0 overflow-y-auto overscroll-contain',
-        maxHeight ?? (from === 'lg' ? 'lg:flex-1' : 'flex-1'),
+        from === 'lg' ? 'lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain'
+          : from === 'xl' ? 'xl:min-h-0 xl:overflow-y-auto xl:overscroll-contain'
+          : 'min-h-0 overflow-y-auto overscroll-contain',
+        maxHeight ?? (from === 'lg' ? 'lg:flex-1' : from === 'xl' ? 'xl:flex-1' : 'flex-1'),
         className,
       )}
       {...rest}

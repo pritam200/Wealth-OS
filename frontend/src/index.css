@@ -97,7 +97,7 @@
     --anchor-bar-h: 3rem; --anchor-offset: 4.25rem;
     --toolbar-h: 2.75rem;                 /* 44px slim tab toolbar */
     --statusbar-h: 1.75rem;               /* 28px desktop market/sync status bar */
-    --rail-w: 4.5rem; --sidebar-panel-w: 13.5rem; --sidebar-w: 18rem; --sidebar-w-collapsed: 4.5rem;
+    --rail-w: 4.5rem; --sidebar-panel-w: 13.5rem; --sidebar-w: 15rem; --sidebar-w-collapsed: 4.5rem;
     --hit-target: 2.5rem; --control-h: 2.25rem; --control-h-sm: 1.75rem; --content-max: 96rem;
     --row-h: 2.5rem;                      /* table row, comfortable */
     --space-section: 1.5rem; --space-card: 1rem; --space-page-x: 1rem;
