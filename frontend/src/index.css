@@ -30,10 +30,10 @@
     --gray-700: 125 135 163;   /* #7D87A3 */
     --gray-800: 203 210 228;   /* #CBD2E4 */
     --gray-900: 236 239 247;   /* #ECEFF7 */
-    --brand: 79 70 229;   /* #4F46E5 */
-    --brand-light: 67 56 202;   /* #4338CA */
-    --brand-dark: 79 70 229;   /* #4F46E5 */
-    --brand-hover: 67 56 202;   /* #4338CA */
+    --brand: 5 150 105;   /* #059669 */
+    --brand-light: 4 120 87;   /* #047857 */
+    --brand-dark: 4 120 87;   /* #047857 */
+    --brand-hover: 6 95 70;   /* #065F46 */
     --ai: 109 40 217;   /* #6D28D9 */
     --ai-fill: 124 58 237;   /* #7C3AED */
     --bull: 4 120 87;   /* #047857 */
@@ -61,9 +61,9 @@
     --brand-alt: var(--ai);                       /* legacy alias */
 
     /* Gradients (hero + AI). Not themed by alpha, so plain CSS values. */
-    --hero-gradient: linear-gradient(135deg, #3730A3 0%, #4F46E5 48%, #7C3AED 100%);
+    --hero-gradient: linear-gradient(135deg, #064E3B 0%, #047857 48%, #0F766E 100%);
     --ai-gradient: linear-gradient(120deg, #4F46E5 0%, #7C3AED 55%, #C026D3 100%);
-    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(79 70 229 / 0.07), transparent 70%),
+    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(5 150 105 / 0.07), transparent 70%),
                  radial-gradient(700px 300px at 92% -160px, rgb(245 158 11 / 0.05), transparent 70%);
 
     /* Radius: controls 8, cards 12, hero / modal 16, chips full */
@@ -74,7 +74,7 @@
     --shadow-sm: 0 1px 2px rgb(11 16 32 / 0.04), 0 1px 3px rgb(11 16 32 / 0.06);
     --shadow-md: 0 6px 16px -6px rgb(11 16 32 / 0.12), 0 2px 4px rgb(11 16 32 / 0.04);
     --shadow-lg: 0 18px 40px -14px rgb(11 16 32 / 0.22), 0 4px 10px rgb(11 16 32 / 0.06);
-    --shadow-brand: 0 6px 16px -6px rgb(79 70 229 / 0.55);
+    --shadow-brand: 0 6px 16px -6px rgb(5 150 105 / 0.45);
     --ring-focus: 0 0 0 3px rgb(var(--brand) / 0.28);
     --card-highlight: inset 0 1px 0 rgb(255 255 255 / 0.9);
 
@@ -122,7 +122,7 @@
     --slate: 100 116 139;   --slate-ink: 71 85 105;    --slate-from: 51 65 85;    --slate-to: 79 70 229;
 
     /* Section accent: the hue of the page you are on (set by [data-accent] on the app shell). */
-    --sec: var(--indigo); --sec-ink: var(--indigo-ink); --sec-from: var(--indigo-from); --sec-to: var(--indigo-to);
+    --sec: var(--green); --sec-ink: var(--green-ink); --sec-from: var(--green-from); --sec-to: var(--green-to);
     --glass: 255 255 255;
   }
 
@@ -146,10 +146,10 @@
     --gray-700: 96 106 134;   /* #606A86 */
     --gray-800: 42 48 66;   /* #2A3042 */
     --gray-900: 30 35 49;   /* #1E2331 */
-    --brand: 99 102 241;   /* #6366F1 */
-    --brand-light: 165 180 252;   /* #A5B4FC */
-    --brand-dark: 91 84 232;   /* #5B54E8 */
-    --brand-hover: 79 70 229;   /* #4F46E5 */
+    --brand: 16 185 129;   /* #10B981 */
+    --brand-light: 110 231 183;   /* #6EE7B7 */
+    --brand-dark: 4 120 87;   /* #047857 */
+    --brand-hover: 6 95 70;   /* #065F46 */
     --ai: 196 181 253;   /* #C4B5FD */
     --ai-fill: 139 92 246;   /* #8B5CF6 */
     --bull: 52 211 153;   /* #34D399 */
@@ -173,22 +173,22 @@
     --series-11: 34 211 238;   /* #22D3EE */
     --series-12: 232 121 249;   /* #E879F9 */
     --brand-alt: var(--ai);
-    --hero-gradient: linear-gradient(135deg, #25207A 0%, #4338CA 50%, #6D28D9 100%);
+    --hero-gradient: linear-gradient(135deg, #022C22 0%, #065F46 50%, #115E59 100%);
     --ai-gradient: linear-gradient(120deg, #6366F1 0%, #8B5CF6 55%, #D946EF 100%);
-    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(99 102 241 / 0.14), transparent 70%),
+    --page-wash: radial-gradient(900px 360px at 12% -140px, rgb(16 185 129 / 0.12), transparent 70%),
                  radial-gradient(700px 300px at 92% -160px, rgb(245 158 11 / 0.06), transparent 70%);
     --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.40);
     --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.40), 0 1px 3px rgb(0 0 0 / 0.30);
     --shadow-md: 0 8px 20px -8px rgb(0 0 0 / 0.65), 0 2px 4px rgb(0 0 0 / 0.35);
     --shadow-lg: 0 22px 48px -14px rgb(0 0 0 / 0.75), 0 4px 10px rgb(0 0 0 / 0.4);
-    --shadow-brand: 0 6px 18px -6px rgb(99 102 241 / 0.6);
+    --shadow-brand: 0 6px 18px -6px rgb(16 185 129 / 0.45);
     --ring-focus: 0 0 0 3px rgb(var(--brand-light) / 0.35);
     --card-highlight: inset 0 1px 0 rgb(255 255 255 / 0.04);   /* dark cards get a lit top edge instead of a shadow */
 
     --indigo-ink: 165 180 252; --violet-ink: 196 181 253; --blue-ink: 147 197 253; --amber-ink: 252 211 77;
     --rose-ink: 253 164 175;   --teal-ink: 94 234 212;    --green-ink: 110 231 183; --red-ink: 252 165 165;
     --orange-ink: 253 186 116; --sky-ink: 125 211 252;    --fuchsia-ink: 240 171 252; --slate-ink: 203 213 225;
-    --sec: var(--indigo); --sec-ink: var(--indigo-ink); --sec-from: var(--indigo-from); --sec-to: var(--indigo-to);
+    --sec: var(--green); --sec-ink: var(--green-ink); --sec-from: var(--green-from); --sec-to: var(--green-to);
     --glass: 17 20 28;
   }
 
@@ -230,7 +230,7 @@
    are built from template strings (`tone-${tone}`). They only set custom properties, so cascade order is irrelevant. */
 /* Component tones (Tone in components/shared/cx.ts). `tone-*` sets --tone / --tone-ink / --tone-from / --tone-to for
    the element and its children; the legacy icon-badge-* classes share the same mapping. */
-.tone-brand,   .icon-badge-brand   { --tone: var(--indigo);  --tone-ink: var(--brand-light); --tone-from: var(--indigo-from);  --tone-to: var(--indigo-to); }
+.tone-brand,   .icon-badge-brand   { --tone: var(--green);   --tone-ink: var(--brand-light); --tone-from: var(--green-from);   --tone-to: var(--green-to); }
 .tone-bull,    .icon-badge-bull    { --tone: var(--bull-fill); --tone-ink: var(--bull);      --tone-from: var(--green-from);   --tone-to: var(--green-to); }
 .tone-bear,    .icon-badge-bear    { --tone: var(--bear-fill); --tone-ink: var(--bear);      --tone-from: var(--red-from);     --tone-to: var(--red-to); }
 .tone-neutral, .icon-badge-neutral,
@@ -327,8 +327,7 @@
   .card-flat { @apply bg-surface-muted p-3 border border-surface-border/70; border-radius: var(--radius-md); }
 
   /* The ONE branded surface per screen: net-worth hero, card-benefit hero. White text; AA on every gradient stop (see contrast report). */
-  /* Hero gradient follows the section accent (indigo→violet on the dashboard, amber→rose on cards, violet→fuchsia
-     on funds). Both stops are white-text safe (>= 4.5:1), so copy stays AA on every pixel. */
+  /* Hero gradient follows the section accent (green→teal, the app theme). Both stops are white-text safe (>= 4.5:1), so copy stays AA on every pixel. */
   .card-hero {
     @apply relative overflow-hidden text-white p-5 md:p-6 isolate;
     border-radius: var(--radius-2xl);
@@ -380,6 +379,13 @@
   }
   .page-banner-art { @apply shrink-0 -my-1 -mr-1 pointer-events-none select-none; opacity: 0.92; }
   .dark .page-banner-art { opacity: 0.8; }
+  @media (max-width: 639px) {
+    .page-banner { padding: 0.75rem 0.875rem; }
+    .page-banner .chip-icon-xl { width: 2.5rem; height: 2.5rem; border-radius: 0.75rem; }
+    .page-banner p { font-size: 0.8125rem; line-height: 1.35; }
+    .hero-rows > .kpi { flex-direction: row; align-items: center; justify-content: space-between; min-height: 0; padding: 0.625rem 0.875rem; }
+    .hero-rows > .kpi .text-money-md { font-size: 1.0625rem; }
+  }
   @media (forced-colors: active) {
     .page-banner { background: Canvas; border-color: CanvasText; }
     .page-banner-art { display: none; }
@@ -486,10 +492,10 @@
   }
   .btn-primary {
     @apply text-white bg-brand-dark;
-    background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0)), linear-gradient(120deg, rgb(var(--indigo-from)), rgb(var(--indigo-to)));
-    box-shadow: 0 4px 12px -4px rgb(var(--indigo-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
+    background-image: linear-gradient(180deg, rgb(255 255 255 / 0.16), rgb(255 255 255 / 0)), linear-gradient(120deg, rgb(var(--green-from)), rgb(var(--green-to)));
+    box-shadow: 0 4px 12px -4px rgb(var(--green-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
   }
-  .btn-primary:hover { @apply bg-brand-hover; box-shadow: 0 6px 14px -8px rgb(var(--indigo-from) / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.22); transform: translateY(-1px); }
+  .btn-primary:hover { @apply bg-brand-hover; box-shadow: 0 6px 14px -8px rgb(var(--green-from) / 0.35), inset 0 1px 0 rgb(255 255 255 / 0.22); transform: translateY(-1px); }
   .btn-primary:active { transform: translateY(1px); box-shadow: var(--shadow-xs); }
   .btn-secondary { @apply bg-surface-card border border-surface-border text-gray-200 font-medium; box-shadow: var(--shadow-xs); }
   .btn-secondary:hover { @apply bg-surface-hover text-ink; border-color: rgb(var(--border-strong)); }
@@ -528,7 +534,10 @@
   .badge-gold                   { @apply badge bg-gold-vivid/[0.16] text-gold border-gold-vivid/40; }
   .pill-info                    { @apply badge bg-brand/[0.12] text-brand-light border-brand/30; }
   .badge-ai                     { @apply badge bg-ai-fill/[0.14] text-ai border-ai-fill/35; }
-  .pill-muted                   { @apply badge bg-surface-hover text-gray-400 border-surface-border; }
+  .pill-muted, .badge-muted     { @apply badge bg-surface-hover text-gray-400 border-surface-border; }
+  .badge-brand                  { @apply badge bg-brand/[0.10] text-brand-light border-brand/25; }
+  .badge-violet, .badge-accent  { @apply badge; background-color: rgb(var(--violet) / 0.12); color: rgb(var(--violet-ink)); border-color: rgb(var(--violet) / 0.3); }
+  .badge-sm                     { height: 1.125rem; padding: 0 0.375rem; font-size: 0.6875rem; }
   .badge-solid-bull { @apply badge text-white border-transparent; background-image: linear-gradient(135deg, rgb(var(--green-from)), rgb(var(--green-to))); }
   /* Tone-driven badge: <span class="badge-tone tone-violet">. Solid variant carries white text on the tone gradient. */
   .badge-tone  { @apply badge; background-color: rgb(var(--tone) / 0.13); color: rgb(var(--tone-ink)); border-color: rgb(var(--tone) / 0.32); }
@@ -551,7 +560,8 @@
   .stat-value { @apply text-ink num; font-size: 1.375rem; line-height: 1.75rem; font-weight: 650; letter-spacing: -0.022em; }
   .stat-value-hero { @apply text-ink num; font-size: clamp(2rem, 1.4rem + 2vw, 2.75rem); line-height: 1.1; font-weight: 700; letter-spacing: -0.035em; }
   .card-hero .stat-value-hero { @apply text-white; }
-  .stat-value-gradient, .text-gradient-brand { background-image: var(--ai-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .stat-value-gradient { background-image: var(--ai-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .text-gradient-brand { background-image: linear-gradient(120deg, rgb(var(--green-from)), rgb(var(--teal))); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1, 'cv11' 1; }       /* money & quantities: Inter, tabular. NOT a monospace font. */
   .num-sym { font-size: 0.72em; font-weight: 500; opacity: 0.7; margin-right: 0.08em; }          /* the ₹ glyph, quieter than the digits */
   .num-dec { opacity: 0.6; }                                                                       /* optional paise */
@@ -563,9 +573,9 @@
   /* ── Progress ───────────────────────────────────────────────────────────── */
   .meter { @apply w-full rounded-full overflow-hidden bg-surface-hover; height: 6px; }
   .meter-fill { @apply h-full rounded-full; transition: width var(--dur-chart) var(--ease-emphasized); }
-  .meter-fill-brand { @apply meter-fill bg-brand; background-image: linear-gradient(90deg, rgb(var(--indigo) / 0.75), rgb(var(--violet))); }
-  .meter-fill-bull  { @apply meter-fill bg-bull-vivid; background-image: linear-gradient(90deg, rgb(var(--teal)), rgb(var(--bull-fill))); }
-  .meter-fill-bear  { @apply meter-fill bg-bear-vivid; background-image: linear-gradient(90deg, rgb(var(--orange)), rgb(var(--bear-fill))); }
+  .meter-fill-brand { @apply meter-fill bg-brand; background-image: linear-gradient(90deg, rgb(var(--green) / 0.75), rgb(var(--teal))); }
+  .meter-fill-bull  { @apply meter-fill bg-bull-vivid; }
+  .meter-fill-bear  { @apply meter-fill bg-bear-vivid; }
   .meter-fill-gold  { @apply meter-fill bg-gold-vivid; background-image: linear-gradient(90deg, rgb(var(--amber)), rgb(var(--orange))); }
   /* Tone-driven fill (ProgressBar): a gradient from a lighter to the full tone, with a soft glow. */
   .meter-fill-tone {
@@ -582,7 +592,17 @@
     box-shadow: var(--shadow-xs);
     transition: border-color var(--dur-fast), box-shadow var(--dur-fast), background-color var(--dur-fast);
   }
+  .input { @apply input-field; }
   textarea.input-field { padding-block: 0.5rem; }
+  select.input-field {
+    appearance: none; -webkit-appearance: none; padding-right: 2rem; cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 0.625rem center; background-size: 1rem;
+  }
+  input[type='date'].input-field, input[type='month'].input-field, input[type='time'].input-field { font-variant-numeric: tabular-nums; }
+  .input-field::-webkit-calendar-picker-indicator { opacity: 0.55; cursor: pointer; border-radius: 4px; padding: 2px; }
+  .input-field::-webkit-calendar-picker-indicator:hover { opacity: 0.9; background-color: rgb(var(--surface-hover)); }
+  .dark .input-field::-webkit-calendar-picker-indicator { filter: invert(1); }
   .input-field:hover { border-color: rgb(var(--gray-600)); }
   .input-field:focus { border-color: rgb(var(--brand)); box-shadow: var(--ring-focus); }
   .input-field[aria-invalid='true'] { @apply border-bear; }
@@ -628,6 +648,11 @@
   .data-table thead th[aria-sort='none'] svg { opacity: 0; }
   .data-table thead th[aria-sort='none']:hover svg, .data-table thead th[aria-sort='none'] button:focus-visible svg { opacity: 1; }
   @media (max-width: 1279px) { .col-extra { display: none; } }
+  /* Per-row buttons appear on hover or keyboard focus on pointer devices, so tables read as data first. */
+  @media (hover: hover) and (min-width: 1024px) {
+    tr .row-actions > * { opacity: 0; transition: opacity var(--dur-fast); }
+    tr:hover .row-actions > *, tr:focus-within .row-actions > * { opacity: 1; }
+  }
   @media (max-width: 639px) {
     .table-stack thead { @apply sr-only; }
     .table-stack, .table-stack tbody, .table-stack tr, .table-stack td { display: block; width: 100%; }
@@ -635,6 +660,23 @@
     .table-stack tbody td { @apply flex items-center justify-between gap-3 py-1 px-1 text-right; height: auto; }
     .table-stack tbody td::before { content: attr(data-label); @apply text-gray-500 font-medium text-left shrink-0; font-size: 0.75rem; }
     .table-stack tbody td[data-label='']::before, .table-stack tbody td:not([data-label])::before { content: none; }
+  }
+  /* Phone ledger rows: description and amount on top, date, category and type beneath, like a bank statement. */
+  @media (max-width: 639px) {
+    .table-list thead { @apply sr-only; }
+    .table-list, .table-list tbody { display: block; width: 100%; }
+    .table-list tbody tr {
+      display: grid; grid-template-columns: auto minmax(0, 1fr) auto; height: auto;
+      grid-template-areas: "desc desc amt" "date cat type"; column-gap: 0.625rem; row-gap: 0.25rem;
+      @apply px-1 py-3 border-b border-surface-border;
+    }
+    .table-list tbody td { display: block; padding: 0; height: auto; border: 0; min-width: 0; }
+    .table-list td[data-label='Description'] { grid-area: desc; }
+    .table-list td[data-label='Amount'] { grid-area: amt; align-self: start; font-size: 0.9375rem; }
+    .table-list td[data-label='Date'] { grid-area: date; align-self: center; }
+    .table-list td[data-label='Category'] { grid-area: cat; align-self: center; overflow: hidden; text-overflow: ellipsis; }
+    .table-list td[data-label='Type'] { grid-area: type; justify-self: end; }
+    .table-list td[data-label='Account'], .table-list td[data-label='Source'], .table-list td[data-label='Status'] { display: none; }
   }
 
   /* ── Segmented control + underline tabs ─────────────────────────────────── */
@@ -663,6 +705,35 @@
     background: linear-gradient(90deg, rgb(var(--sec-from)), rgb(var(--sec-to)));
   }
 
+  /* Tile tabs: one big button per view (icon chip, label, one-line hint). Scrolls sideways on phones. */
+  .tabs-tiles {
+    @apply grid gap-2 overflow-x-auto scrollbar-none pb-0.5;
+    grid-auto-flow: column; grid-auto-columns: minmax(10.5rem, 1fr);
+    scroll-snap-type: x proximity;
+  }
+  .tabs-tiles [role='tab'] {
+    @apply relative flex items-center gap-2.5 text-left px-3 py-2.5 bg-surface-card border border-surface-border cursor-pointer;
+    border-radius: var(--radius-lg); scroll-snap-align: start; box-shadow: var(--shadow-xs);
+    transition: border-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast), background-color var(--dur-fast);
+  }
+  .tabs-tiles [role='tab']:hover { border-color: rgb(var(--sec) / 0.35); transform: translateY(-1px); }
+  .tabs-tiles .tab-chip {
+    @apply inline-flex items-center justify-center shrink-0 w-9 h-9;
+    border-radius: var(--radius-md); color: rgb(var(--sec-ink)); background: rgb(var(--sec) / 0.12);
+    transition: background-color var(--dur-fast), color var(--dur-fast);
+  }
+  .tabs-tiles .tab-label { @apply block text-ink font-semibold text-sm leading-tight; }
+  .tabs-tiles .tab-hint { @apply block text-2xs text-gray-500 leading-snug mt-0.5; }
+  .tabs-tiles [aria-selected='true'] {
+    border-color: rgb(var(--sec) / 0.55);
+    background-image: linear-gradient(135deg, rgb(var(--sec) / 0.10), rgb(var(--sec) / 0.02));
+    box-shadow: 0 8px 20px -14px rgb(var(--sec-from) / 0.45), 0 0 0 1px rgb(var(--sec) / 0.25);
+  }
+  .tabs-tiles [aria-selected='true'] .tab-chip {
+    color: #fff; background-image: linear-gradient(135deg, rgb(var(--sec-from)), rgb(var(--sec-to)));
+  }
+  .tabs-tiles [aria-selected='true'] .tab-label { color: rgb(var(--sec-ink)); }
+
   /* ── Navigation (dual-pane sidebar) ─────────────────────────────────────── */
   .nav-rail-item {
     @apply relative flex flex-col items-center justify-center gap-0.5 text-gray-500 cursor-pointer;
@@ -684,28 +755,37 @@
   .nav-subitem { @apply flex items-center text-gray-500 font-medium cursor-pointer w-full; height: 2rem; padding-left: 2.25rem; padding-right: 0.5rem; border-radius: var(--radius-sm); font-size: 0.8125rem; }
   .nav-subitem:hover { @apply text-ink bg-surface-hover; }
   .nav-subitem[aria-current='page'] { @apply text-brand-light font-semibold; }
-  /* Sidebar links. Each carries its section's tone (tone-*); the glyph sits in a soft chip of that hue and the
-     current page becomes a gradient pill with white text (both gradient stops >= 4.5:1 against white). */
+  /* Sidebar links. The current page's row takes a soft tint of its section tone and an indicator bar. */
   .side-link {
-    @apply relative flex items-center gap-2.5 w-full px-1.5 text-gray-400 font-medium cursor-pointer;
-    min-height: 2.5rem; border-radius: 0.75rem; font-size: 0.875rem;
-    transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast);
+    @apply relative flex items-center gap-2.5 w-full px-2 text-gray-500 font-medium cursor-pointer;
+    min-height: 2.375rem; border-radius: 0.625rem; font-size: 0.875rem;
+    transition: background-color var(--dur-fast) var(--ease-standard), color var(--dur-fast);
   }
-  .side-link:hover { @apply text-ink; background-color: rgb(var(--tone) / 0.08); }
-  .side-link:hover .side-glyph { transform: scale(1.06); }
-  .side-glyph {
+  .side-link:hover { @apply text-ink bg-surface-hover; }
+  /* Each entry's icon sits on a soft tile in its own muted hue (`tint`), so the menu scans by colour; the current
+     page's tile turns solid green. */
+  .side-glyph, .group-glyph {
     @apply inline-flex items-center justify-center shrink-0;
     width: 1.75rem; height: 1.75rem; border-radius: 0.5rem;
-    color: rgb(var(--tone-ink)); background-color: rgb(var(--tone) / 0.13);
-    transition: transform var(--dur-fast) var(--ease-emphasized), background-color var(--dur-fast), color var(--dur-fast);
+    color: rgb(var(--tone-ink)); background: rgb(var(--tone) / 0.12);
+    transition: color var(--dur-fast), background-color var(--dur-fast), box-shadow var(--dur-fast);
+  }
+  .group-glyph { width: 1.5rem; height: 1.5rem; border-radius: 0.4375rem; }
+  .side-link:hover .side-glyph, .rail-btn:hover .side-glyph { background: rgb(var(--tone) / 0.2); }
+  .rail-glyph { width: 2.25rem; height: 2.25rem; border-radius: 0.625rem; }
+  .side-link[aria-current='page'] .side-glyph, .side-link[data-active='true'] .side-glyph,
+  .rail-btn[data-active='true'] .side-glyph {
+    color: #fff; background: linear-gradient(135deg, rgb(var(--green-from)), rgb(var(--green-to)));
+    box-shadow: 0 4px 10px -4px rgb(var(--green-from) / 0.55), inset 0 1px 0 rgb(255 255 255 / 0.25);
   }
   .side-link[aria-current='page'], .side-link[data-active='true'] {
-    @apply text-white font-semibold;
-    background-image: linear-gradient(120deg, rgb(var(--tone-from)), rgb(var(--tone-to)));
-    box-shadow: 0 8px 18px -8px rgb(var(--tone-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
+    @apply font-semibold; color: rgb(var(--tone-ink)); background-color: rgb(var(--tone) / 0.10);
   }
-  .side-link[aria-current='page'] .side-glyph, .side-link[data-active='true'] .side-glyph { color: #fff; background-color: rgb(255 255 255 / 0.2); }
-  .side-link[aria-current='page'] .side-chevron, .side-link[data-active='true'] .side-chevron { color: rgb(255 255 255 / 0.85); }
+  .side-link[aria-current='page']::before, .side-link[data-active='true']::before {
+    content: ''; position: absolute; left: -0.625rem; top: 0.5rem; bottom: 0.5rem; width: 3px;
+    border-radius: 0 3px 3px 0; background: rgb(var(--tone));
+  }
+  .side-link[aria-current='page'] .side-chevron, .side-link[data-active='true'] .side-chevron { color: rgb(var(--tone-ink)); }
   .side-sublink {
     @apply flex items-center gap-2 w-full px-2.5 text-gray-500 cursor-pointer;
     min-height: 2.125rem; border-radius: 0.5rem; font-size: 0.8125rem;
@@ -716,15 +796,11 @@
   .side-sublink[aria-current='page']::before { content: ''; width: 6px; height: 6px; border-radius: 9999px; background: rgb(var(--tone)); flex-shrink: 0; }
   .rail-btn {
     @apply relative flex items-center justify-center w-11 h-11 cursor-pointer;
-    border-radius: 0.875rem; color: rgb(var(--tone-ink)); background-color: transparent;
+    border-radius: 0.875rem; @apply text-gray-500; background-color: transparent;
     transition: background-color var(--dur-fast), box-shadow var(--dur-fast), transform var(--dur-fast);
   }
-  .rail-btn:hover { background-color: rgb(var(--tone) / 0.12); transform: translateY(-1px); }
-  .rail-btn[data-active='true'] {
-    @apply text-white;
-    background-image: linear-gradient(135deg, rgb(var(--tone-from)), rgb(var(--tone-to)));
-    box-shadow: 0 8px 18px -8px rgb(var(--tone-from) / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.22);
-  }
+  .rail-btn:hover { @apply text-ink bg-surface-hover; }
+  .rail-btn[data-active='true'] { color: rgb(var(--tone-ink)); }
   .kbd { @apply inline-flex items-center justify-center border border-surface-border bg-surface-muted text-gray-500 font-medium; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3rem; border-radius: 5px; font-size: 0.6875rem; font-family: var(--font-sans); }
 
   /* ── Overlays ───────────────────────────────────────────────────────────── */
@@ -761,4 +837,95 @@
   .scrollbar-none { scrollbar-width: none; }
   .scrollbar-none::-webkit-scrollbar { display: none; }
   .tabular { font-variant-numeric: tabular-nums; }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   Consumer layer: livelier hero, page entrance, tactile feedback, quick actions.
+   Every motion here is switched off by the prefers-reduced-motion rule in @layer base.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@keyframes page-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes aurora { from { transform: translate(0, 0) scale(1); } to { transform: translate(-3rem, 2rem) scale(1.12); } }
+
+@layer components {
+  /* Stops stay dark enough for white body text (AA); the colour comes from the glow. */
+  :root { --hero-vibrant: linear-gradient(125deg, #064E3B 0%, #047857 38%, #0F766E 70%, #0E7490 100%); }
+  .dark { --hero-vibrant: linear-gradient(125deg, #022C22 0%, #065F46 40%, #115E59 72%, #164E63 100%); }
+  .card-hero {
+    background: var(--hero-vibrant);
+    box-shadow: 0 20px 40px -22px rgb(4 120 87 / 0.55), 0 2px 6px rgb(15 23 42 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.2);
+  }
+  .card-hero::after {
+    width: 26rem; height: 26rem; right: -8rem; top: -12rem;
+    background:
+      radial-gradient(circle at 40% 40%, rgb(110 231 183 / 0.30), transparent 60%),
+      radial-gradient(circle at 70% 75%, rgb(103 232 249 / 0.22), transparent 62%);
+    animation: aurora 14s ease-in-out infinite alternate;
+  }
+
+  /* Each page eases in when opened; `backwards` leaves no transform behind, so fixed dialogs inside still position correctly. */
+  [data-tab-panel][data-active] > * > * { animation: page-in 0.38s var(--ease-emphasized) backwards; }
+  [data-tab-panel][data-active] > * > *:nth-child(2) { animation-delay: 40ms; }
+  [data-tab-panel][data-active] > * > *:nth-child(3) { animation-delay: 80ms; }
+  [data-tab-panel][data-active] > * > *:nth-child(4) { animation-delay: 120ms; }
+  [data-tab-panel][data-active] > * > *:nth-child(5) { animation-delay: 160ms; }
+  [data-tab-panel][data-active] > * > *:nth-child(n+6) { animation-delay: 200ms; }
+
+  .card-interactive:hover { transform: translateY(-2px); }
+  .card-interactive:active, .btn-primary:active, .btn-secondary:active, .qa-tile:active { transform: scale(0.97); }
+
+  /* Quick actions: big round app-style shortcuts. */
+  .qa-tile {
+    @apply flex flex-col items-center gap-2 rounded-2xl px-2 py-3 text-center text-xs font-semibold text-ink;
+    transition: background-color var(--dur-fast) var(--ease-standard), transform var(--dur-fast) var(--ease-standard);
+  }
+  .qa-tile:hover { background: rgb(var(--tone) / 0.08); }
+  .qa-icon {
+    @apply inline-flex items-center justify-center w-14 h-14 rounded-2xl text-white;
+    background: linear-gradient(135deg, rgb(var(--tone-from)), rgb(var(--tone-to)));
+    box-shadow: 0 10px 20px -10px rgb(var(--tone-from) / 0.7), inset 0 1px 0 rgb(255 255 255 / 0.3);
+    transition: transform var(--dur-base) var(--ease-emphasized);
+  }
+  .qa-tile:hover .qa-icon { transform: translateY(-3px) rotate(-4deg); }
+}
+
+/* Sign-in / sign-up form side: soft brand glows, a fading dot grid, contour rings and fine grain,
+   so the form sits on a surface that echoes the green brand panel instead of flat off-white. */
+.auth-texture {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background:
+    radial-gradient(38rem 30rem at 88% 8%, rgb(var(--brand) / 0.28), transparent 62%),
+    radial-gradient(34rem 28rem at 6% 96%, rgb(var(--teal) / 0.24), transparent 60%),
+    radial-gradient(22rem 18rem at 70% 78%, rgb(245 158 11 / 0.12), transparent 65%),
+    linear-gradient(160deg, rgb(var(--brand) / 0.07), transparent 45%);
+}
+.auth-texture::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image:
+    radial-gradient(circle at center, rgb(var(--brand) / 0.38) 1.2px, transparent 1.7px),
+    repeating-radial-gradient(circle at 100% 0%, transparent 0 46px, rgb(var(--brand) / 0.14) 46px 47.5px);
+  background-size: 22px 22px, auto;
+  -webkit-mask-image: radial-gradient(ellipse 85% 75% at 60% 40%, #000 40%, transparent 95%);
+          mask-image: radial-gradient(ellipse 85% 75% at 60% 40%, #000 40%, transparent 95%);
+  pointer-events: none;
+}
+.auth-texture::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.5;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .06 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  pointer-events: none;
+}
+.dark .auth-texture::after { mix-blend-mode: screen; opacity: 0.25; }
+.dark .auth-texture::before {
+  background-image:
+    radial-gradient(circle at center, rgb(var(--brand) / 0.42) 1.2px, transparent 1.7px),
+    repeating-radial-gradient(circle at 100% 0%, transparent 0 46px, rgb(var(--brand) / 0.18) 46px 47.5px);
 }

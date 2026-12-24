@@ -33,12 +33,24 @@ public class PasswordCipher {
     @Value("${app.security.pdf-password-key:}")
     private String configuredKeyB64;
 
+    /**
+     * Set in the prod profile: the key must come from configuration, be 32 bytes, and never be
+     * generated or read from a file on the host. A hosted copy that would otherwise make up a key
+     * refuses to start instead of saving credentials nobody can read after the next restart.
+     */
+    @Value("${app.security.require-configured-keys:false}")
+    private boolean requireConfiguredKey;
+
     private SecretKey key;
     /** True when no key was configured or found and this process made up its own. */
     private boolean ephemeral;
 
     @PostConstruct
     void init() {
+        if (requireConfiguredKey) {
+            key = new SecretKeySpec(requiredKey(configuredKeyB64), "AES");
+            return;
+        }
         // Spring @Value only reads env vars / application.yml — the key may live
         // in the gitignored gmail.env instead, so check there too.
         if (configuredKeyB64 == null || configuredKeyB64.trim().isEmpty()) {
@@ -46,6 +58,9 @@ public class PasswordCipher {
         }
         if (configuredKeyB64 != null && !configuredKeyB64.trim().isEmpty()) {
             byte[] raw = Base64.getDecoder().decode(configuredKeyB64.trim());
+            if (raw.length != 32) {
+                log.warn("PDF_PASSWORD_ENC_KEY decodes to {} bytes; AES-256 expects 32. The prod profile refuses this key.", raw.length);
+            }
             key = new SecretKeySpec(raw, "AES");
             return;
         }
@@ -69,6 +84,23 @@ public class PasswordCipher {
         } catch (Exception e) {
             throw new IllegalStateException("Failed to generate AES key", e);
         }
+    }
+
+    static byte[] requiredKey(String configuredB64) {
+        if (configuredB64 == null || configuredB64.isBlank()) {
+            throw new IllegalStateException("PDF_PASSWORD_ENC_KEY is required in this environment and is not set. "
+                + "Generate one with `openssl rand -base64 32`.");
+        }
+        byte[] raw;
+        try {
+            raw = Base64.getDecoder().decode(configuredB64.trim());
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("PDF_PASSWORD_ENC_KEY is not valid base64.");
+        }
+        if (raw.length != 32) {
+            throw new IllegalStateException("PDF_PASSWORD_ENC_KEY must decode to 32 bytes (AES-256); it decodes to " + raw.length + ".");
+        }
+        return raw;
     }
 
     /**

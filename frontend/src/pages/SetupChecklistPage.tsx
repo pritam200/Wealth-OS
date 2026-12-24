@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, Clock, FileSpreadsheet, Layers, Loader2, Mail, Plus, Sparkles, Trash2, TrendingUp, Upload,
+  AlertCircle, AlertTriangle, Check, CheckCircle2, ChevronDown, ChevronUp, ClipboardCheck, Clock, FileSpreadsheet, Layers, Loader2, Mail, Plus, Sparkles, Trash2, TrendingUp, Upload,
 } from 'lucide-react';
 import { inboundApi, onboardingApi } from '../api/onboarding';
 import type { InboundItem, InboundView } from '../api/onboarding';
 import type { Checklist, CasSummary, Guide, SourceKind, SourceStatus, SourceView } from '../api/onboarding';
 import { useConfirm } from '../components/shared/useConfirm';
+import { PageHeader } from '../components/shared/PageHeader';
+import { LoadFailure } from '../components/shared/LoadFailure';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -535,15 +537,14 @@ export function SetupChecklistPage() {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  if (error) {
+  if (error || !data) {
     return (
-      <div className="card text-xs text-bear flex items-center gap-2">
-        <AlertCircle size={16} /> Could not load the setup checklist.
-        <button className="btn-secondary text-2xs px-2 py-1" onClick={load}>Retry</button>
+      <div className="space-y-5">
+        <PageHeader art="setup" Icon={ClipboardCheck} title="Setup Checklist" subtitle="Connect each source once; the app keeps it up to date from then on." />
+        {error ? <LoadFailure what="the setup checklist" onRetry={load} /> : <div className="card animate-pulse h-40 bg-surface-hover" />}
       </div>
     );
   }
-  if (!data) return <div className="card animate-pulse h-40 bg-surface-hover" />;
 
   const stale = data.sources.filter(s => s.status === 'STALE').length;
 

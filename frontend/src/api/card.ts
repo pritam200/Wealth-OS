@@ -3,11 +3,12 @@ import { apiClient } from './client';
 export interface CardResponse {
   id: number;
   name: string; issuer: string; network: string; lastFour: string | null;
-  annualFee: number; pointValue: number; pointsBalance: number;
+  annualFee: number; pointValue: number | null; pointsBalance: number;
   billingDay: number | null; dueDay: number | null;
   benefits: string | null; bestFor: string | null;
   rewardRates: Record<string, number>;
-  pointsCashValue: number;
+  /** Null when no point value is saved for the card. */
+  pointsCashValue: number | null;
   currentDue: number | null;
   currentDueDate: string | null;
   creditLimit: number | null;
@@ -37,7 +38,7 @@ export interface RecommendResult {
 
 export interface PointsTip {
   cardId: number; cardName: string; pointsBalance: number;
-  cashValue: number; bestValue: number; recommendation: string;
+  cashValue: number | null; bestValue: number | null; recommendation: string;
 }
 
 export interface StatementFlag {
@@ -80,10 +81,44 @@ export interface DetectedCard {
   likelyCardIds: number[];
 }
 
+export type CardVerdictKind = 'KEEP' | 'DOWNGRADE' | 'CANCEL' | 'UNDERUSED' | 'UNKNOWN';
+
 export interface CardVerdict {
   cardId: number | null; cardName: string;
-  annualFee: number | null; projectedAnnualRewards: number | null; netValue: number | null;
-  breakEvenSpend: number | null; feeWaiverSpend: number | null; verdict: string; verdictBasis: string | null;
+  /** As saved, before GST. */
+  annualFee: number | null;
+  /** What the verdict counts: the fee plus 18% GST. */
+  annualFeeWithGst: number | null;
+  projectedAnnualRewards: number | null; netValue: number | null;
+  breakEvenSpend: number | null; feeWaiverSpend: number | null; feeWaiverProgress: number | null;
+  verdict: CardVerdictKind; verdictBasis: string | null;
+  rewardBasis: 'ISSUER_EARN_TABLE' | 'CATALOG_RATE'; notes: string[];
+}
+
+export interface AllocationRow {
+  category: string; annualSpend: number; cardId: number | null; cardName: string | null;
+  annualValue: number | null; effectivePct: number | null; basis: string | null;
+  runnerUp: string | null; runnerUpValue: number | null;
+}
+
+export interface ThresholdGap {
+  cardId: number; cardName: string; milestoneKey: string; name: string;
+  kind: 'SPEND_REWARD' | 'FEE_WAIVER' | 'ACCESS_GATE'; window: string;
+  threshold: number; plannedPerWindow: number; shortfall: number; reached: boolean;
+  rewardLabel: string | null; rewardInr: number | null; note: string;
+}
+
+export interface AllocationPlan {
+  rows: AllocationRow[]; thresholds: ThresholdGap[]; annualValue: number; notes: string[];
+}
+
+export interface OptimizerResult {
+  spendWindow: SpendProfile; portfolio: CardVerdict[];
+  totalAnnualFees: number; totalProjectedRewards: number; totalNetValue: number;
+  trustworthy: boolean; caveats: string[];
+  /** Share of card spend with no usable category, 0–100. */
+  uncategorisedPct: number;
+  allocation: AllocationPlan;
 }
 
 export interface SpendProfile {
@@ -138,5 +173,6 @@ export const cardApi = {
     apiClient.post<{ cardId: number; name: string }>(`/api/cards/detected/${id}/link/${cardId}`),
   dismissDetected: (id: number) => apiClient.post(`/api/cards/detected/${id}/dismiss`),
   catalogRanking: () => apiClient.get<CatalogRanking>('/api/cards/optimizer/catalog-all'),
+  optimizer: () => apiClient.get<OptimizerResult>('/api/cards/optimizer'),
   pointsTips: () => apiClient.get<PointsTip[]>('/api/cards/points-tips'),
 };

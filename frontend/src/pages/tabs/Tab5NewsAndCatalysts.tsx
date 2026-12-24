@@ -5,6 +5,7 @@ import { ExternalLink, TrendingUp, TrendingDown, AlertTriangle, RefreshCw, Newsp
 import { format } from 'date-fns';
 import { PageHeader } from '../../components/shared/PageHeader';
 import { LoadFailure } from '../../components/shared/LoadFailure';
+import { EmptyState } from '../../components/shared/EmptyState';
 
 const RISK_LABELS: Record<string, { label: string; cls: string; Icon: any }> = {
   POSITIVE: { label: 'Bullish', cls: 'badge-bull', Icon: TrendingUp },
@@ -69,12 +70,12 @@ export function Tab5NewsAndCatalysts() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <PageHeader art="news" Icon={Newspaper} title="News &amp; Catalysts" subtitle="Weekly micro/macro events with sentiment tagging" />
-        <button onClick={() => load(0)} className="btn-secondary flex items-center gap-2">
-          <RefreshCw size={20} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
-      </div>
+      <PageHeader art="news" Icon={Newspaper} title="News &amp; Catalysts" subtitle="Weekly micro/macro events with sentiment tagging"
+        actions={(
+          <button onClick={() => load(0)} className="btn-secondary flex items-center gap-2">
+            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
+          </button>
+        )} />
 
       {failed && <LoadFailure what="the news feed" onRetry={() => load(0)} />}
 
@@ -107,9 +108,8 @@ export function Tab5NewsAndCatalysts() {
       </div>
 
       {news.length === 0 && !loading && (
-        <div className="card text-center py-16 text-gray-600">
-          <p>No news available. Configure NEWS_API_KEY in backend to enable live news.</p>
-        </div>
+        <EmptyState illustration="inbox" title="No news yet"
+          description="Live news needs NEWS_API_KEY set on the backend. Headlines will appear here once it is configured." />
       )}
 
       <div className="space-y-3">

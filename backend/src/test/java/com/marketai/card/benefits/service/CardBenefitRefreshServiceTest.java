@@ -438,14 +438,14 @@ class CardBenefitRefreshServiceTest {
 
     @Test
     void aCardWhoseSourcesAreAllUnverifiedMakesNoRequestAndTheRunIsSkipped() {
-        card(13L, "HDFC Regalia Gold", "HDFC Bank");
+        card(13L, "Federal Bank Celesta", "Federal Bank");
         card(13L, "Federal Bank Signet", "Federal Bank");
 
         CardBenefitRefreshRun run = service.runScheduled().orElseThrow();
 
         verifyNoInteractions(fetcher);
         assertThat(run.getStatus()).isEqualTo(RefreshStatus.SKIPPED);
-        assertThat(run.getErrors()).contains("HDFC_REGALIA_GOLD").contains("FEDERAL_SIGNET");
+        assertThat(run.getErrors()).contains("FEDERAL_CELESTA").contains("FEDERAL_SIGNET");
         assertThat(run.getSourcesChecked()).isZero();
         assertThat(run.getSourceResultsJson()).contains("skipped: unverified URL");
         assertThat(extractions).hasValue(0);

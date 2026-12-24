@@ -160,4 +160,19 @@ class TransactionMatchScorerTest {
         assertThat(match).isPresent();
         assertThat(match.get().getMatched()).isSameAs(strong);
     }
+
+    @Test
+    @DisplayName("a refund credit is never absorbed into the purchase it reverses, however closely the rest agrees")
+    void refundIsNotADuplicateOfThePurchase() {
+        ImportedTransactionFingerprint purchase = existing(new BigDecimal("4500.00"), LocalDate.of(2026, 9, 10), "Amazon", "1234");
+        purchase.setType(ParsedEmail.Type.EXPENSE.name());
+        when(fingerprintRepo.findByUserIdAndAmount(USER, new BigDecimal("4500.00"))).thenReturn(List.of(purchase));
+
+        ParsedEmail refund = ParsedEmail.builder().type(ParsedEmail.Type.INCOME)
+            .amount(new BigDecimal("4500.00")).tradeDate(LocalDate.of(2026, 9, 10)).merchant("Amazon").cardLast4("1234").build();
+        assertThat(scorer.findBestMatch(USER, refund)).isEmpty();
+
+        ParsedEmail sameDebit = expense(new BigDecimal("4500.00"), LocalDate.of(2026, 9, 10), "Amazon", "1234");
+        assertThat(scorer.findBestMatch(USER, sameDebit)).isPresent();
+    }
 }

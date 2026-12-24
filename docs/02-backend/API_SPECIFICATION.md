@@ -77,6 +77,14 @@ rule — they rely entirely on the filter chain, not on defensive code in the co
 | PUT | `/{id}/points` | `id` | `{pointsBalance}` | `CardResponse` |
 | POST | `/recommend` | — | `RecommendRequest` | `List<RecommendResult>` |
 | GET | `/points-tips` | — | — | `List<PointsTip>` |
+| GET | `/optimizer` | — | — | `OptimizerResult`: per-card verdict (fee counted with 18% GST), `uncategorisedPct`, `allocation` (category → best owned card, and each verified milestone, fee waiver or access gate against the spend the plan sends that card) |
+
+### Rewards — `/api/cards/rewards`
+
+| Method | Path | Path Vars | Body | Return |
+|---|---|---|---|---|
+| POST | `/best-card` | — | `BestCardRequest` (adds `foreignSpend`: `NONE`, `FOREIGN_CURRENCY` or `DCC`) | `BestCardResponse`; each `CardRanking` now has `friction` (forex, DCC and category fees with GST, deducted from `netValue`), `frictionNotes`, `reminders` (perks the purchase can trigger, milestone windows closing within 3 days) and `why` (top card only) |
+| GET | `/cards/{cardId}/catalog` | `cardId` | — | `CardCatalogResponse`: six buckets (`EARN_RULES`, `MILESTONES_WAIVERS`, `ACCESS_PERKS`, `ACTION_TRIGGERED_PERKS`, `REDEMPTION_ROUTES`, `FRICTION_COSTS`), each row with source URL, date checked, status (`VERIFIED`, `PARTIAL`, `PENDING_VERIFICATION`, `NOT_FOUND`, `DISCONTINUED`) and cycle; plus a dated changelog. 404 for another user's card |
 
 ## Expenses — `/api/expenses`
 
@@ -90,12 +98,14 @@ rule — they rely entirely on the filter chain, not on defensive code in the co
 | DELETE | `/miscategorized-investments` | — | — | `{removed: number}` |
 | GET | `/summary` | `year, month` | — | `Map<String,Object>` |
 
-## Forecast — `/api/forecast`
+## Scenario ranges — `/api/decision/scenarios`
+
+The old `/api/forecast` endpoints were retired; these use the decision engine's `ScenarioForecaster`.
 
 | Method | Path | Params | Return |
 |---|---|---|---|
-| GET | `/indices` | — | `Map<String,String>` |
-| GET | `/` | `symbol, horizon=2W, name` | `ForecastResponse` |
+| GET | `/indices` | — | `Map<String,String>` (code → name) |
+| GET | `/` | `symbol` | `ScenarioForecast` (bands for 1 month–3 years; `method` is `VOLATILITY` up to 6 months, `EMPIRICAL` from 12 months) |
 
 ## Gmail — `/api/gmail`
 
@@ -187,6 +197,7 @@ rule — they rely entirely on the filter chain, not on defensive code in the co
 | POST | `/` | — | `{name, description}` | `Portfolio` (201) |
 | GET | `/` | — | — | `List<Portfolio>` |
 | GET | `/{id}/summary` | `id` | — | `PortfolioSummaryDto` |
+| GET | `/time-weighted-return` | — | `months=12` (1–120) | `PositionValuation.TimeWeighted` — Modified Dietz per calendar month, chained; annualised only from one year |
 | POST | `/{id}/holdings` | `id` | `AddHoldingRequest` | `Holding` (201) |
 | DELETE | `/{portfolioId}/holdings/{holdingId}` | both | — | 204 |
 | DELETE | `/{portfolioId}/holdings` | `portfolioId` | `type=all\|stocks\|mf` | `Map<String,Integer>` |
@@ -260,7 +271,26 @@ cross-domain check (`ReconciliationService.checkAll`).
 
 | Method | Path | Params | Return |
 |---|---|---|---|
-| GET | `/summary` | `fyStartYear` (opt) | `TaxResponse` |
+| GET | `/summary` | `fyStartYear`, `totalIncome`, `regime=NEW\|OLD` (all opt) | `TaxResponse` — capital gains by fund tax type after set-off, surcharge (capped at 15% on gains and dividends) and 4% cess; `totalIncomeBasis` is `ENTERED` or `RECORDED` |
+| GET | `/deferral` | `withinDays=90` (max 365) | `TaxDeferralService.Response` — lots in profit that turn long-term in the window, with tax now vs after |
+| GET | `/export` | `financialYear`, `format=csv` | CSV for ITR (per-lot long/short by fund type; exemption flag only for equity funds) |
+
+## Rebalancing — `/api/rebalancing`
+
+| Method | Path | Params/Body | Return |
+|---|---|---|---|
+| GET | `/suggestions` | — | `RebalancingSuggestionsResponse` — concentration against conventional guidelines |
+| GET | `/targets` | — | `Map<AssetClass, BigDecimal>` (EQUITY, DEBT, GOLD, CASH, OTHER) |
+| PUT | `/targets` | `Map<AssetClass, BigDecimal>`, 0–100 each, summing to 100 | saved targets (400 otherwise) |
+| GET | `/plan` | `newMoney` (opt) | `AllocationPlanResponse` — drift vs 5/25 bands, new-money split, tax-costed sell alternatives |
+
+## Scheme terms — `/api/mf/terms`
+
+| Method | Path | Body | Return |
+|---|---|---|---|
+| GET | `/` | — | `List<SchemeTermsService.View>` for every held fund |
+| GET | `/{schemeCode}` | — | `SchemeTermsService.View` |
+| PUT | `/{schemeCode}` | `{exitLoadDays, exitLoadPercent, taxTreatment, source}` — days 0–1095 and percent 0–10 together or both null; `taxTreatment` EQUITY_ORIENTED/SPECIFIED/OTHER or null; `source` required | `SchemeTermsService.View` |
 
 ## Technical — `/api/technical`
 

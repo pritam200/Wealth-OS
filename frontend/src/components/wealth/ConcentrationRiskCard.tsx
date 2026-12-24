@@ -9,12 +9,11 @@ const fmt = (n: number | null | undefined) =>
 const pct = (n: number | null | undefined) => (n == null ? '—' : `${n.toFixed(1)}%`);
 
 /**
- * Current-allocation concentration report — deliberately not a target-allocation rebalancer.
- * There is no user-defined target asset mix anywhere in this account, so every number here is
- * what is actually held today, and every trim idea is a read-only suggestion with its real
- * tax-lot-based tax cost, never an executed trade or an estimate.
+ * Current-allocation concentration report against conventional guidelines. Drift from the
+ * user's own target mix is TargetMixCard. Every trim idea is a read-only suggestion with its
+ * tax-lot-based tax cost, never an executed trade.
  */
-function TrimSuggestionRow({ s }: { s: TrimSuggestion }) {
+export function TrimSuggestionRow({ s }: { s: TrimSuggestion }) {
   const maskText = useMaskedText();
   const [open, setOpen] = useState(false);
   const ti = s.taxImpact;
@@ -81,7 +80,7 @@ export function ConcentrationRiskCard() {
         <div className="icon-badge-gold"><ShieldAlert size={16} /></div>
         <div>
           <h3 className="font-bold text-ink text-sm">Concentration Risk</h3>
-          <p className="text-gray-500 text-2xs">Your current allocation, flagged against portfolio-construction guidelines — not a target rebalance</p>
+          <p className="text-gray-500 text-2xs">Your current allocation, flagged against conventional portfolio-construction guidelines. Drift from your own mix is under Target mix.</p>
         </div>
       </div>
 

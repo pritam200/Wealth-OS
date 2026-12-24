@@ -82,8 +82,8 @@ export default {
       },
 
       backgroundImage: {
-        'brand-gradient':      'linear-gradient(135deg, #4F46E5 0%, #6D28D9 100%)',
-        'brand-gradient-soft': 'linear-gradient(135deg, rgb(79 70 229 / 0.10) 0%, rgb(79 70 229 / 0.03) 100%)',
+        'brand-gradient':      'linear-gradient(135deg, #047857 0%, #0F766E 100%)',
+        'brand-gradient-soft': 'linear-gradient(135deg, rgb(5 150 105 / 0.10) 0%, rgb(5 150 105 / 0.03) 100%)',
         hero:      'var(--hero-gradient)',
         'ai-gradient': 'var(--ai-gradient)',
         'mesh-glow': 'var(--page-wash)',

@@ -3,6 +3,7 @@ package com.marketai.tax.controller;
 import com.marketai.auth.entity.User;
 import com.marketai.tax.dto.CapitalGainsExportRow;
 import com.marketai.tax.dto.TaxResponse;
+import com.marketai.tax.lot.IncomeTaxSurcharge;
 import com.marketai.tax.service.TaxService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ContentDisposition;
@@ -21,11 +22,23 @@ import java.util.List;
 public class TaxController {
 
     private final TaxService service;
+    private final com.marketai.tax.service.TaxDeferralService deferral;
+
+    /** Short-term lots in profit that turn long-term within {@code withinDays} (default 90, max 365). */
+    @GetMapping("/deferral")
+    public ResponseEntity<com.marketai.tax.service.TaxDeferralService.Response> deferral(
+            @AuthenticationPrincipal User user, @RequestParam(required = false) Integer withinDays) {
+        return ResponseEntity.ok(deferral.candidates(user.getId(), withinDays));
+    }
 
     @GetMapping("/summary")
     public ResponseEntity<TaxResponse> summary(@AuthenticationPrincipal User user,
-                                               @RequestParam(required = false) Integer fyStartYear) {
-        return ResponseEntity.ok(service.summary(user.getId(), fyStartYear));
+                                               @RequestParam(required = false) Integer fyStartYear,
+                                               @RequestParam(required = false) java.math.BigDecimal totalIncome,
+                                               @RequestParam(required = false) String regime) {
+        IncomeTaxSurcharge.Regime r = "OLD".equalsIgnoreCase(regime)
+            ? IncomeTaxSurcharge.Regime.OLD : IncomeTaxSurcharge.Regime.NEW;
+        return ResponseEntity.ok(service.summary(user.getId(), fyStartYear, totalIncome, r));
     }
 
     /**

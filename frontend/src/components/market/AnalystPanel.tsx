@@ -1,39 +1,24 @@
 import { useEffect, useState } from 'react';
-import { TrendingUp, TrendingDown, Minus, Sparkles, Newspaper, Gauge, Loader2, ArrowRight, HelpCircle, RotateCw } from 'lucide-react';
-import { analystApi, isInsufficient, NON_CALL_LABEL, PENDING_RETRY_MS } from '../../api/analyst';
+import { TrendingUp, TrendingDown, Minus, Sparkles, Newspaper, Gauge, Loader2, HelpCircle, RotateCw } from 'lucide-react';
+import { analystApi, hitRateLabel, isInsufficient, NON_CALL_LABEL, PENDING_RETRY_MS } from '../../api/analyst';
 import type { AnalystAssessment } from '../../api/analyst';
 import { ViewPill } from '../research/ResearchPanel';
+import { HoldingTrendBadge } from '../wealth/HoldingTrendBadge';
 
 const fmt = (n: number | null | undefined) =>
   n == null ? '—' : new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(n);
 const fmtCr = (n: number | null | undefined) =>
   n == null ? '—' : n >= 1e7 ? `₹${(n / 1e7).toFixed(0)} Cr` : `₹${fmt(n)}`;
 
-const RATING: Record<string, { cls: string; Icon: any }> = {
-  BUY:  { cls: 'text-white border-transparent bg-bull-gradient shadow-glow-bull', Icon: TrendingUp },
-  HOLD: { cls: 'text-gray-200 border-surface-border bg-surface-hover', Icon: Minus },
+// The technical signal is evidence, so its chip stays muted; the decision badge below is the verdict.
+const SIGNAL: Record<string, { cls: string; Icon: any }> = {
+  BUY:  { cls: 'text-bull border-bull/30 bg-bull/5', Icon: TrendingUp },
   NO_ACTIONABLE_SIGNAL: { cls: 'text-gray-300 border-surface-border bg-surface-hover', Icon: Minus },
   NOT_RATED: { cls: 'text-gray-400 border-dashed border-gray-700 bg-transparent', Icon: HelpCircle },
   STALE_DATA: { cls: 'text-amber-300 border-dashed border-amber-500/50 bg-transparent', Icon: HelpCircle },
-  SELL: { cls: 'text-white border-transparent bg-bear-gradient shadow-glow-bear', Icon: TrendingDown },
+  SELL: { cls: 'text-bear border-bear/30 bg-bear/5', Icon: TrendingDown },
 };
 
-
-// Covers both the stock (ACCUMULATE/CONTINUE/BOOK_PROFIT/EXIT/REVIEW/HOLD) and MF
-// (CONTINUE_SIP/INCREASE_SIP/...) next-action value sets from RecommendationEngine.
-const NEXT_ACTION_TONE: Record<string, string> = {
-  ACCUMULATE: 'text-bull border-bull/40 bg-bull/10', CONTINUE: 'text-bull border-bull/40 bg-bull/10',
-  CONTINUE_SIP: 'text-bull border-bull/40 bg-bull/10', INCREASE_SIP: 'text-bull border-bull/40 bg-bull/10',
-  BOOK_PROFIT: 'text-neutral border-neutral/40 bg-neutral/10', PARTIAL_PROFIT_BOOKING: 'text-neutral border-neutral/40 bg-neutral/10',
-  EXIT: 'text-bear border-bear/40 bg-bear/10', FULL_REDEMPTION: 'text-bear border-bear/40 bg-bear/10', SWITCH_FUND: 'text-bear border-bear/40 bg-bear/10',
-  REVIEW: 'text-neutral border-neutral/40 bg-neutral/10', REBALANCE: 'text-neutral border-neutral/40 bg-neutral/10', PAUSE_SIP: 'text-neutral border-neutral/40 bg-neutral/10',
-  REDIRECT_SIP: 'text-neutral border-neutral/40 bg-neutral/10', TOP_UP: 'text-bull border-bull/40 bg-bull/10',
-  HOLD: 'text-gray-300 border-surface-border bg-surface-hover',
-  AVOID: 'text-bear border-bear/40 bg-bear/10',
-  NO_ACTIONABLE_SIGNAL: 'text-gray-300 border-surface-border bg-surface-hover',
-  STALE_DATA: 'text-amber-300 border-amber-500/40 bg-amber-500/10',
-};
-const nextActionLabel = (a: string) => a.replace(/_/g, ' ').replace(/\w\S*/g, w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
 
 /** {@code reloadKey} changes when research for this stock completes, so the research note and the action gate reload. */
 export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name?: string; reloadKey?: number }) {
@@ -80,11 +65,13 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
     return <div className="card h-32 flex items-center justify-center text-gray-500 text-xs"><Loader2 size={16} className="animate-spin mr-2" /> Downloading price history for {a.displayName ?? symbol} — the analysis appears once it's in…</div>;
   }
 
-  // Only a BUY/SELL validated on this stock's own history is a call; everything else is a
-  // labelled non-call (no actionable signal, stale or insufficient data), never a HOLD chip.
+  // The signal rule reads BUY/SELL only when validated on this stock's own history; otherwise a
+  // labelled non-call. Funds carry no signal, so they fall back to the NOT_RATED rating.
   const insufficient = isInsufficient(a);
-  const rt = (a.rating && RATING[a.rating]) || RATING.NO_ACTIONABLE_SIGNAL;
-  const ratingText = a.rating ? (NON_CALL_LABEL[a.rating] ?? a.rating) : 'Not rated';
+  const signal = a.technicalSignal ?? a.rating;
+  const rt = (signal && SIGNAL[signal]) || SIGNAL.NO_ACTIONABLE_SIGNAL;
+  const signalText = signal ? (NON_CALL_LABEL[signal] ?? `Signal ${signal}`) : 'Not rated';
+  const hitRate = hitRateLabel(a);
   const RIcon = rt.Icon;
   const barColor = (s: number) => s >= 0 ? 'bg-bull-gradient' : 'bg-bear-gradient';
 
@@ -95,8 +82,8 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
         <div className="flex items-center gap-2.5">
           <div className="icon-badge icon-badge-brand"><Gauge size={16} /></div>
           <div>
-            <h3 className="font-bold text-ink text-sm leading-tight">Analyst View</h3>
-            <div className="text-2xs text-gray-500">{a.displayName}</div>
+            <h3 className="font-bold text-ink text-sm leading-tight">Technical signal</h3>
+            <div className="text-2xs text-gray-500">{a.displayName} · 20-session rule, one input to the decision</div>
           </div>
         </div>
         {insufficient ? (
@@ -105,36 +92,21 @@ export function AnalystPanel({ symbol, name, reloadKey }: { symbol: string; name
           </span>
         ) : (
           <div className="flex items-center gap-2">
-            <span className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-lg border ${rt.cls}`}>
-              <RIcon size={16} /> {ratingText}
+            <span className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-lg border ${rt.cls}`}>
+              <RIcon size={16} /> {signalText}
             </span>
-            {a.conviction && (
-              <span className="text-2xs text-gray-500">{a.conviction.toLowerCase()} conviction (edge over base rate)</span>
-            )}
+            {hitRate && <span className="text-2xs text-gray-500">{hitRate}</span>}
           </div>
         )}
       </div>
 
-      {/* Next action — the actual answer to "why BUY/HOLD/SELL/BOOK PROFIT", not just the rating */}
-      {a.nextAction && !insufficient && (
-        <div className="rounded-xl p-3 border" style={{
-          borderColor: 'rgba(99,102,241,0.25)',
-          backgroundImage: 'linear-gradient(135deg, rgba(99,102,241,0.10), rgba(99,102,241,0.03))',
-        }}>
-          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-            <ArrowRight size={16} className="text-brand-light shrink-0" />
-            <span className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${NEXT_ACTION_TONE[a.nextAction] ?? NEXT_ACTION_TONE.HOLD}`}>
-              {nextActionLabel(a.nextAction)}
-            </span>
-            {/* confidenceScore is the measured hit rate of this call on this stock's history —
-                shown only when there is a validated call; it is not a probability of profit. */}
-            {a.confidenceScore != null && (
-              <span className="text-2xs text-gray-500">
-                right <span className="font-mono font-bold text-ink">{a.confidenceScore}%</span> of the time historically
-              </span>
-            )}
-          </div>
-          {a.nextActionReason && <p className="text-xs text-gray-300 leading-snug">{a.nextActionReason}</p>}
+      {/* The decision comes from the decision engine, which weighs this signal alongside
+          fundamentals, valuation and risk — the signal alone is never the recommendation. */}
+      {!symbol.endsWith('.MF') && (
+        <div className="rounded-xl p-3 border border-brand/25 bg-brand/5 flex items-center gap-2 flex-wrap">
+          <span className="text-2xs uppercase tracking-wide text-gray-500">Decision</span>
+          <HoldingTrendBadge symbol={symbol} name={a.displayName ?? name} />
+          <span className="text-2xs text-gray-500">Fundamentals, valuation, technicals and risk combined — click for the full report.</span>
         </div>
       )}
 

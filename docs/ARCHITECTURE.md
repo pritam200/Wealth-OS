@@ -56,7 +56,7 @@ flowchart TB
   - `SlowRequestLog` (logs `/api/*` requests ≥ 500 ms with SQL statement counts to `logs/slow-requests.log`)
   - `QueryCounter` (Hibernate `StatementInspector` counting SQL queries per HTTP request)
   - `PageCaches` (in-memory page cache executor)
-  - `SchemaPatches` (post-startup idempotent DDL patching)
+  - Schema: Flyway migrations only (`db/migration/V1..V14`); Hibernate `validate`
   - `JobHealthRecorder` (persists last run status/duration for scheduled jobs in `scheduled_job_health`)
 - **Architecture Enforcement:** ArchUnit (`HoldingLedgerInvariantTest`) enforces bytecode-level single-writer invariants on `Holding` quantities.
 

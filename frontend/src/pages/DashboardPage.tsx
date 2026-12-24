@@ -1,6 +1,9 @@
 import { useState, useCallback } from 'react';
 import { Amount, MaskedSentence } from '../components/shared/Amount';
-import { TrendingUp, PieChart, ArrowRight, Wallet, Landmark, ShieldCheck, Target, Receipt, CreditCard, Eye, EyeOff, AlertTriangle, RefreshCw, LayoutDashboard } from 'lucide-react';
+import { TrendingUp, PieChart, ArrowRight, Wallet, Landmark, ShieldCheck, Target, Receipt, CreditCard, Eye, EyeOff, AlertTriangle, RefreshCw, FileUp, Mail, Sparkles, Compass, Rocket } from 'lucide-react';
+import { useCountUp } from '../hooks/useCountUp';
+import { onboardingApi } from '../api/onboarding';
+import { ProgressBar } from '../components/shared/Progress';
 import { portfolioApi } from '../api/portfolio';
 import type { IntegrityReport } from '../api/portfolio';
 import { trackingApi } from '../api/tracking';
@@ -11,13 +14,12 @@ import type { ReconciliationIssue } from '../api/reconciliation';
 import type { PortfolioSummary } from '../types';
 import { NetWorthBar } from './tabs/Tab7RiskMatrix';
 import { usePrivacyStore } from '../store/privacyStore';
+import { useAuthStore } from '../store/authStore';
 import { LoadFailure } from '../components/shared/LoadFailure';
-import { PageHeader } from '../components/shared/PageHeader';
 import { SectionHeader } from '../components/shared/SectionHeader';
 import { Skeleton } from '../components/shared/Skeleton';
 import { SectionNav } from '../components/shared/SectionNav';
 import { PAGE_ANCHORS } from '../navigation/anchors';
-import { Button } from '../components/shared/Button';
 import { StatGrid, StatTile } from '../components/shared/StatTile';
 import { cx } from '../components/shared/cx';
 import type { Tone } from '../components/shared/cx';
@@ -33,6 +35,7 @@ import { useLoad } from './dashboard/useLoad';
 import { useCachedQuery } from '../data/useCachedQuery';
 import { Q } from '../data/queries';
 import { cardDues, readChargesSummary } from './dashboard/dashboardData';
+import { WelcomeSteps } from './dashboard/WelcomeSteps';
 import {
   AlertsCard, BankingChargesCard, CardBenefitsCard, CashFlowCard, InsightsCard, KpiRow, PerformanceCard,
   RecentTransactionsCard, UpcomingSipsCard,
@@ -186,6 +189,99 @@ function DashboardSkeleton() {
   );
 }
 
+interface QuickAction { id: number; label: string; Icon: typeof TrendingUp; tone: Tone }
+
+// Shortcuts to the things people do most; each opens the page where it happens.
+const QUICK_ACTIONS: QuickAction[] = [
+  { id: 10, label: 'Add expense', Icon: Receipt, tone: 'rose' },
+  { id: 25, label: 'Upload statement', Icon: FileUp, tone: 'sky' },
+  { id: 11, label: 'Best card to use', Icon: CreditCard, tone: 'amber' },
+  { id: 15, label: 'Sync email', Icon: Mail, tone: 'teal' },
+  { id: 12, label: 'Goals', Icon: Target, tone: 'orange' },
+  { id: 32, label: 'Discover', Icon: Compass, tone: 'violet' },
+  { id: 13, label: 'My stocks', Icon: TrendingUp, tone: 'blue' },
+  { id: 9, label: 'Ask AI', Icon: Sparkles, tone: 'fuchsia' },
+];
+
+function QuickActions({ onNavigate }: { onNavigate: (tabId: number) => void }) {
+  return (
+    <nav aria-label="Quick actions" className="card !p-2">
+      <ul className="grid grid-cols-4 lg:grid-cols-8 gap-1">
+        {QUICK_ACTIONS.map(({ id, label, Icon, tone }) => (
+          <li key={label}>
+            <button type="button" onClick={() => onNavigate(id)} className={cx('qa-tile w-full', `tone-${tone}`)}>
+              <span className="qa-icon" aria-hidden><Icon size={24} /></span>
+              <span className="leading-tight">{label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/** How many data sources are current. Shown until every one is; a failed check simply hides it. */
+function SetupNudge({ onNavigate }: { onNavigate: (tabId: number) => void }) {
+  const q = useCachedQuery('/api/onboarding/checklist', () => onboardingApi.checklist().then(r => r.data));
+  const d = q.data;
+  if (!d || d.total === 0 || d.current >= d.total) return null;
+  return (
+    <button type="button" onClick={() => onNavigate(24)}
+      className="card card-interactive tone-orange w-full text-left flex items-center gap-4">
+      <span className="chip-icon chip-icon-lg shrink-0" aria-hidden><Rocket size={20} /></span>
+      <span className="flex-1 min-w-0">
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="text-sm font-semibold text-ink">Finish setting up</span>
+          <span className="text-xs font-mono text-gray-400">{d.current} of {d.total} sources up to date</span>
+        </span>
+        <ProgressBar value={d.current} max={d.total} tone="orange" label="Sources up to date" className="mt-2" />
+        <span className="block text-xs text-gray-500 mt-1.5">Each source you connect makes every figure here more complete.</span>
+      </span>
+      <ArrowRight size={20} aria-hidden className="text-tone-ink shrink-0" />
+    </button>
+  );
+}
+
+function greeting(now: Date, name: string | undefined): string {
+  const h = now.getHours();
+  const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const first = name?.trim().split(/\s+/)[0];
+  return first ? `${part}, ${first}` : part;
+}
+
+// Light fills that stay legible on the green hero; each asset class keeps one hue.
+const ALLOCATION: { key: 'equityPercent' | 'debtPercent' | 'cashPercent' | 'otherPercent'; label: string; color: string }[] = [
+  { key: 'equityPercent', label: 'Equity', color: '#A7F3D0' },
+  { key: 'debtPercent', label: 'Debt', color: '#93C5FD' },
+  { key: 'cashPercent', label: 'Cash', color: '#FDE68A' },
+  { key: 'otherPercent', label: 'Other', color: '#E9D5FF' },
+];
+
+/** Where the assets sit. The bar is drawn only when figures are shown, so hidden mode leaks no proportions. */
+function AllocationStrip({ wealth, masked }: { wealth: PortfolioContext; masked: boolean }) {
+  const parts = ALLOCATION.map(a => ({ ...a, pct: wealth[a.key] ?? null })).filter(a => a.pct !== null && a.pct > 0) as
+    { key: string; label: string; color: string; pct: number }[];
+  if (!parts.length || !(wealth.totalAssets > 0)) return null;
+  return (
+    <div className="mt-5">
+      {!masked && (
+        <div className="flex h-2.5 rounded-full overflow-hidden bg-white/15 gap-0.5" role="img"
+          aria-label={`Assets: ${parts.map(p => `${p.label} ${p.pct.toFixed(0)}%`).join(', ')}`}>
+          {parts.map(p => <span key={p.key} style={{ width: `${p.pct}%`, background: p.color }} />)}
+        </div>
+      )}
+      <ul className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-white/90">
+        {parts.map(p => (
+          <li key={p.key} className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full" style={{ background: p.color }} aria-hidden />
+            {p.label} <span className="font-mono font-semibold text-white"><Amount value={`${p.pct.toFixed(0)}%`} /></span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 // Landing page — net worth + allocation + quick links only, no recommendations of its own.
 // Tab switching in this app is local state (see App.tsx AppShell), not routed — so navigation
 // out of this page goes through the same onNavigate(tabId) callback the sidebar uses.
@@ -226,6 +322,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
   // Shared with the Topbar's eye toggle — one privacy switch controls every screen.
   const masked = usePrivacyStore(s => s.masked);
   const toggleMasked = usePrivacyStore(s => s.toggle);
+  const userName = useAuthStore(s => s.user?.name);
 
   const reloadCore = core.reload;
   const reloadIntegrity = integrity.reload;
@@ -233,6 +330,7 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
   const load = useCallback(() => { void Promise.all([reloadCore(), reloadIntegrity(), reloadRecon()]); }, [reloadCore, reloadIntegrity, reloadRecon]);
 
   const netWorth = wealth?.netWorth ?? 0;
+  const shownNetWorth = useCountUp(netWorth, { enabled: !masked && !failed });
 
   const now = new Date();
   const year = now.getFullYear();
@@ -257,32 +355,27 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
   const monthLabel = now.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
   const flaggedCharges = readChargesSummary(charges.data)?.flagged ?? 0;
 
+  // A brand-new account: nothing owned, owed or tracked yet. It gets a guided start instead of a wall of empty widgets.
+  const isNew = !failed && !!wealth && wealth.totalAssets === 0 && (wealth.totalLiabilities ?? wealth.loansOutstanding ?? 0) === 0
+    && holdingCount === 0 && !cards.loading && cards.error === null && (cards.data?.length ?? 0) === 0;
+
   if (loading) return <DashboardSkeleton />;
 
   return (
     <div className="space-y-6">
-      <PageHeader art="dashboard"
-        Icon={LayoutDashboard}
-        title="Dashboard"
-        subtitle="Your net worth, what needs attention, and a shortcut to every module"
-        actions={<Button size="sm" Icon={RefreshCw} onClick={load}>Refresh</Button>}
-      />
-      {integrityReport && <IntegrityBanner report={integrityReport} onMerged={load} />}
-      <NewCardsBanner />
-      {reconFailed
-        ? <LoadFailure what="the data-integrity checks" onRetry={load} />
-        : <ReconciliationBanner issues={otherIssues} onOpen={onNavigate ? () => onNavigate(22) : undefined} />}
-      {partialHoldingsFailed && <LoadFailure what="some of your portfolio holdings" onRetry={load} />}
-      <SectionNav items={PAGE_ANCHORS[0]} />
       {/* ── Hero ── */}
       <div id="dash-networth" className="scroll-mt-anchor card-hero grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] items-center">
         <div>
+          <div className="flex items-center justify-between gap-3 mb-3">
+            <h2 className="text-base font-bold text-white">{greeting(now, userName)}</h2>
+            <button type="button" onClick={load} aria-label="Refresh dashboard" title="Refresh" className="btn-icon"><RefreshCw size={20} aria-hidden /></button>
+          </div>
           <div className="flex items-center gap-2 stat-label mb-2">
             <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-white/20" aria-hidden><ShieldCheck size={16} /></span>
             Your net worth today
           </div>
           <div className="flex items-center gap-3">
-            <div className="stat-value-hero">{failed ? '—' : masked ? '••••••' : fmtINR(netWorth)}</div>
+            <div className="stat-value-hero">{failed ? '—' : masked ? '••••••' : fmtINR(Math.round(shownNetWorth))}</div>
             <button onClick={toggleMasked}
               aria-label={masked ? 'Show net worth' : 'Hide net worth'}
               title={masked ? 'Show net worth' : 'Hide net worth'}
@@ -295,17 +388,32 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
               ? 'Your figures could not be loaded — this is a connection problem, not an empty portfolio.'
               : holdingCount > 0
               ? `Across ${holdingCount} holding${holdingCount !== 1 ? 's' : ''} and your tracked assets & liabilities.`
+              : isNew
+              ? 'Nothing added yet. Follow the steps below and this fills in by itself.'
               : 'Add holdings under My Wealth to see your full picture here.'}
           </p>
+          {!failed && wealth && <AllocationStrip wealth={wealth} masked={masked} />}
         </div>
         {!failed && wealth && (
-          <StatGrid cols={3} className="!grid-cols-1 min-[520px]:!grid-cols-3">
+          <StatGrid cols={3} className="hero-rows !grid-cols-1 min-[520px]:!grid-cols-3 !gap-2 min-[520px]:!gap-3">
             <StatTile label="Total assets" value={fmtINR(wealth.totalAssets)} Icon={Wallet} tone="teal" />
             <StatTile label="Liabilities" value={fmtINR(wealth.totalLiabilities ?? wealth.loansOutstanding)} Icon={CreditCard} tone="rose" />
             <StatTile label="Holdings tracked" value={String(holdingCount)} Icon={TrendingUp} tone="green" sensitive={false} />
           </StatGrid>
         )}
       </div>
+
+      {isNew && <WelcomeSteps hasCards={false} onNavigate={onNavigate} />}
+      <QuickActions onNavigate={onNavigate} />
+      {!isNew && <SetupNudge onNavigate={onNavigate} />}
+      {integrityReport && <IntegrityBanner report={integrityReport} onMerged={load} />}
+      <NewCardsBanner />
+      {reconFailed
+        ? <LoadFailure what="the data-integrity checks" onRetry={load} />
+        : <ReconciliationBanner issues={otherIssues} onOpen={onNavigate ? () => onNavigate(22) : undefined} />}
+      {partialHoldingsFailed && <LoadFailure what="some of your portfolio holdings" onRetry={load} />}
+      {!isNew && (<>
+      <SectionNav items={PAGE_ANCHORS[0]} />
 
       {failed || !wealth ? null : <KpiRow wealth={wealth} summaries={summaries} onNavigate={onNavigate} />}
 
@@ -344,6 +452,8 @@ export function DashboardPage({ onNavigate }: { onNavigate: (tabId: number) => v
         />
         <InsightsCard state={insights} onNavigate={onNavigate} />
       </div>
+
+      </>)}
 
       {/* ── Quick links — every module one tap away, no recommendation content duplicated here ── */}
       <section id="dash-modules" aria-labelledby="jump-to" className="scroll-mt-anchor">

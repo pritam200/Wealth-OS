@@ -27,7 +27,8 @@ public interface MfRedemptionRepository extends JpaRepository<MfRedemption, Long
 
     /**
      * Long-term gains already realised in a financial year — the running figure the ₹1,25,000
-     * exemption is consumed from. Includes MIXED redemptions' longTermGain parcel.
+     * exemption is consumed from. Includes MIXED redemptions' longTermGain parcel. Funds known not
+     * to be equity-oriented are left out: the exemption is for 112A gains only.
      * Null when there are none.
      */
     @Query("""
@@ -38,6 +39,7 @@ public interface MfRedemptionRepository extends JpaRepository<MfRedemption, Long
         END) FROM MfRedemption r
         WHERE r.userId = :userId
           AND r.redemptionDate >= :fyStart AND r.redemptionDate <= :fyEnd
+          AND (r.taxTreatment IS NULL OR r.taxTreatment NOT IN ('SPECIFIED', 'OTHER'))
         """)
     BigDecimal sumLongTermGainsInFy(@Param("userId") Long userId,
                                     @Param("fyStart") LocalDate fyStart,

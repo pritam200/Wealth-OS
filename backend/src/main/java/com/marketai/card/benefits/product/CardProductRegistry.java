@@ -105,14 +105,20 @@ public final class CardProductRegistry {
             HDFC_DAM + "moneyback-plus-credit-card/pdf/MBPlus-TnCs.pdf", true),
         seed(HDFC, "HDFC_MONEYBACK_PLUS", TERMS, PDF, "HDFC MoneyBack+ quarterly spends milestone programme (06 Feb 2026)",
             HDFC_DAM + "millennia-credit-card/pdf/quarterly-spends-milestone-program-mb.pdf", true),
-        seed(HDFC, null, MITC, PDF, "HDFC credit cards MITC v4.21 (07 Dec 2026)",
+        seed(HDFC, null, MITC, PDF, "HDFC credit cards MITC v4.25 (21 Dec 2026)",
             HDFC_DAM + "personal-mitc/mitc-in-english.pdf", true),
         // Named as official but not found in the research output, so not verified yet.
         seed(HDFC, "HDFC_MONEYBACK_PLUS", TERMS, HTML, "HDFC MoneyBack+ fees and charges page",
             HDFC_SITE + "/credit-cards/moneyback-plus-credit-card/fees-and-charges", false),
-        // No research for Regalia Gold yet: a placeholder following the MoneyBack+ pattern, never requested.
-        seed(HDFC, "HDFC_REGALIA_GOLD", PRODUCT_PAGE, HTML, "HDFC Regalia Gold product page (unverified placeholder)",
-            HDFC_SITE + "/credit-cards/regalia-gold-credit-card", false),
+        // HDFC Regalia Gold: read from hdfc.bank.in on 24 Dec 2026.
+        seed(HDFC, "HDFC_REGALIA_GOLD", PRODUCT_PAGE, HTML, "HDFC Regalia Gold product page",
+            HDFC_SITE + "/credit-cards/regalia-gold-credit-card", true),
+        seed(HDFC, "HDFC_REGALIA_GOLD", TERMS, PDF, "HDFC Regalia Gold milestone and welcome benefit T&C",
+            HDFC_DAM + "regalia-gold-credit-card/terms-and-conditions.pdf", true),
+        seed(HDFC, "HDFC_REGALIA_GOLD", TERMS, PDF, "HDFC Regalia Gold Boarding Edge and lounge T&C",
+            HDFC_DAM + "regalia-gold-credit-card/pdfs/regalia-gold-travel-edge-tnc.pdf", true),
+        seed(HDFC, "HDFC_REGALIA_GOLD", TERMS, PDF, "HDFC Regalia Gold reward points redemption through SmartBuy",
+            HDFC_DAM + "regalia-gold-credit-card/reward-points-redemption-through-smartbuy.pdf", true),
 
         // IDFC FIRST: read from idfcfirst.bank.in by an earlier research pass.
         seed(IDFC_FIRST, "IDFC_FIRST_WEALTH", PRODUCT_PAGE, HTML, "IDFC FIRST Wealth product page",

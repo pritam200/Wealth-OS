@@ -8,6 +8,7 @@ import type { HoldingDto } from '../../types';
 import { useMaskedText } from '../../hooks/useMasked';
 import { StatTile } from '../../components/shared/StatTile';
 import { LoadFailure } from '../../components/shared/LoadFailure';
+import { EmptyState } from '../../components/shared/EmptyState';
 import { downloadCsv } from '../../utils/csv';
 import { format } from 'date-fns';
 import { KpiStrip, ScrollRegion, StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
@@ -124,6 +125,7 @@ export function Tab14Dividends() {
   return (
     <TabWorkspace fill>
       <StickyToolbar
+        Icon={Coins}
         title="Dividends"
         filters={
           <>
@@ -135,7 +137,7 @@ export function Tab14Dividends() {
             <div className="inline-flex items-center gap-2 shrink-0" role="group" aria-label="Period">
               {([['all', 'All'], ['quarter', 'This quarter'], ['month', 'This month']] as const).map(([key, label]) => (
                 <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
-                  className={`min-h-[36px] px-3 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors ${filter === key ? 'bg-neutral/15 border-neutral/40 text-neutral' : 'border-surface-border bg-surface-card text-gray-500 hover:text-ink hover:bg-surface-hover'}`}>
+                  className={`min-h-[36px] px-3 rounded-full border text-xs font-semibold whitespace-nowrap transition-colors ${filter === key ? 'bg-sec/[0.12] border-sec/40 text-sec-ink' : 'border-surface-border bg-surface-card text-gray-500 hover:text-ink hover:bg-surface-hover'}`}>
                   {label}
                 </button>
               ))}
@@ -214,12 +216,12 @@ export function Tab14Dividends() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 flex-1 min-h-0 lg:grid-rows-[minmax(0,1fr)]">
         {/* Dividend list: the table is the only thing that scrolls. */}
         <div className="lg:col-span-2 card flex flex-col min-h-[18rem] lg:min-h-0 !p-3">
-          <h3 className="section-title shrink-0"><Coins size={16} className="text-neutral" /> Dividend history</h3>
+          <h3 className="section-title shrink-0"><Coins size={16} className="text-sec-ink" /> Dividend history</h3>
 
           {loading ? (
             <div className="space-y-2" role="status" aria-busy="true" aria-label="Loading dividends">{[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-12 rounded-lg" />)}</div>
           ) : filtered.length === 0 ? (
-            <p className="text-center text-gray-600 py-8 text-sm">No dividends recorded for this period.</p>
+            <EmptyState illustration="growth" illustrationSize="sm" title="No dividends in this period" description="Dividends appear here as they are found in your bank statements and emails, or when you add one." />
           ) : (
             <>
               <div className="table-scroll flex-1 min-h-0 !max-h-none" role="region" aria-label="Dividend history" tabIndex={0} data-scroll-region>
@@ -256,10 +258,10 @@ export function Tab14Dividends() {
                           {format(new Date(d.incomeDate), 'dd MMM yyyy')}
                         </td>
                         <td className="text-right">
-                          <span className="text-neutral font-mono font-semibold text-sm">{maskText(fmtINR(d.amount))}</span>
+                          <span className="text-bull font-mono font-semibold text-sm">{maskText(fmtINR(d.amount))}</span>
                         </td>
                         <td className="text-center">
-                          <span className={`badge text-2xs ${isAuto ? 'badge-brand' : 'badge-neutral'}`}>
+                          <span className={`badge text-2xs ${isAuto ? 'badge-brand' : 'badge-muted'}`}>
                             {isAuto ? 'Gmail' : 'Manual'}
                           </span>
                         </td>
@@ -291,9 +293,9 @@ export function Tab14Dividends() {
         {/* Sidebar — by company & monthly breakdown */}
         <ScrollRegion label="Dividends by company and month" from="lg" className="space-y-4">
           <div className="card">
-            <h3 className="section-title"><Building2 size={16} className="text-neutral" /> By Company</h3>
+            <h3 className="section-title"><Building2 size={16} className="text-sec-ink" /> By Company</h3>
             {companySorted.length === 0 ? (
-              <p className="text-gray-600 text-xs text-center py-4">No data yet.</p>
+              <EmptyState Icon={Coins} tone="green" className="!py-4" title="Nothing yet" />
             ) : (
               <div className="space-y-2">
                 {companySorted.map(([co, data]) => (
@@ -302,7 +304,7 @@ export function Tab14Dividends() {
                       <div className="text-ink text-xs font-medium">{co}</div>
                       <div className="text-2xs text-gray-600">{data.count} payment{data.count > 1 ? 's' : ''}</div>
                     </div>
-                    <span className="text-neutral font-mono text-xs font-semibold">{maskText(fmtINR(data.total))}</span>
+                    <span className="text-bull font-mono text-xs font-semibold">{maskText(fmtINR(data.total))}</span>
                   </div>
                 ))}
               </div>
@@ -310,9 +312,9 @@ export function Tab14Dividends() {
           </div>
 
           <div className="card">
-            <h3 className="section-title"><Calendar size={16} className="text-neutral" /> Monthly Breakdown</h3>
+            <h3 className="section-title"><Calendar size={16} className="text-sec-ink" /> Monthly Breakdown</h3>
             {monthSorted.length === 0 ? (
-              <p className="text-gray-600 text-xs text-center py-4">No data yet.</p>
+              <EmptyState Icon={Coins} tone="green" className="!py-4" title="Nothing yet" />
             ) : (
               <div className="space-y-1.5">
                 {monthSorted.map(([month, amt]) => {
@@ -321,10 +323,10 @@ export function Tab14Dividends() {
                     <div key={month}>
                       <div className="flex items-center justify-between text-xs mb-0.5">
                         <span className="text-gray-400">{format(new Date(month + '-01'), 'MMM yyyy')}</span>
-                        <span className="text-neutral font-mono">{maskText(fmtINR(amt))}</span>
+                        <span className="text-bull font-mono">{maskText(fmtINR(amt))}</span>
                       </div>
                       <div className="h-1.5 bg-surface-hover rounded-full overflow-hidden">
-                        <div className="h-full bg-neutral/60 rounded-full" style={{ width: `${Math.max(pct, 2)}%` }} />
+                        <div className="h-full bg-bull-vivid/70 rounded-full" style={{ width: `${Math.max(pct, 2)}%` }} />
                       </div>
                     </div>
                   );

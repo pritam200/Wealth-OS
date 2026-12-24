@@ -14,6 +14,8 @@ import com.marketai.redemption.repository.ReinvestmentFundingLinkRepository;
 import com.marketai.redemption.entity.MfRedemption;
 import com.marketai.redemption.entity.Reinvestment;
 import com.marketai.redemption.repository.MfRedemptionRepository;
+import com.marketai.fundtax.FundTaxRules;
+import com.marketai.ports.FundTerms;
 import com.marketai.tax.lot.CapitalGainsRates;
 import com.marketai.tax.lot.FifoLedger;
 import com.marketai.tax.lot.FyExemptionLedger;
@@ -53,6 +55,33 @@ public class RedemptionService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.tax.lot.LotConsumptionRepository lotConsumptionRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FundTerms fundTerms;
+
+    /** How this fund's gains are taxed on the sale date; UNKNOWN keeps the equity-fund split and rates. */
+    private record Fund(FundTaxRules.Treatment treatment, boolean listed) {
+        static final Fund UNKNOWN = new Fund(FundTaxRules.Treatment.UNKNOWN, false);
+        boolean slabTaxed() { return treatment == FundTaxRules.Treatment.SPECIFIED || treatment == FundTaxRules.Treatment.OTHER; }
+
+        /** Long-term under this fund's rules; the equity 12-month test when the fund or date is unknown. */
+        boolean longTerm(LocalDate acquiredOn, LocalDate soldOn, boolean equityAnswer) {
+            FundTaxRules.LotRule rule = FundTaxRules.lotRule(treatment, listed, acquiredOn, soldOn);
+            return rule != null ? rule.longTerm() : equityAnswer;
+        }
+    }
+
+    private Fund fund(Long userId, Holding holding, LocalDate soldOn) {
+        if (fundTerms == null || holding == null) return Fund.UNKNOWN;
+        try {
+            FundTerms.Terms t = fundTerms.terms(userId, holding.getAmfiSchemeCode(), holding.getIsin());
+            FundTaxRules.Classification c = FundTaxRules.classify(t.amfiCategory(), t.taxTreatment(), soldOn);
+            return new Fund(c.treatment(), FundTaxRules.listed(t.amfiCategory()));
+        } catch (Exception e) {
+            log.warn("Fund tax type unavailable for {}: {}", holding.getSymbol(), e.getMessage());
+            return Fund.UNKNOWN;
+        }
+    }
+
     @Transactional
     public MfRedemption recordRedemption(Long userId, Holding holding, BigDecimal unitsRedeemed, BigDecimal nav,
                                          BigDecimal costBasisFallback, LocalDate redemptionDate,
@@ -73,10 +102,11 @@ public class RedemptionService {
         LocalDate today = redemptionDate;
         BigDecimal redeemedAmount = nav.multiply(unitsRedeemed).setScale(2, RoundingMode.HALF_UP);
 
-        FifoSplit split = fifoSplit(holding, saleTransactionId, unitsRedeemed, nav, costBasisFallback, today);
+        Fund fund = fund(userId, holding, today);
+        FifoSplit split = fifoSplit(holding, saleTransactionId, unitsRedeemed, nav, costBasisFallback, today, fund);
         BigDecimal gain = split.stGain.add(split.ltGain);
         String gainType = split.gainType();
-        BigDecimal tax = estimateTax(userId, split.stGain, split.ltGain, today);
+        BigDecimal tax = estimateTax(userId, split.stGain, split.ltGain, today, fund);
 
         MfRedemption redemption = MfRedemption.builder()
             .userId(userId).symbol(holding.getSymbol()).fundName(holding.getName())
@@ -89,7 +119,7 @@ public class RedemptionService {
             .investedValueAtRedemption(split.cost).redemptionDate(today)
             .holdingPeriodDays(split.holdingPeriodDays).gainType(gainType)
             .capitalGain(gain).shortTermGain(split.stGain).longTermGain(split.ltGain)
-            .estimatedTax(tax)
+            .estimatedTax(tax).taxTreatment(fund.treatment().name())
             .reinvestedAmount(BigDecimal.ZERO).status("ACTIVE")
             .build();
         MfRedemption saved = redemptionRepo.save(redemption);
@@ -142,7 +172,8 @@ public class RedemptionService {
         if (units == null || units.signum() <= 0 || nav == null || nav.signum() <= 0) return r;
         LocalDate date = saleTxn.getTransactionDate() != null ? saleTxn.getTransactionDate() : r.getRedemptionDate();
         BigDecimal redeemedAmount = nav.multiply(units).setScale(2, RoundingMode.HALF_UP);
-        FifoSplit split = fifoSplit(holding, saleTxn.getId(), units, nav, r.getInvestedValueAtRedemption(), date);
+        Fund fund = fund(r.getUserId(), holding, date);
+        FifoSplit split = fifoSplit(holding, saleTxn.getId(), units, nav, r.getInvestedValueAtRedemption(), date, fund);
         BigDecimal gain = split.stGain.add(split.ltGain);
         r.setUnitsRedeemed(units);
         r.setNavAtRedemption(nav);
@@ -153,7 +184,8 @@ public class RedemptionService {
         r.setCapitalGain(gain);
         r.setShortTermGain(split.stGain);
         r.setLongTermGain(split.ltGain);
-        r.setEstimatedTax(estimateTax(r.getUserId(), split.stGain, split.ltGain, date));
+        r.setEstimatedTax(estimateTax(r.getUserId(), split.stGain, split.ltGain, date, fund));
+        r.setTaxTreatment(fund.treatment().name());
         MfRedemption saved = redemptionRepo.save(r);
         if (lotConsumptionRepo != null && saved.getId() != null) {
             List<com.marketai.tax.lot.LotConsumption> rows =
@@ -238,14 +270,14 @@ public class RedemptionService {
     }
 
     private FifoSplit fifoSplit(Holding holding, Long saleTransactionId, BigDecimal unitsRedeemed,
-                                BigDecimal nav, BigDecimal costBasisFallback, LocalDate redemptionDate) {
+                                BigDecimal nav, BigDecimal costBasisFallback, LocalDate redemptionDate, Fund fund) {
         if (holding.getId() == null) {
-            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate);
+            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate, fund);
         }
         List<Transaction> ledger = transactionRepository
             .findByHoldingIdOrderByTransactionDateAscIdAsc(holding.getId());
         if (ledger.isEmpty()) {
-            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate);
+            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate, fund);
         }
         List<FifoLedger.Trade> trades = ledger.stream().map(FifoLedger.Trade::of).toList();
         FifoLedger.Result r = FifoLedger.replay(trades);
@@ -274,14 +306,16 @@ public class RedemptionService {
                 log.warn("MF redemption {} used average-cost fallback: unmatched units {}",
                     holding.getSymbol(), r.unmatchedUnits());
             }
-            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate);
+            return averageCostFallback(holding, unitsRedeemed, nav, costBasisFallback, redemptionDate, fund);
         }
 
         BigDecimal cost = BigDecimal.ZERO, st = BigDecimal.ZERO, lt = BigDecimal.ZERO;
         LocalDate earliest = null;
         for (FifoLedger.Disposal d : mine) {
             cost = cost.add(d.cost());
-            if (d.longTerm()) lt = lt.add(d.gain());
+            boolean longTerm = d.acquisitionDateUnknown() ? d.longTerm()
+                : fund.longTerm(d.acquiredOn(), d.soldOn(), d.longTerm());
+            if (longTerm) lt = lt.add(d.gain());
             else st = st.add(d.gain());
             if (!d.acquisitionDateUnknown() && d.acquiredOn() != null
                     && (earliest == null || d.acquiredOn().isBefore(earliest))) {
@@ -294,13 +328,14 @@ public class RedemptionService {
     }
 
     private FifoSplit averageCostFallback(Holding holding, BigDecimal unitsRedeemed, BigDecimal nav,
-                                          BigDecimal costBasisFallback, LocalDate redemptionDate) {
+                                          BigDecimal costBasisFallback, LocalDate redemptionDate, Fund fund) {
         BigDecimal cost = costBasisFallback != null
             ? costBasisFallback.setScale(2, RoundingMode.HALF_UP)
             : holding.getAverageCost().multiply(unitsRedeemed).setScale(2, RoundingMode.HALF_UP);
         BigDecimal proceeds = nav.multiply(unitsRedeemed).setScale(2, RoundingMode.HALF_UP);
         BigDecimal gain = proceeds.subtract(cost);
-        boolean longTerm = CapitalGainsRates.isLongTerm(holding.getBuyDate(), redemptionDate);
+        boolean longTerm = fund.longTerm(holding.getBuyDate(), redemptionDate,
+            CapitalGainsRates.isLongTerm(holding.getBuyDate(), redemptionDate));
         Long days = holding.getBuyDate() != null
             ? ChronoUnit.DAYS.between(holding.getBuyDate(), redemptionDate) : null;
         return longTerm
@@ -308,14 +343,22 @@ public class RedemptionService {
             : new FifoSplit(cost, gain.setScale(2, RoundingMode.HALF_UP), BigDecimal.ZERO.setScale(2), days);
     }
 
+    /** The top slab, used to price slab-taxed parcels: the holder's own slab is not known here. */
+    static final BigDecimal TOP_SLAB = new BigDecimal("0.30");
+
     /**
      * Estimated tax on this redemption's gains, including the 4% cess. Short-term and long-term
-     * parcels are taxed separately; the ₹1,25,000 long-term exemption is consumed from a running
-     * financial-year balance via {@link FyExemptionLedger}.
+     * parcels are taxed separately. For an equity-oriented fund the ₹1,25,000 long-term exemption
+     * is consumed from a running financial-year balance via {@link FyExemptionLedger}; for a
+     * specified or other fund the short-term parcel is priced at the top slab and the long-term
+     * parcel at 12.5% with no exemption.
      */
-    private BigDecimal estimateTax(Long userId, BigDecimal stGain, BigDecimal ltGain, LocalDate asOf) {
+    private BigDecimal estimateTax(Long userId, BigDecimal stGain, BigDecimal ltGain, LocalDate asOf, Fund fund) {
         BigDecimal st = stGain == null ? BigDecimal.ZERO : stGain.max(BigDecimal.ZERO);
         BigDecimal lt = ltGain == null ? BigDecimal.ZERO : ltGain.max(BigDecimal.ZERO);
+        if (fund.slabTaxed()) {
+            return CapitalGainsRates.withCess(st.multiply(TOP_SLAB).add(lt.multiply(CapitalGainsRates.LTCG_RATE)));
+        }
         BigDecimal stTax = st.multiply(CapitalGainsRates.STCG_RATE);
 
         int fyStartYear = FyExemptionLedger.fyStartYearFor(asOf);
@@ -460,7 +503,7 @@ public class RedemptionService {
      * Rule-based staged deployment plan for the remaining cash — NOT continuous AI market
      * monitoring (out of scope for this v1; see class-level note in DeploymentPlan). The
      * "after a correction" trigger is a real number derived from Nifty 50's realised
-     * volatility (VolatilityModel, the same model ForecastService uses), not a vague "wait for a dip".
+     * volatility ({@link com.marketai.technical.service.PullbackTrigger}), not a vague "wait for a dip".
      */
     public DeploymentPlan getDeploymentPlan(Long userId, Long redemptionId) {
         MfRedemption r = redemptionRepo.findById(redemptionId)
@@ -474,7 +517,7 @@ public class RedemptionService {
 
         String trigger = "Nifty 50 volatility unavailable — no pullback level is set; deploy this tranche by SIP instead.";
         try {
-            String t = com.marketai.forecast.model.VolatilityModel.pullbackTrigger(technicalIndicatorService.analyse(NIFTY_SYMBOL), 20);
+            String t = com.marketai.technical.service.PullbackTrigger.of(technicalIndicatorService.analyse(NIFTY_SYMBOL), 20);
             if (t != null) trigger = t;
         } catch (Exception e) {
             log.debug("Could not compute pullback trigger: {}", e.getMessage());

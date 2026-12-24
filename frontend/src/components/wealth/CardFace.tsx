@@ -44,9 +44,38 @@ const BY_ISSUER: Record<string, Theme> = {
 
 const FALLBACK: Theme = { bg: 'linear-gradient(135deg,#334155 0%,#1e293b 60%,#0f172a 100%)', ink: '#f1f5f9', accent: '#94a3b8' };
 
+/** Falls back to a bank named inside the card name ("HDFC Regalia Gold") when no issuer is given. */
 function themeFor(name: string | null, issuer: string | null): Theme {
   for (const [re, t] of BY_NAME) if (re.test(name ?? '')) return t;
-  return BY_ISSUER[issuer ?? ''] ?? FALLBACK;
+  if (issuer && BY_ISSUER[issuer]) return BY_ISSUER[issuer];
+  const lower = (name ?? '').toLowerCase();
+  const named = Object.keys(BY_ISSUER).find(k => lower.includes(k.toLowerCase()));
+  return named ? BY_ISSUER[named] : FALLBACK;
+}
+
+/** Small card image (56×35) for lists: the card's colours, its chip and the network mark. */
+export function CardThumb({ name, issuer = null, network = null, className = '' }: {
+  name: string; issuer?: string | null; network?: string | null; className?: string;
+}) {
+  const t = themeFor(name, issuer);
+  const n = (network ?? '').toLowerCase();
+  return (
+    <span aria-hidden className={`relative inline-block w-14 h-[35px] shrink-0 rounded-md overflow-hidden shadow-md ring-1 ring-black/10 ${className}`}
+      style={{ background: t.bg }}>
+      <span className="absolute inset-0" style={{ background: 'radial-gradient(120% 90% at 90% -20%, rgba(255,255,255,0.35), transparent 60%)' }} />
+      <span className="absolute -right-3 -bottom-4 w-9 h-9 rounded-full opacity-30" style={{ background: t.accent }} />
+      <span className="absolute left-1.5 top-[13px] w-[11px] h-2 rounded-[2px]" style={{ background: 'linear-gradient(135deg,#f6e27a,#cfa63c)' }} />
+      {n.includes('master') ? (
+        <span className="absolute right-1 bottom-1 flex">
+          <span className="w-2 h-2 rounded-full bg-[#eb001b]" /><span className="w-2 h-2 -ml-[3px] rounded-full bg-[#f79e1b]/90" />
+        </span>
+      ) : (
+        <span className="absolute right-1 bottom-0.5 text-[7px] font-bold italic leading-none" style={{ color: t.ink }}>
+          {n.includes('visa') ? 'VISA' : n.includes('rupay') ? 'RuPay' : n.includes('amex') ? 'AMEX' : ''}
+        </span>
+      )}
+    </span>
+  );
 }
 
 function Chip() {

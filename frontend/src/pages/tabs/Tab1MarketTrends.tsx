@@ -1,9 +1,10 @@
 import { useEffect, useState, useCallback } from 'react';
 import { marketApi } from '../../api/market';
 import type { MarketOverview, IndexQuote } from '../../types';
-import { TrendingUp, TrendingDown, Minus, Activity } from 'lucide-react';
+import { TrendingUp, TrendingDown, Minus, Activity, Gauge } from 'lucide-react';
 import { LoadFailure } from '../../components/shared/LoadFailure';
 import { PageHeader } from '../../components/shared/PageHeader';
+import { EmptyState } from '../../components/shared/EmptyState';
 import { useVisibleInterval } from '../../hooks/useTabVisible';
 
 const fmtPct = (n: number | null | undefined) =>
@@ -50,8 +51,8 @@ function SentimentMeter({ sectors }: { sectors: { changePercent: number }[] }) {
   if (!sectors.length) {
     return (
       <div className="card">
-        <div className="stat-label mb-2">Market Sentiment</div>
-        <p className="text-gray-600 text-xs py-10 text-center">No sector data available.</p>
+        <h3 className="section-title"><Gauge size={16} className="text-brand-light" /> Market Sentiment</h3>
+        <EmptyState illustration="offline" illustrationSize="sm" title="No sector data right now" description="Sector moves show here once market data is available." />
       </div>
     );
   }
@@ -69,7 +70,7 @@ function SentimentMeter({ sectors }: { sectors: { changePercent: number }[] }) {
   return (
     <div className="card">
       <div className="flex items-start justify-between mb-4">
-        <div className="stat-label">Market Sentiment</div>
+        <h3 className="section-title mb-0"><Gauge size={16} className="text-brand-light" /> Market Sentiment</h3>
         <span className={pill}>{label}</span>
       </div>
 
@@ -154,6 +155,7 @@ export function Tab1MarketTrends() {
 
   return (
     <div className="space-y-4">
+      <PageHeader art="markets" Icon={Activity} title="Market Trends" subtitle="Where the market is leaning today, and which sectors are driving it" />
       {failed && <LoadFailure what="live market data" onRetry={load} />}
       <TickerRibbon indices={[
         { label: 'NIFTY 50', index: overview?.nifty50 },
@@ -162,8 +164,6 @@ export function Tab1MarketTrends() {
         { label: 'NIFTY MIDCAP', index: overview?.niftyMidcap },
       ]} />
 
-      <PageHeader art="markets" Icon={Activity} title="Market Trends" subtitle="Where the market is leaning today, and which sectors are driving it" />
-
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <SentimentMeter sectors={sectors} />
 
@@ -171,7 +171,7 @@ export function Tab1MarketTrends() {
           <h3 className="section-title"><TrendingUp size={16} className="text-bull" /> Leading Sectors</h3>
           <div className="space-y-2.5">
             {topGain.map(s => <SectorRow key={s.sector} sector={s.sector} changePercent={s.changePercent} max={maxAbs} />)}
-            {topGain.length === 0 && <p className="text-gray-600 text-xs text-center py-6">No data</p>}
+            {topGain.length === 0 && <EmptyState Icon={TrendingUp} tone="bull" className="!py-4" title="No sector data" />}
           </div>
         </div>
 
@@ -179,7 +179,7 @@ export function Tab1MarketTrends() {
           <h3 className="section-title"><TrendingDown size={16} className="text-bear" /> Lagging Sectors</h3>
           <div className="space-y-2.5">
             {topLose.map(s => <SectorRow key={s.sector} sector={s.sector} changePercent={s.changePercent} max={maxAbs} />)}
-            {topLose.length === 0 && <p className="text-gray-600 text-xs text-center py-6">No data</p>}
+            {topLose.length === 0 && <EmptyState Icon={TrendingDown} tone="bear" className="!py-4" title="No sector data" />}
           </div>
         </div>
       </div>

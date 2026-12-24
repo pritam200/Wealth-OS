@@ -145,7 +145,7 @@ export function ResearchPanel({ state, title = 'AI Research' }: { state: Researc
         <p className="text-2xs text-gray-400 mt-1.5">{r.finalView?.reason}</p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-2">
           <div className="rounded bg-surface-hover/50 p-2">
-            <div className="text-2xs text-gray-500">Quantitative assessment (tested model)</div>
+            <div className="text-2xs text-gray-500">Quantitative assessment (deterministic)</div>
             <div className="text-xs text-gray-200 font-semibold">{ACTIONABILITY_LABEL[r.quant?.rating ?? ''] ?? r.quant?.rating ?? '—'}</div>
             <div className="text-2xs text-gray-500">{r.quant?.summary}</div>
           </div>

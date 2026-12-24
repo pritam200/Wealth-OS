@@ -11,12 +11,16 @@ import com.marketai.rebalancing.dto.AssetClassExposure;
 import com.marketai.rebalancing.dto.RebalancingSuggestionsResponse;
 import com.marketai.rebalancing.dto.TaxImpactDto;
 import com.marketai.rebalancing.dto.TrimSuggestionDto;
-import com.marketai.scoring.factor.FactorScore;
-import com.marketai.scoring.factor.QualityFactor;
+import com.marketai.decision.model.Dimension;
+import com.marketai.decision.scoring.StockFundamentals;
+import com.marketai.decision.scoring.StockScorer;
 import com.marketai.tax.lot.CapitalGainsRates;
 import com.marketai.tax.lot.DisposalCalculator;
 import com.marketai.tax.lot.FyExemptionLedger;
 import com.marketai.tax.lot.TaxLot;
+import com.marketai.tax.dto.TaxResponse;
+import com.marketai.ports.FundTerms;
+import com.marketai.tax.service.TaxService;
 import com.marketai.tracking.entity.OtherAsset;
 import com.marketai.tracking.repository.OtherAssetRepository;
 import lombok.RequiredArgsConstructor;
@@ -41,11 +45,10 @@ import java.util.Optional;
  * suggestions") explicitly warns that a wrong tax-aware sell suggestion is worse than none, and
  * separately that the tax-lot engine must be battle-tested first. This class therefore never
  * computes tax itself — every rupee of tax shown comes from {@link DisposalCalculator} against
- * this holding's own FIFO-replayed lots — and it never proposes a target allocation, because no
- * user-defined target exists anywhere in this codebase (checked: {@code FinancialGoal} stores
- * rupee targets and dates, never an asset mix). What it adds on top of the concentration flags
+ * this holding's own FIFO-replayed lots. Drift from the user's own target mix is
+ * {@link TargetAllocationService}'s job. What this adds on top of the concentration flags
  * {@link PortfolioContextService} already computes is: which specific holding to trim (preferring
- * the lower-quality one within a flagged sector, per {@link QualityFactor}), how much, and what
+ * the lower-quality one within a flagged sector, per the decision engine's fundamentals dimension), how much, and what
  * that specific sale would actually cost in tax.
  */
 @Service
@@ -62,7 +65,37 @@ public class RebalancingService {
     private final TransactionRepository transactionRepository;
     private final OtherAssetRepository otherAssetRepository;
     private final DisposalCalculator disposalCalculator;
-    private final QualityFactor qualityFactor;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private TaxService taxService;
+
+    /** What this year's tax picture contributes to a sale's tax: exemption already used, and the surcharge. */
+    record TaxContext(FyExemptionLedger ledger, BigDecimal surcharge, String note) {}
+
+    TaxContext taxContext(Long userId) {
+        LocalDate today = LocalDate.now();
+        if (taxService != null) {
+            try {
+                TaxResponse t = taxService.summary(userId, null);
+                BigDecimal realisedLt = nz(t.getLongTermGains());
+                BigDecimal surcharge = nz(t.getSpecialIncomeSurchargeRate());
+                String basis = "ENTERED".equals(t.getTotalIncomeBasis()) ? "your entered total income"
+                    : "income recorded here (income not recorded here would raise it)";
+                return new TaxContext(new FyExemptionLedger(FyExemptionLedger.fyStartYearFor(today), realisedLt),
+                    surcharge,
+                    "Tax figures below count the ₹" + realisedLt.setScale(0, RoundingMode.HALF_UP).toPlainString()
+                        + " of long-term gains already realised this financial year against the ₹1.25L exemption, and a "
+                        + surcharge.movePointRight(2).stripTrailingZeros().toPlainString()
+                        + "% surcharge judged from " + basis + ".");
+            } catch (Exception e) {
+                log.warn("Rebalancing: tax context unavailable for user {}: {}", userId, e.getMessage());
+            }
+        }
+        return new TaxContext(FyExemptionLedger.empty(today), BigDecimal.ZERO,
+            "Tax figures below assume no other long-term equity gains have already been "
+                + "realised this financial year and no income-tax surcharge applies — this year's "
+                + "tax picture could not be read, so actual tax payable may be higher.");
+    }
 
     @Transactional(readOnly = true)
     public RebalancingSuggestionsResponse build(Long userId) {
@@ -73,11 +106,12 @@ public class RebalancingService {
 
         List<AssetClassExposure> breakdown = assetClassBreakdown(userId, ctx);
 
+        TaxContext tc = taxContext(userId);
         List<TrimSuggestionDto> suggestions = new ArrayList<>();
         if (ctx.getConcentrationFlags() != null) {
             for (PortfolioContext.Flag flag : ctx.getConcentrationFlags()) {
                 try {
-                    TrimSuggestionDto s = buildSuggestion(flag, ctx, holdings);
+                    TrimSuggestionDto s = buildSuggestion(flag, ctx, holdings, tc);
                     if (s != null) suggestions.add(s);
                 } catch (Exception e) {
                     log.warn("Rebalancing: could not build a trim suggestion for flag {} ({}): {}",
@@ -86,11 +120,7 @@ public class RebalancingService {
             }
         }
 
-        if (!suggestions.isEmpty()) {
-            gaps.add("Tax figures below assume no other long-term equity gains have already been "
-                + "realised elsewhere this financial year and no income-tax surcharge applies — "
-                + "neither is tracked here, so actual tax payable may be higher.");
-        }
+        if (!suggestions.isEmpty()) gaps.add(tc.note());
 
         return RebalancingSuggestionsResponse.builder()
             .generatedAt(LocalDateTime.now())
@@ -101,9 +131,8 @@ public class RebalancingService {
             .trimSuggestions(suggestions)
             .dataGaps(gaps)
             .scopeNote("Shows your current allocation and flags concentration against conventional "
-                + "portfolio-construction guidelines — this is not a target-allocation rebalancer, "
-                + "since no target allocation is defined anywhere in your account. Nothing here is "
-                + "executed; every suggestion is a read-only idea with its real tax cost, never an "
+                + "portfolio-construction guidelines. Drift from your own target mix is in the target-mix plan. "
+                + "Nothing here is executed; every suggestion is a read-only idea with its real tax cost, never an "
                 + "estimate.")
             .build();
     }
@@ -134,7 +163,7 @@ public class RebalancingService {
     }
 
     /** Gold specifically, from {@code other_assets.category = 'gold'} — real recorded data, not an estimate. */
-    private BigDecimal goldValue(Long userId) {
+    BigDecimal goldValue(Long userId) {
         return otherAssetRepository.findByUserIdOrderByCreatedAtDesc(userId).stream()
             .filter(a -> a.getCategory() != null && a.getCategory().trim().equalsIgnoreCase("gold"))
             .map(OtherAsset::getValue)
@@ -142,17 +171,17 @@ public class RebalancingService {
             .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    private TrimSuggestionDto buildSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings) {
+    private TrimSuggestionDto buildSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings, TaxContext tc) {
         if ("SINGLE_STOCK".equals(flag.getType())) {
-            return buildSingleStockSuggestion(flag, ctx, holdings);
+            return buildSingleStockSuggestion(flag, ctx, holdings, tc);
         }
         if ("SECTOR".equals(flag.getType())) {
-            return buildSectorSuggestion(flag, ctx, holdings);
+            return buildSectorSuggestion(flag, ctx, holdings, tc);
         }
         return null; // ASSET_ALLOCATION / LEVERAGE aren't tied to one sellable holding
     }
 
-    private TrimSuggestionDto buildSingleStockSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings) {
+    private TrimSuggestionDto buildSingleStockSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings, TaxContext tc) {
         Holding h = findByDisplayLabel(flag.getLabel(), holdings);
         if (h == null || h.getCurrentPrice() == null || h.getCurrentPrice().signum() <= 0) return null;
 
@@ -185,10 +214,10 @@ public class RebalancingService {
         if (excessValue.signum() <= 0) return null;
 
         return sizeAndPrice(flag.getType(), flag.getLabel(), h, excessValue, currentValue, currentPercent, basis,
-            flag.getMessage(), "Only holding flagged.");
+            flag.getMessage(), "Only holding flagged.", tc);
     }
 
-    private TrimSuggestionDto buildSectorSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings) {
+    private TrimSuggestionDto buildSectorSuggestion(PortfolioContext.Flag flag, PortfolioContext ctx, List<Holding> holdings, TaxContext tc) {
         String sector = flag.getLabel();
         PortfolioContext.Exposure sectorExposure = ctx.getSectorExposures() == null ? null
             : ctx.getSectorExposures().stream().filter(e -> sector.equals(e.getLabel())).findFirst().orElse(null);
@@ -229,7 +258,7 @@ public class RebalancingService {
 
         return sizeAndPrice(flag.getType(), sector, chosen, excessValue, currentValue,
             sectorExposure.getPercentOfEquity(), "30% of known-sector equity guideline",
-            flag.getMessage() + note, selectionReason);
+            flag.getMessage() + note, selectionReason, tc);
     }
 
     /** Among the flagged sector's holdings, the one whose disclosed fundamentals are weakest — so a
@@ -240,10 +269,10 @@ public class RebalancingService {
         for (Holding h : members) {
             Optional<Stock> s = safeFindStock(h.getSymbol());
             if (s.isEmpty()) continue;
-            FactorScore fs = qualityFactor.score(s.get().getRoe(), s.get().debtToEquityRatio(), null, null, null);
-            if (!fs.isUsable()) continue;
-            if (fs.score() < worstScore) {
-                worstScore = fs.score();
+            Dimension q = quality(s.get());
+            if (!q.usable()) continue;
+            if (q.score() < worstScore) {
+                worstScore = q.score();
                 worst = h;
             }
         }
@@ -253,13 +282,19 @@ public class RebalancingService {
         return members.stream().max(Comparator.comparing(Holding::getCurrentValue)).orElse(members.get(0));
     }
 
+    /** The same sector-aware fundamentals score the investment decision uses (ROE, D/E, cash conversion). */
+    private static Dimension quality(Stock s) {
+        return StockScorer.fundamentals(StockFundamentals.fromStock(s));
+    }
+
     private String qualitySelectionReason(List<Holding> members, Holding chosen) {
         if (members.size() == 1) return "Only " + chosen.getSymbol() + " in this sector is held.";
         Optional<Stock> s = safeFindStock(chosen.getSymbol());
         if (s.isPresent()) {
-            FactorScore fs = qualityFactor.score(s.get().getRoe(), s.get().debtToEquityRatio(), null, null, null);
-            if (fs.isUsable()) {
-                return chosen.getSymbol() + " picked to trim: " + fs.explanation()
+            Dimension q = quality(s.get());
+            if (q.usable()) {
+                String why = q.findings().isEmpty() ? "fundamentals score " + q.score() : String.join("; ", q.findings());
+                return chosen.getSymbol() + " picked to trim: " + why
                     + " — the weakest quality signal among your " + members.size() + " holdings in this sector.";
             }
         }
@@ -267,10 +302,22 @@ public class RebalancingService {
             + "(quality data unavailable for the others to compare).";
     }
 
-    private TrimSuggestionDto sizeAndPrice(String triggerType, String triggerLabel, Holding h,
+    TrimSuggestionDto sizeAndPrice(String triggerType, String triggerLabel, Holding h,
                                            BigDecimal excessValue, BigDecimal currentValue,
                                            Double currentPercent, String basis, String reason,
-                                           String selectionReason) {
+                                           String selectionReason, TaxContext tc) {
+        return sizeAndPrice(triggerType, triggerLabel, h, excessValue, currentValue, currentPercent, basis, reason,
+            selectionReason, tc, false, null);
+    }
+
+    /**
+     * @param fund     an equity-oriented mutual fund: its exit load applies, and an unknown one is said so
+     * @param exitLoad the fund's schedule; null when not entered
+     */
+    TrimSuggestionDto sizeAndPrice(String triggerType, String triggerLabel, Holding h,
+                                   BigDecimal excessValue, BigDecimal currentValue,
+                                   Double currentPercent, String basis, String reason,
+                                   String selectionReason, TaxContext tc, boolean fund, FundTerms.ExitLoad exitLoad) {
         BigDecimal price = h.getCurrentPrice();
         BigDecimal unitsToSell = excessValue.divide(price, 4, RoundingMode.DOWN)
             .min(h.getQuantity()).max(BigDecimal.ZERO);
@@ -292,17 +339,24 @@ public class RebalancingService {
             return builder.build();
         }
 
-        TaxImpactDto tax = computeTaxImpact(openLots, unitsToSell, price);
+        TaxImpactDto tax = computeTaxImpact(openLots, unitsToSell, price, tc, exitLoad);
+        if (fund && exitLoad == null) {
+            List<String> caveats = new ArrayList<>(tax.getCaveats() != null ? tax.getCaveats() : List.of());
+            caveats.add("This fund's exit load is not entered, so none is included; check its scheme documents.");
+            tax.setCaveats(caveats);
+        }
         builder.taxImpact(tax);
         return builder.build();
     }
 
-    private TaxImpactDto computeTaxImpact(List<TaxLot> openLots, BigDecimal unitsToSell, BigDecimal price) {
+    private TaxImpactDto computeTaxImpact(List<TaxLot> openLots, BigDecimal unitsToSell, BigDecimal price, TaxContext tc,
+                                          FundTerms.ExitLoad exitLoad) {
         LocalDate today = LocalDate.now();
         DisposalCalculator.DisposalResult r = disposalCalculator.sell(
             openLots, unitsToSell, price, today,
-            null, 0,                              // exit load: not tracked per scheme, not applied
-            FyExemptionLedger.empty(today), BigDecimal.ZERO); // surcharge: not tracked, assumed nil
+            exitLoad != null && !exitLoad.none() ? exitLoad.rate() : null,
+            exitLoad != null ? exitLoad.days() : 0,
+            tc.ledger(), tc.surcharge());
 
         List<String> caveats = new ArrayList<>();
         boolean hasPreGrandfatherLot = openLots.stream()

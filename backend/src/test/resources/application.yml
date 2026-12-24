@@ -18,6 +18,9 @@ spring:
     type: simple
 
 app:
+  auth:
+    throttle:
+      enabled: false
   learning:
     reevaluate-on-change: false
   jwt:

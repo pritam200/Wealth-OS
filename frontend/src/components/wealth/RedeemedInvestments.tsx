@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Landmark, ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react';
 import { redemptionApi } from '../../api/redemption';
 import type { MfRedemption, DeploymentPlan } from '../../api/redemption';
-import { isProceedsInProgress } from '../../api/redemption';
+import { isProceedsInProgress, isSlabTaxedFund } from '../../api/redemption';
 import { ProceedsStatusBadge } from './ProceedsStatusBadge';
 import { useMaskedText } from '../../hooks/useMasked';
 import { clickable } from '../../components/shared/clickable';
@@ -86,7 +86,7 @@ function RedemptionCard({ r, onReinvested }: { r: MfRedemption; onReinvested: ()
         <div className="mt-2 space-y-2">
           <div className="grid grid-cols-2 gap-2 text-2xs">
             <div className={cx('tint-surface p-2', r.capitalGain >= 0 ? 'tone-bull' : 'tone-bear')}><div className="stat-label text-2xs">Capital Gain</div><div className={`text-money-sm num font-semibold ${r.capitalGain >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtINR(r.capitalGain))}</div></div>
-            <div className="tint-surface tone-amber p-2"><div className="stat-label text-2xs">Estimated Tax</div><div className="text-money-sm num font-semibold text-ink">{maskText(fmtINR(r.estimatedTax))}</div></div>
+            <div className="tint-surface tone-amber p-2"><div className="stat-label text-2xs">{isSlabTaxedFund(r.taxTreatment) && r.gainType === 'STCG' ? 'Estimated Tax (at most)' : 'Estimated Tax'}</div><div className="text-money-sm num font-semibold text-ink">{maskText(fmtINR(r.estimatedTax))}</div>{isSlabTaxedFund(r.taxTreatment) && <div className="text-2xs text-gray-600 mt-0.5">{r.gainType === 'STCG' ? 'Debt-type fund: taxed at your slab, priced here at 30%' : 'Non-equity fund: 12.5%, no ₹1.25L exemption'}</div>}</div>
           </div>
           {r.reinvestments.length > 0 && (
             <div className="space-y-1">

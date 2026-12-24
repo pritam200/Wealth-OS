@@ -1,3 +1,5 @@
+import { mfSymbol } from '../../utils/mfSymbol';
+import { useIsPhone } from '../../hooks/useIsPhone';
 import { VerificationBadge } from '../../components/portfolio/VerificationBadge';
 import { useEffect, useState, useCallback, useMemo } from 'react';
 import { portfolioApi } from '../../api/portfolio';
@@ -14,18 +16,20 @@ import { RedeemedInvestments } from '../../components/wealth/RedeemedInvestments
 import { InvestSavingsCard } from '../../components/wealth/InvestSavingsCard';
 import { SipSchedulesCard } from '../../components/mf/SipSchedulesCard';
 import type { PortfolioSummary, Portfolio, HoldingDto, TransactionDto } from '../../types';
-import { Plus, TrendingUp, X, PieChart, Wallet, Layers, Clock, ChevronDown, ChevronUp, Calendar, ArrowUpRight, ArrowDownRight, Filter, RefreshCw, Lightbulb, BarChart3 } from 'lucide-react';
+import { Plus, TrendingUp, X, PieChart, Wallet, Layers, Clock, ChevronDown, ChevronUp, Calendar, ArrowUpRight, ArrowDownRight, Filter, RefreshCw, Lightbulb, BarChart3, Receipt } from 'lucide-react';
+import { SchemeTermsCard } from '../../components/wealth/SchemeTermsCard';
 import { format, parseISO, isAfter, startOfMonth, subDays } from 'date-fns';
 import { PageHeader } from '../../components/shared/PageHeader';
 import { Avatar } from '../../components/shared/Image';
 import { ModalShell } from '../../components/shared/Dialog';
 import { useConfirm } from '../../components/shared/useConfirm';
-import { SectionNav } from '../../components/shared/SectionNav';
+import { Tabs } from '../../components/shared/Tabs';
+import type { TabItem } from '../../components/shared/Tabs';
 import { TableScroll } from '../../components/shared/Table';
 import { cx } from '../../components/shared/cx';
 import type { Tone } from '../../components/shared/cx';
-import { PAGE_ANCHORS } from '../../navigation/anchors';
 import { useCachedQuery } from '../../data/useCachedQuery';
+import { BestIdeasCard } from '../../components/discover/BestIdeasCard';
 
 const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
@@ -101,7 +105,7 @@ function AddMFModal({ portfolioId, onClose, onAdded }: {
       const nav = form.nav ? Number(form.nav) : Number(form.investedAmount);
       const qty = form.units ? Number(form.units) : Number(form.investedAmount) / nav;
       await portfolioApi.addHolding(portfolioId, {
-        symbol: form.symbol || `MF_${form.name.replace(/\s+/g, '_').toUpperCase().slice(0, 20)}`,
+        symbol: mfSymbol(form.symbol, form.name),
         name: form.name,
         quantity: qty,
         price: nav,
@@ -507,11 +511,35 @@ function RecentPurchases({ onRefresh: externalRefresh }: { onRefresh?: () => voi
 }
 
 /* ── Main MF Tab ── */
-export function Tab6MutualFunds() {
+type MfView = 'overview' | 'ideas' | 'performance' | 'activity' | 'terms';
+const MF_VIEWS: readonly TabItem<MfView>[] = [
+  { id: 'overview', label: 'My funds', hint: 'Value, returns and each fund', Icon: Wallet, anchorId: 'mf-overview' },
+  { id: 'ideas', label: 'Ideas', hint: 'Where new money could go', Icon: Lightbulb, anchorId: 'mf-ideas' },
+  { id: 'performance', label: 'Performance', hint: 'Allocation, benchmarks, risk', Icon: BarChart3, anchorId: 'mf-performance' },
+  { id: 'activity', label: 'SIPs & activity', hint: 'Schedules, buys, redemptions', Icon: Calendar, anchorId: 'mf-activity' },
+  { id: 'terms', label: 'Exit loads & tax', hint: 'Charges before you sell', Icon: Receipt, anchorId: 'mf-terms-view' },
+];
+const MF_VIEW_KEY = 'mf.view';
+
+function initialMfView(): MfView {
+  try {
+    const saved = sessionStorage.getItem(MF_VIEW_KEY);
+    if (MF_VIEWS.some(v => v.id === saved)) return saved as MfView;
+  } catch { /* storage blocked: default view */ }
+  return 'overview';
+}
+
+export function Tab6MutualFunds({ onNavigate }: { onNavigate?: (tabId: number) => void } = {}) {
   const confirm = useConfirm();
   const maskText = useMaskedText();
   const [showModal, setShowModal] = useState(false);
   const [selectedHolding, setSelectedHolding] = useState<HoldingDto | null>(null);
+  const [view, setView] = useState<MfView>(initialMfView);
+  const phone = useIsPhone();
+  const changeView = (v: MfView) => {
+    setView(v);
+    try { sessionStorage.setItem(MF_VIEW_KEY, v); } catch { /* storage blocked */ }
+  };
 
   const benchmarksQ = useCachedQuery<IndexBenchmarks>('/api/benchmarks', () => benchmarksApi.get().then(r => r.data), { staleTime: 120_000 });
   const benchmarks = benchmarksQ.data;
@@ -576,14 +604,14 @@ export function Tab6MutualFunds() {
   return (
     <div className="space-y-4">
       {/* Page Header */}
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <PageHeader art="funds" Icon={PieChart} title="Mutual Funds" subtitle="Holdings, recommendations, allocation and benchmark comparison" />
-        <button onClick={() => setShowModal(true)} className="btn-primary flex items-center gap-1.5 text-xs">
-          <Plus size={16} /> Add MF Holding
-        </button>
-      </div>
+      <PageHeader art="funds" Icon={PieChart} title="Mutual Funds" subtitle="Holdings, recommendations, allocation and benchmark comparison"
+        actions={(
+          <button onClick={() => setShowModal(true)} className="btn-primary flex items-center gap-1.5 text-xs">
+            <Plus size={16} /> Add MF Holding
+          </button>
+        )} />
 
-      <SectionNav items={PAGE_ANCHORS[6]} />
+      <Tabs variant="tiles" ariaLabel="Mutual fund views" items={MF_VIEWS} value={view} onChange={changeView} idPrefix="mf-view" />
 
       {loading ? (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -591,13 +619,17 @@ export function Tab6MutualFunds() {
         </div>
       ) : (
         <>
+          <div role="tabpanel" id="mf-view-panel" aria-labelledby={MF_VIEWS.find(v => v.id === view)?.anchorId} className="space-y-4">
+          {view === 'overview' && (<>
           {/* 1. Portfolio Summary */}
           <CollapsibleSection id="mf-summary" title="Portfolio Summary" icon={<Wallet size={16} />} hero
             onRefresh={load} loading={loading}>
             <div className={pendingProceeds > 0 ? 'grid grid-cols-2 lg:grid-cols-5 gap-3' : 'grid grid-cols-2 lg:grid-cols-4 gap-3'}>
               <StatTile label="Amount Invested" value={fmt(combined.totalInvested)} Icon={Wallet} tone="sky" />
               <StatTile label="Current Value" value={fmt(combined.currentValue)} Icon={TrendingUp} tone="violet" />
-              <StatTile label="Overall Returns" value={fmtPct(absReturn)} Icon={absReturn >= 0 ? TrendingUp : Layers} tone={absReturn >= 0 ? 'bull' : 'bear'} />
+              {combined.totalInvested > 0
+                ? <StatTile label="Overall Returns" value={fmtPct(absReturn)} Icon={absReturn >= 0 ? TrendingUp : Layers} tone={absReturn >= 0 ? 'bull' : 'bear'} />
+                : <StatTile label="Overall Returns" value="—" Icon={TrendingUp} tone="neutral" sensitive={false} sub="Add a fund to see returns" />}
               <StatTile label="Number of Funds" value={String(combined.holdings)} Icon={PieChart} tone="fuchsia" sensitive={false} />
               {pendingProceeds > 0 && (
                 <StatTile label="Redemption proceeds pending" value={fmt(pendingProceeds)} Icon={Wallet} tone="amber" />
@@ -617,6 +649,25 @@ export function Tab6MutualFunds() {
                 </button>
               </div>
             ) : (
+              phone ? (
+              <ul className="divide-y divide-surface-border" aria-label="Fund holdings">
+                {allHoldings.map(h => (
+                  <li key={h.id}>
+                    <button type="button" onClick={() => setSelectedHolding(h)} className="w-full flex items-center gap-3 py-3 text-left">
+                      <Avatar name={h.name || h.symbol || ''} kind="amc" shape="md" size="compact" decorative />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-medium text-ink truncate">{h.name || h.symbol?.replace('.MF', '')}</span>
+                        <span className="block text-xs text-gray-500 truncate">Invested {maskText(fmt(h.investedValue))}</span>
+                      </span>
+                      <span className="text-right shrink-0">
+                        <span className="block text-sm font-semibold num text-ink">{maskText(fmt(h.currentValue))}</span>
+                        <span className={`block text-xs font-semibold num ${h.pnl >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtPct(h.pnlPercent))}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              ) : (
               <TableScroll>
                 <table className="data-table">
                   <thead>
@@ -680,14 +731,52 @@ export function Tab6MutualFunds() {
                 </table>
                 <p className="text-2xs text-gray-600 mt-3 px-1">Click any fund to view its complete transaction history. Use the ✕ to remove an incorrect or duplicate holding.</p>
               </TableScroll>
+              )
             )}
           </CollapsibleSection>
 
+          </>)}
+          {view === 'ideas' && (<>
           {/* Where new savings could go */}
           <div id="mf-invest" className="scroll-mt-anchor empty:hidden">
             <InvestSavingsCard />
           </div>
 
+          <div id="mf-best" className="scroll-mt-anchor"><BestIdeasCard kind="funds" onNavigate={onNavigate} /></div>
+
+          {/* 6. AI Recommendations */}
+          <CollapsibleSection id="mf-ai" title="AI Recommendations" icon={<Lightbulb size={16} />} tone="fuchsia"
+            onRefresh={load} loading={loading}>
+            {allHoldings.length === 0 ? (
+              <p className="text-center text-gray-600 py-6 text-sm">Add holdings to see AI-powered recommendations.</p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {allHoldings.map(h => (
+                  <div key={h.id} className="tint-surface p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Avatar name={h.name || h.symbol || ''} kind="amc" shape="md" size="compact" decorative />
+                        <div className="min-w-0">
+                          <div className="font-mono text-ink text-xs truncate">{h.symbol?.replace('.MF', '')}</div>
+                          <div className="text-2xs text-gray-500 truncate">{h.name}</div>
+                        </div>
+                      </div>
+                      <MfTrendBadge symbol={h.symbol} fundName={h.name} schemeCode={h.amfiSchemeCode} investedValue={h.investedValue ?? 0}
+                        currentValue={h.currentValue ?? 0} quantity={h.quantity} xirr={h.xirr} buyDate={h.buyDate}
+                        totalMfPortfolioValue={combined.currentValue} />
+                    </div>
+                    <div className="flex items-center justify-between text-2xs">
+                      <span className="text-gray-500">Invested: {maskText(fmt(h.investedValue))}</span>
+                      <span className={`font-semibold ${h.pnl >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtPct(h.pnlPercent))}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CollapsibleSection>
+
+          </>)}
+          {view === 'performance' && (<>
           {/* 3. Asset Allocation + 4. Performance & Analytics — side by side */}
           <div id="mf-allocation" className="scroll-mt-anchor grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Asset Allocation */}
@@ -759,50 +848,29 @@ export function Tab6MutualFunds() {
             </CollapsibleSection>
           </div>
 
+          </>)}
+          {view === 'activity' && (<>
           <CollapsibleSection id="mf-sip" title="SIP Schedules &amp; Installments" icon={<Calendar size={16} />} tone="green">
             <SipSchedulesCard />
           </CollapsibleSection>
 
+          {/* 7. Recent MF Purchases — bottom */}
+          <div id="mf-recent" className="scroll-mt-anchor empty:hidden">
+            <RecentPurchases />
+          </div>
           {/* 5. Redemption Tracker */}
           <CollapsibleSection id="mf-redemption" title="Redemption &amp; Reinvestment Tracker" icon={<ArrowUpRight size={16} />} tone="amber"
             onRefresh={load} loading={loading}>
             <RedeemedInvestments showEmpty />
           </CollapsibleSection>
 
-          {/* 6. AI Recommendations */}
-          <CollapsibleSection id="mf-ai" title="AI Recommendations" icon={<Lightbulb size={16} />} tone="fuchsia"
-            onRefresh={load} loading={loading}>
-            {allHoldings.length === 0 ? (
-              <p className="text-center text-gray-600 py-6 text-sm">Add holdings to see AI-powered recommendations.</p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {allHoldings.map(h => (
-                  <div key={h.id} className="tint-surface p-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
-                    <div className="flex items-start justify-between gap-2 mb-2">
-                      <div className="flex items-start gap-2 min-w-0">
-                        <Avatar name={h.name || h.symbol || ''} kind="amc" shape="md" size="compact" decorative />
-                        <div className="min-w-0">
-                          <div className="font-mono text-ink text-xs truncate">{h.symbol?.replace('.MF', '')}</div>
-                          <div className="text-2xs text-gray-500 truncate">{h.name}</div>
-                        </div>
-                      </div>
-                      <MfTrendBadge symbol={h.symbol} fundName={h.name} schemeCode={h.amfiSchemeCode} investedValue={h.investedValue ?? 0}
-                        currentValue={h.currentValue ?? 0} quantity={h.quantity} xirr={h.xirr} buyDate={h.buyDate}
-                        totalMfPortfolioValue={combined.currentValue} />
-                    </div>
-                    <div className="flex items-center justify-between text-2xs">
-                      <span className="text-gray-500">Invested: {maskText(fmt(h.investedValue))}</span>
-                      <span className={`font-semibold ${h.pnl >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtPct(h.pnlPercent))}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+          </>)}
+          {view === 'terms' && (<>
+          <CollapsibleSection id="mf-terms" title="Exit Loads &amp; Tax Type" icon={<Receipt size={16} />} tone="amber">
+            <SchemeTermsCard />
           </CollapsibleSection>
 
-          {/* 7. Recent MF Purchases — bottom */}
-          <div id="mf-recent" className="scroll-mt-anchor empty:hidden">
-            <RecentPurchases />
+          </>)}
           </div>
         </>
       )}

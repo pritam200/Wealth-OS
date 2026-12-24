@@ -3,13 +3,14 @@ import { ResearchSection } from '../../components/research/ResearchPanel';
 import { useNavigate } from 'react-router-dom';
 import { aiApi } from '../../api/ai';
 import { marketApi } from '../../api/market';
-import { forecastApi } from '../../api/forecast';
-import type { ForecastResponse } from '../../api/forecast';
+import { decisionApi } from '../../api/decision';
+import type { ScenarioForecast } from '../../api/decision';
 import type { TechnicalAnalysis, QuoteDto } from '../../types';
 import { Target, Zap, AlertTriangle, Search } from 'lucide-react';
 import { AnalystPanel } from '../../components/market/AnalystPanel';
 import { StockChart } from '../../components/market/StockChart';
 import { PageHeader } from '../../components/shared/PageHeader';
+import { EmptyState } from '../../components/shared/EmptyState';
 import { clickable } from '../../components/shared/clickable';
 
 const fmt = (n: number) =>
@@ -19,13 +20,16 @@ const fmt = (n: number) =>
 // stored history — formatting null would print "₹0" as though it were a measured level.
 const fmtOr = (n: number | null | undefined) => (n == null ? '—' : fmt(n));
 
-function RangeBox({ title, f }: { title: string; f: ForecastResponse | null }) {
+const signedPct = (n: number | null) => n == null ? '—' : `${n >= 0 ? '+' : ''}${(n * 100).toFixed(1)}%`;
+
+function RangeBox({ title, f, horizon }: { title: string; f: ScenarioForecast | null; horizon: string }) {
   if (!f) return <div className="bg-surface-hover rounded-lg p-3 text-2xs text-gray-600">{title}: unavailable</div>;
-  if (!f.range50 || !f.range90) {
+  const b = f.horizons.find(h => h.horizon === horizon);
+  if (!b || b.status !== 'AVAILABLE' || b.bearValue == null || b.bullValue == null) {
     return (
       <div className="bg-surface-hover rounded-lg p-3">
         <div className="stat-label mb-1">{title}</div>
-        <div className="text-2xs text-gray-500">{f.statusReason ?? 'No range — not enough valid price history.'}</div>
+        <div className="text-2xs text-gray-500">{b?.note ?? f.note ?? 'No range — not enough valid price history.'}</div>
       </div>
     );
   }
@@ -33,24 +37,23 @@ function RangeBox({ title, f }: { title: string; f: ForecastResponse | null }) {
     <div className="bg-surface-hover rounded-lg p-3">
       <div className="stat-label mb-2">{title}</div>
       <div className="space-y-1 text-xs">
-        <div className="flex justify-between"><span className="text-gray-400">50% range</span><span className="font-mono text-ink">{fmt(f.range50.low)} – {fmt(f.range50.high)}</span></div>
-        <div className="flex justify-between"><span className="text-gray-400">90% range</span><span className="font-mono text-ink">{fmt(f.range90.low)} – {fmt(f.range90.high)}</span></div>
+        <div className="flex justify-between"><span className="text-gray-400">10th–90th pct</span><span className="font-mono text-ink">{fmt(b.bearValue)} – {fmt(b.bullValue)}</span></div>
+        <div className="flex justify-between"><span className="text-gray-400">Move</span><span className="font-mono text-gray-300">{signedPct(b.bear)} / {signedPct(b.bull)}</span></div>
       </div>
       <div className="text-2xs text-gray-500 mt-1.5">
-        {f.range90.historicalCoverage != null
-          ? `The 90% range held in ${(f.range90.historicalCoverage * 100).toFixed(0)}% of past windows.`
-          : 'Historical coverage not measured.'}
+        {b.calibration?.coverage != null
+          ? `The band held in ${(b.calibration.coverage * 100).toFixed(0)}% of ${b.calibration.tests} past tests.`
+          : 'Track record not measurable yet.'}
       </div>
     </div>
   );
 }
 
-function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
+function ProjectionCard({ symbol, quote, tech, scenarios, aiSummary }: {
   symbol: string;
   quote: QuoteDto | null;
   tech: TechnicalAnalysis | null;
-  f1m: ForecastResponse | null;
-  f3m: ForecastResponse | null;
+  scenarios: ScenarioForecast | null;
   aiSummary: string;
 }) {
   const navigate = useNavigate();
@@ -73,12 +76,11 @@ function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
         </div>
       </div>
 
-      {/* Model-estimated ranges from the backend forecast engine — the same one the Market
-          Forecast tab uses. Never a price target. */}
-      <div className="text-2xs text-gray-500 mb-1.5">Model-estimated ranges from the {f1m?.priceDate ?? 'latest'} close</div>
+      {/* Same scenario engine as the Market Forecast tab and the decision report. Never a price target. */}
+      <div className="text-2xs text-gray-500 mb-1.5">Volatility bands from the {scenarios?.asOf ?? 'latest'} close</div>
       <div className="grid grid-cols-2 gap-3 mb-4">
-        <RangeBox title="Next 20 sessions (~1 month)" f={f1m} />
-        <RangeBox title="Next 60 sessions (~3 months)" f={f3m} />
+        <RangeBox title="Next month" f={scenarios} horizon="1 month" />
+        <RangeBox title="Next 3 months" f={scenarios} horizon="3 months" />
       </div>
 
       <div className="space-y-1 text-xs border-t border-surface-border pt-3">
@@ -107,7 +109,7 @@ function ProjectionCard({ symbol, quote, tech, f1m, f3m, aiSummary }: {
 
 export function Tab4StockProjections() {
   const [search, setSearch] = useState('');
-  const [cards, setCards] = useState<{ symbol: string; quote: QuoteDto | null; tech: TechnicalAnalysis | null; f1m: ForecastResponse | null; f3m: ForecastResponse | null; ai: string }[]>([]);
+  const [cards, setCards] = useState<{ symbol: string; quote: QuoteDto | null; tech: TechnicalAnalysis | null; scenarios: ScenarioForecast | null; ai: string }[]>([]);
   const [loading, setLoading] = useState(false);
   // Bumped per symbol when its research completes, so the analyst panel beside it reloads.
   const [researched, setResearched] = useState<Record<string, number>>({});
@@ -132,16 +134,16 @@ export function Tab4StockProjections() {
     if (cards.find(c => c.symbol === symbol)) return;
     setLoading(true);
     try {
-      const [qr, tr, f1, f3] = await Promise.all([
+      const [qr, tr, sc] = await Promise.all([
         marketApi.getQuote(symbol), marketApi.getTechnicals(symbol),
-        forecastApi.get(symbol, '20D').catch(() => null), forecastApi.get(symbol, '60D').catch(() => null),
+        decisionApi.scenarios(symbol).catch(() => null),
       ]);
       let aiText = '';
       try {
         const ar = await aiApi.analyseStock(symbol, 'Give a brief 1-sentence outlook');
         aiText = ar.data?.summary ?? '';
       } catch {}
-      setCards(prev => [...prev, { symbol, quote: qr.data, tech: tr.data, f1m: f1?.data ?? null, f3m: f3?.data ?? null, ai: aiText }]);
+      setCards(prev => [...prev, { symbol, quote: qr.data, tech: tr.data, scenarios: sc, ai: aiText }]);
       setSearch('');
     } catch {
       alert(`Could not load data for ${symbol}`);
@@ -178,11 +180,8 @@ export function Tab4StockProjections() {
       </div>
 
       {cards.length === 0 && (
-        <div className="card text-center py-16 text-gray-600">
-          <Target size={24} className="mx-auto mb-3 opacity-30" />
-          <p>Search for a stock above to see its projection</p>
-          <p className="text-xs mt-2">Try: RELIANCE, TCS, HDFCBANK, INFY</p>
-        </div>
+        <EmptyState illustration="growth" title="Search for a stock above to see its projection"
+          description="Try: RELIANCE, TCS, HDFCBANK, INFY" />
       )}
 
       <div className="space-y-6">
@@ -217,7 +216,7 @@ export function Tab4StockProjections() {
             </div>
             {/* projections + analyst below */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              <ProjectionCard symbol={c.symbol} quote={c.quote} tech={c.tech} f1m={c.f1m} f3m={c.f3m} aiSummary={c.ai} />
+              <ProjectionCard symbol={c.symbol} quote={c.quote} tech={c.tech} scenarios={c.scenarios} aiSummary={c.ai} />
               <AnalystPanel symbol={c.symbol} name={c.quote?.name} reloadKey={researched[c.symbol]} />
             </div>
             <ResearchSection subject={{ kind: 'stock', symbol: c.symbol, name: c.quote?.name }}
@@ -228,8 +227,8 @@ export function Tab4StockProjections() {
 
       {cards.length > 0 && (
         <p className="text-xs text-gray-600">
-          Ranges come from measured volatility (zero-drift log-normal) and show where prices have typically
-          landed, not where they will go. Not financial advice.
+          Ranges come from the last 120 sessions of volatility (zero drift) and show a typical spread of outcomes,
+          not where the price will go. Not financial advice.
         </p>
       )}
     </div>

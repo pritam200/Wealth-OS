@@ -112,4 +112,38 @@ class ConfidenceVectorTest {
         assertThat(v.combined()).isLessThan(1.0);
         assertThat(v.notes()).anyMatch(n -> n.contains("qty=250"));
     }
+
+    private static final String ALERT = "Rs.4,500.00 spent on your HDFC Bank Card x1234 at AMAZON on 10-09-2026.";
+
+    @Test
+    @DisplayName("An extracted line whose evidence and amount are both in the source is grounded")
+    void groundedLine() {
+        ConfidenceVector v = ConfidenceVector.forExtractedLine(
+            "Rs.4,500.00 spent on your HDFC Bank Card x1234 at AMAZON", new java.math.BigDecimal("4500"), ALERT, 0.4);
+        assertThat(v.hasBlockingFailure()).isFalse();
+        assertThat(v.grounding()).isEqualTo(1.0);
+        assertThat(v.modelReported()).isEqualTo(0.4);
+    }
+
+    @Test
+    @DisplayName("Evidence not in the source, or an amount not in the evidence, vetoes auto-import whatever the model claims")
+    void ungroundedLineIsBlocked() {
+        ConfidenceVector invented = ConfidenceVector.forExtractedLine(
+            "Rs.4,800.00 spent at AMAZON", new java.math.BigDecimal("4800"), ALERT, 0.99);
+        assertThat(invented.hasBlockingFailure()).isTrue();
+        assertThat(invented.notes()).anyMatch(n -> n.contains("evidence"));
+
+        ConfidenceVector wrongAmount = ConfidenceVector.forExtractedLine(
+            "Rs.4,500.00 spent on your HDFC Bank Card x1234 at AMAZON", new java.math.BigDecimal("5400"), ALERT, 0.99);
+        assertThat(wrongAmount.hasBlockingFailure()).isTrue();
+        assertThat(wrongAmount.notes()).anyMatch(n -> n.contains("amount"));
+    }
+
+    @Test
+    @DisplayName("A line with no quoted evidence is unmeasured, not failed")
+    void noEvidenceIsUnmeasured() {
+        ConfidenceVector v = ConfidenceVector.forExtractedLine(null, new java.math.BigDecimal("4500"), ALERT, 0.9);
+        assertThat(v.grounding()).isNull();
+        assertThat(v.hasBlockingFailure()).isFalse();
+    }
 }

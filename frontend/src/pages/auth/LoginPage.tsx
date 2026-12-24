@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { TrendingUp, ShieldCheck, Lock, Mail } from 'lucide-react';
+import { Mail, Lock, ArrowRight } from 'lucide-react';
 import { authApi } from '../../api/auth';
+import { AuthBrandPanel } from './AuthBrandPanel';
+import { BrandLogo } from '../../components/shared/BrandLogo';
 import { useAuthStore } from '../../store/authStore';
 
 export function LoginPage() {
@@ -29,34 +31,14 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen app-canvas flex">
-      {/* Brand / trust panel — hidden on small screens, where the form alone needs the space. */}
-      <div className="hidden lg:flex lg:w-[46%] flex-col justify-between p-12 bg-brand-gradient text-white relative overflow-hidden">
-        <div className="absolute inset-0 opacity-10" style={{ backgroundImage: 'radial-gradient(circle at 20% 20%, white 1px, transparent 1px)', backgroundSize: '28px 28px' }} />
-        <div className="relative z-10 flex items-center gap-2.5">
-          <TrendingUp size={24} />
-          <span className="text-xl font-bold">MarketAI</span>
-        </div>
-        <div className="relative z-10">
-          <h2 className="text-3xl font-bold leading-tight mb-4">
-            Welcome back. Your portfolio, statements, and spend — all in one reconciled view.
-          </h2>
-          <p className="text-white/80 text-sm leading-relaxed max-w-md">
-            Nothing here is guessed — every figure either traces back to a source document or is
-            flagged for your review.
-          </p>
-        </div>
-        <div className="relative z-10 space-y-3 text-sm text-white/85">
-          <div className="flex items-center gap-2.5"><ShieldCheck size={16} /> Bank/broker credentials are never stored in plaintext</div>
-          <div className="flex items-center gap-2.5"><Lock size={16} /> PAN and DOB are encrypted at rest, never shown back to anyone</div>
-          <div className="flex items-center gap-2.5"><Mail size={16} /> Email verified before any account is created</div>
-        </div>
-      </div>
+      <AuthBrandPanel headline="Welcome back. Your portfolio, statements and spend in one reconciled view.">
+        Nothing here is guessed: every figure traces back to a source document or is flagged for your review.
+      </AuthBrandPanel>
 
-      <div className="flex-1 flex items-center justify-center p-4">
+      <div className="auth-texture flex-1 flex items-center justify-center p-4">
         <div className="w-full max-w-md">
-          <div className="flex lg:hidden items-center justify-center gap-3 mb-8">
-            <TrendingUp size={24} className="text-brand" />
-            <span className="text-2xl font-bold text-ink">MarketAI</span>
+          <div className="flex lg:hidden items-center justify-center mb-8">
+            <BrandLogo markSize={44} />
           </div>
 
           <div className="card-elevated">
@@ -71,29 +53,35 @@ export function LoginPage() {
 
             <form onSubmit={submit} className="space-y-4">
               <div>
-                <label className="stat-label block mb-1.5">Email</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={e => setEmail(e.target.value)}
-                  required
-                  className="w-full bg-surface-hover border border-surface-border rounded-lg px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-brand/50 transition-colors"
-                  placeholder="you@example.com"
-                />
+                <label htmlFor="auth-email" className="stat-label block mb-1.5">Email</label>
+                <div className="relative">
+                  <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden />
+                  <input id="auth-email" autoComplete="email"
+                    type="email"
+                    value={email}
+                    onChange={e => setEmail(e.target.value)}
+                    required
+                    className="w-full bg-surface-hover border border-surface-border rounded-lg pl-10 pr-4 py-2.5 text-sm text-gray-200 outline-none focus:border-brand/50 transition-colors"
+                    placeholder="you@example.com"
+                  />
+                </div>
               </div>
               <div>
-                <label className="stat-label block mb-1.5">Password</label>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={e => setPassword(e.target.value)}
-                  required
-                  className="w-full bg-surface-hover border border-surface-border rounded-lg px-4 py-2.5 text-sm text-gray-200 outline-none focus:border-brand/50 transition-colors"
-                  placeholder="••••••••"
-                />
+                <label htmlFor="auth-password" className="stat-label block mb-1.5">Password</label>
+                <div className="relative">
+                  <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" aria-hidden />
+                  <input id="auth-password" autoComplete="current-password"
+                    type="password"
+                    value={password}
+                    onChange={e => setPassword(e.target.value)}
+                    required
+                    className="w-full bg-surface-hover border border-surface-border rounded-lg pl-10 pr-4 py-2.5 text-sm text-gray-200 outline-none focus:border-brand/50 transition-colors"
+                    placeholder="••••••••"
+                  />
+                </div>
               </div>
               <button type="submit" disabled={loading} className="btn-primary w-full py-2.5 disabled:opacity-50">
-                {loading ? 'Signing in...' : 'Sign In'}
+                {loading ? 'Signing in…' : <>Sign in <ArrowRight size={16} aria-hidden /></>}
               </button>
             </form>
 

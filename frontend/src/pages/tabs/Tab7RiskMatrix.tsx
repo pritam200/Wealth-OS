@@ -18,7 +18,7 @@ import { RedeemedInvestments } from '../../components/wealth/RedeemedInvestments
 import { LoanSection } from '../../components/wealth/LoanSection';
 import { WealthCalculator } from '../../components/wealth/WealthCalculator';
 import { amfiNavApi } from '../../api/amfiNav';
-import { portfolioApi } from '../../api/portfolio';
+import { portfolioApi, type TimeWeightedReturn } from '../../api/portfolio';
 import { useCachedQuery } from '../../data/useCachedQuery';
 import { Q } from '../../data/queries';
 import type { PortfolioContext } from '../../api/wealth';
@@ -37,6 +37,10 @@ const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
 const fmtPct = (n: number) => `${n >= 0 ? '+' : ''}${(n || 0).toFixed(2)}%`;
 
+const RETURN_LABEL: Record<NonNullable<PortfolioSummary['returnBasis']>, string> = {
+  ABSOLUTE: 'Return (under 1y, simple)', XIRR: 'Portfolio XIRR', MULTIPLE_RATES: 'XIRR (several rates fit)', UNAVAILABLE: 'Portfolio return',
+};
+
 /* ─────────────────────────────────────────────────────────────
    PORTFOLIO (stocks + MF from backend)
 ───────────────────────────────────────────────────────────── */
@@ -49,6 +53,8 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
   // A refusal belongs to the sale it was for: opening, switching or closing a sell row starts clean.
   useEffect(() => { setSellError(null); setSellDate(new Date().toLocaleDateString('en-CA')); }, [sellId]);
   const [rebuilding, setRebuilding] = useState(false);
+  const [twr, setTwr] = useState<TimeWeightedReturn | null>(null);
+  useEffect(() => { portfolioApi.timeWeightedReturn(12).then(setTwr).catch(() => setTwr(null)); }, []);
   const onValuesRef = useRef(onValues);
   onValuesRef.current = onValues;
 
@@ -92,12 +98,12 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
     if (!rows.length) return;
     downloadCsv(
       `portfolio-${only ?? 'all'}-${new Date().toLocaleDateString('en-CA')}.csv`,
-      ['Type', 'Symbol', 'Name', 'Broker', 'Folio', 'Buy Date', 'Quantity', 'Avg Cost', 'Current Price', 'Invested', 'Current Value', 'P&L %', 'XIRR %', 'Status'],
+      ['Type', 'Symbol', 'Name', 'Broker', 'Folio', 'Buy Date', 'Quantity', 'Avg Cost', 'Current Price', 'Invested', 'Current Value', 'P&L %', 'XIRR %', 'Return %', 'Return basis', 'Status'],
       rows.map(h => [
         h.symbol?.endsWith('.MF') ? 'MF' : 'STOCK',
         h.symbol, h.name, h.broker, h.folio, h.buyDate,
         h.quantity, h.averageCost, h.currentPrice, h.investedValue,
-        h.currentValue, h.pnlPercent, h.xirr, h.valuationBasis,
+        h.currentValue, h.pnlPercent, h.xirr, h.returnPercent, h.returnBasis, h.valuationBasis,
       ])
     );
   };
@@ -126,16 +132,29 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
       </div>
       {failed && <LoadFailure what="your portfolio holdings" onRetry={load} />}
       {!failed && summary && !only && (
-        summary.xirr != null || summary.cagr != null || summary.sharpeRatio != null || summary.volatility != null || summary.maxDrawdown != null || summary.beta != null
+        summary.returnPercent != null || summary.cagr != null || summary.sharpeRatio != null || summary.volatility != null || summary.maxDrawdown != null || summary.beta != null
       ) && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-          <StatTile label="Portfolio XIRR" value={summary.xirr == null ? '—' : `${summary.xirr.toFixed(2)}%`} Icon={TrendingUp} tone={summary.xirr != null && summary.xirr >= 0 ? 'bull' : 'bear'} sensitive={false} />
+        <>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2">
+          <span title={summary.returnNote ?? undefined}>
+            <StatTile label={RETURN_LABEL[summary.returnBasis ?? 'UNAVAILABLE']} value={summary.returnPercent == null ? '—' : fmtPct(summary.returnPercent)} Icon={TrendingUp} tone={summary.returnPercent != null && summary.returnPercent >= 0 ? 'bull' : 'bear'} sensitive={false} />
+          </span>
+          <span title={twr?.excluded.length ? `Left out of some months: ${twr.excluded.join('; ')}` : 'Modified Dietz per calendar month, chained; price return, dividends excluded'}>
+            <StatTile label={twr?.annualisedPercent != null ? 'Time-weighted (1y, ann.)' : 'Time-weighted (12m)'}
+              value={twr?.annualisedPercent != null ? fmtPct(twr.annualisedPercent) : twr?.cumulativePercent != null ? fmtPct(twr.cumulativePercent) : '—'}
+              Icon={TrendingUp} tone="brand" sensitive={false} />
+          </span>
           <StatTile label="CAGR" value={summary.cagr == null ? '—' : `${summary.cagr.toFixed(2)}%`} Icon={TrendingUp} tone="brand" sensitive={false} />
           <StatTile label="Sharpe Ratio" value={summary.sharpeRatio == null ? '—' : summary.sharpeRatio.toFixed(2)} Icon={Shield} tone="brand" sensitive={false} />
           <StatTile label="Beta vs Nifty" value={summary.beta == null ? '—' : summary.beta.toFixed(2)} Icon={Shield} tone="neutral" sensitive={false} />
           <StatTile label="Volatility (Ann.)" value={summary.volatility == null ? '—' : `${summary.volatility.toFixed(1)}%`} Icon={AlertTriangle} tone="neutral" sensitive={false} />
-          <StatTile label="Max Drawdown" value={summary.maxDrawdown == null ? '—' : `-${summary.maxDrawdown.toFixed(1)}%`} Icon={ArrowDownRight} tone="bear" sensitive={false} />
+          <StatTile label="Max Drawdown" value={summary.maxDrawdown == null ? '—' : `−${Math.abs(summary.maxDrawdown).toFixed(1)}%`} Icon={ArrowDownRight} tone="bear" sensitive={false} />
         </div>
+        <p className="text-2xs text-gray-500">
+          {summary.returnNote}{summary.riskCoverage ? ` ${summary.riskCoverage}` : ''}
+          {twr?.excluded.length ? ` Time-weighted return leaves out ${twr.excluded.length} holding-month${twr.excluded.length === 1 ? '' : 's'} (hover for details).` : ''}
+        </p>
+        </>
       )}
       {loading
         ? <div className="h-12 animate-pulse bg-surface-hover rounded" />
@@ -157,7 +176,13 @@ export function PortfolioSection({ onValues, showSignal = false, only }: { onVal
 /* Stocks-only holdings view with recommendation signals — used by the Stocks section's
    Holdings & Signals sub-tab. My Wealth renders the badge-free version above. */
 export function StocksHoldingsSignals() {
-  return <PortfolioSection onValues={() => {}} showSignal only="stocks" />;
+  return (
+    <div className="space-y-5">
+      <PageHeader art="stocks" Icon={TrendingUp} title="Holdings &amp; Signals"
+        subtitle="Every stock you hold, its live value and the rule-based signal for it" />
+      <PortfolioSection onValues={() => {}} showSignal only="stocks" />
+    </div>
+  );
 }
 
 /* MF-only holdings view with recommendation signals — used by the Mutual Funds section. */
@@ -278,7 +303,7 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
             <StatTile label="Count" value={String(holdings.length)} Icon={Icon} tone="neutral" sensitive={false} />
           </div>
           <TableScroll>
-            <table className="data-table">
+            <table className="data-table table-stack">
               <thead><tr>
                 <th className="text-left">{isMf ? 'Fund' : 'Symbol'}</th>
                 <th className="text-right">{isMf ? 'Units' : 'Qty'}</th>
@@ -296,7 +321,8 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
                 {rows.map(h => (
                 <Fragment key={h.id}>
                 <tr>
-                  <td>
+                  <td data-label="" className="!justify-start !text-left">
+                    <div>
                     {isMf
                       ? <div className="text-ink text-xs font-medium truncate max-w-[220px]">{h.name}</div>
                       : <><div className="font-mono text-ink text-xs font-medium">{h.symbol?.replace('.NS', '')}</div><div className="text-2xs text-gray-600 truncate max-w-[140px]">{h.name}</div></>}
@@ -306,30 +332,31 @@ function HoldingsGroup({ title, Icon, holdings, inv, cur, sell, reload, showSign
                       {h.buyDate && <span>Bought {h.buyDate}</span>}
                     </div>
                     <VerificationBadge h={h} />
+                    </div>
                   </td>
-                  <td className="text-right num text-gray-300 text-xs">{mask(h.quantity)}</td>
-                  <td className="text-right num text-gray-400 text-xs">{mask(fmtINR(h.averageCost))}</td>
-                  <td className="text-right num text-ink text-xs">
+                  <td data-label={isMf ? 'Units' : 'Qty'} className="text-right num text-gray-300 text-xs">{mask(h.quantity)}</td>
+                  <td data-label={isMf ? 'Avg NAV' : 'Avg cost'} className="text-right num text-gray-400 text-xs">{mask(fmtINR(h.averageCost))}</td>
+                  <td data-label="Current" className="text-right num text-ink text-xs">
                     {h.valuationBasis !== 'COST' && h.currentPrice
                       ? <>{mask(fmtINR(h.currentPrice))}<PriceDate h={h} /></>
                       : <span className="text-gray-700" title={isMf ? 'No NAV yet — valued at cost. Tap Edit to set it' : 'No price yet — valued at cost'}>—</span>}
                   </td>
-                  <td className="text-right num text-ink text-xs">{mask(fmtINR(h.currentValue))}</td>
-                  <td className="text-right num font-semibold text-xs">{h.valuationBasis === 'COST' || !h.currentPrice
+                  <td data-label="Value" className="text-right num text-ink text-xs">{mask(fmtINR(h.currentValue))}</td>
+                  <td data-label="Return" className="text-right num font-semibold text-xs">{h.valuationBasis === 'COST' || !h.currentPrice
                     ? <span className="text-gray-600" title="No price — valued at what was paid, so the return is unknown, not zero">at cost</span>
                     : <span className={h.pnlPercent >= 0 ? 'text-bull' : 'text-bear'}>{masked ? '••••••' : `${h.pnlPercent >= 0 ? '+' : ''}${h.pnlPercent?.toFixed(2)}%`}</span>}</td>
                   {showSignal && (
-                    <td className="text-center">{isMf
+                    <td data-label="Signal" className="text-center">{isMf
                       ? <MfTrendBadge symbol={h.symbol} fundName={h.name} schemeCode={h.amfiSchemeCode} investedValue={h.investedValue ?? 0}
                           currentValue={h.currentValue ?? 0} quantity={h.quantity} xirr={h.xirr} buyDate={h.buyDate}
                           totalMfPortfolioValue={cur} />
                       : <HoldingTrendBadge symbol={h.symbol} pnlPercent={h.pnlPercent} holdingValue={h.currentValue} totalPortfolioValue={cur} />}</td>
                   )}
-                  <td className="text-right whitespace-nowrap">
+                  <td data-label="" className="row-actions text-right whitespace-nowrap !justify-end">
                     <button title="Correct quantity / avg cost / NAV" onClick={() => startEdit(h)}
                       className="text-2xs px-1.5 py-0.5 rounded border border-surface-border text-gray-400 hover:text-ink mr-1">Edit</button>
                     <button title="Record in your tracker — does not place a real order" onClick={() => { setEditId(null); sell.setSellId(sell.sellId === h.id ? null : h.id); sell.setSellQty(String(h.quantity)); sell.setSellPrice(String(h.currentPrice ?? h.averageCost)); }}
-                      className="text-2xs px-1.5 py-0.5 rounded border border-bear/40 text-bear hover:bg-bear/10 mr-1">{isMf ? 'Redeem' : 'Sell'}</button>
+                      className="text-2xs px-1.5 py-0.5 rounded border border-surface-border text-gray-400 hover:text-ink mr-1">{isMf ? 'Redeem' : 'Sell'}</button>
                     <button title="Remove this holding and its transaction history — for incorrect or duplicate entries"
                       onClick={async () => {
                         if (!(await confirm({ title: `Remove "${h.name || h.symbol}"?`, description: 'Its transaction history is removed too. This cannot be undone.', confirmLabel: 'Remove' }))) return;
@@ -520,7 +547,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
 
   const riskLabel = riskScore > 65 ? 'High Risk' : riskScore > 40 ? 'Moderate' : 'Conservative';
   const riskColor = riskScore > 65 ? 'text-bear' : riskScore > 40 ? 'text-neutral' : 'text-bull';
-  const riskBg    = riskScore > 65 ? 'bg-bear/10 border-bear/20' : riskScore > 40 ? 'bg-neutral/10 border-neutral/20' : 'bg-bull/10 border-bull/20';
+  const riskTone  = riskScore > 65 ? 'tone-bear' : riskScore > 40 ? 'tone-gold' : 'tone-bull';
 
   const epfPct = totalAssets > 0 ? (epfVal / totalAssets * 100) : 0;
 
@@ -541,7 +568,7 @@ function RiskScoreCard({ wealth }: { wealth: PortfolioContext | null }) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
       {/* Risk Score */}
-      <div className={`card border ${riskBg}`}>
+      <div className={`card card-accent ${riskTone}`}>
         <div className="flex items-center gap-2 mb-2">
           <Shield size={16} className={riskColor} />
           <h3 className="font-semibold text-ink text-sm">Risk Score</h3>

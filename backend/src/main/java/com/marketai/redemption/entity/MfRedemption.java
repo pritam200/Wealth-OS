@@ -88,8 +88,20 @@ public class MfRedemption {
     @Column(name = "long_term_gain", precision = 18, scale = 2)
     private BigDecimal longTermGain;
 
+    /**
+     * Includes surcharge-free tax plus cess. Slab-taxed parcels (short-term gains of specified and
+     * other non-equity funds) are priced at the top 30% slab, so for those funds this is a ceiling.
+     */
     @Column(precision = 18, scale = 2)
     private BigDecimal estimatedTax;
+
+    /**
+     * EQUITY_ORIENTED | SPECIFIED | OTHER | UNKNOWN, decided when booked. For SPECIFIED and OTHER the
+     * short-term parcel is taxed at the slab rate and the long-term parcel at 12.5% with no exemption.
+     * Null on rows booked before the treatment was recorded.
+     */
+    @Column(name = "tax_treatment", length = 20)
+    private String taxTreatment;
 
     // Running total across all Reinvestment rows below.
     @Builder.Default

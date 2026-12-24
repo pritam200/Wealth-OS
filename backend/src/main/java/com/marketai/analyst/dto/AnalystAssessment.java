@@ -10,13 +10,20 @@ public class AnalystAssessment {
     private String displayName;
     private double price;
     /**
-     * BUY or SELL only when the signal rule's call has a demonstrated edge on this instrument's
-     * own history (SignalEngine validation); otherwise NO_ACTIONABLE_SIGNAL, STALE_DATA or
-     * INSUFFICIENT_DATA. Never produced from a blend of unvalidated factor scores.
+     * The decision engine's recommendation (STRONG_BUY … AVOID, HOLD, INSUFFICIENT_DATA), the one
+     * verdict shown anywhere in the app. STALE_DATA or INSUFFICIENT_DATA when the price series
+     * itself is unusable; NO_ACTIONABLE_SIGNAL only when no decision could be produced.
      */
     private String rating;
-    /** HIGH | MEDIUM | LOW from the validated call's measured edge over the base rate; null when not rated. */
+    /** The decision engine's confidence (HIGH | MEDIUM | LOW); null when not rated. */
     private String conviction;
+    /** The decision's one-line summary, for the reason text around the rating. */
+    private String decisionSummary;
+    /**
+     * The 20-session signal rule's validated call (BUY, SELL, NO_ACTIONABLE_SIGNAL, …). Evidence
+     * for the decision, never a verdict of its own.
+     */
+    private String technicalSignal;
     /** The signal rule's factor agreement (−100..100) — reported only for a validated call; null otherwise. */
     private Integer compositeScore;
     /** Each input, what it read, and whether it contributed to the rating. */

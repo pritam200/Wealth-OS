@@ -7,6 +7,30 @@ the code; "Industry Pattern" is sourced from [`COMPETITIVE_RESEARCH.md`](COMPETI
 (RESEARCH → AUDIT → BENCHMARK → **DESIGN** → IMPLEMENT), these feed the design docs under
 `docs/architecture/` and are not yet committed to.
 
+## Status at 2026-12-24 (re-verified against the code)
+
+The tables below are the original audit, kept as written. Product-level status is in
+[`PRODUCT_GAPS.md`](PRODUCT_GAPS.md#status-at-2026-12-24-re-verified-against-the-code); the
+systems-level changes since are:
+
+| System | Now |
+|---|---|
+| Document abstraction, classification | `FinancialDocument`, `ClassificationStage` and `DocumentExtract*` under `document/`; the Gmail path records each document's lifecycle through `DocumentLifecycleRecorder`. |
+| Extraction confidence | `ConfidenceVector` gates extracted lines on the live path in `EmailLLMParserService`. |
+| Traceability | Done: `SpanVerifier` rejects a field whose verbatim span is not in the source. |
+| Economic identity | UTR/RRN are harvested and matched first; one resolver remains (`ParsedEmailImporter` with `TransactionMatchScorer`); `EconomicIdentityResolver` was removed. |
+| Reconciliation | 21 `ReconciliationCheck` implementations with typed outcomes. |
+| Ledger invariant | Defended by `HoldingLedgerInvariantTest`. |
+| Package structure | `PackageCycleGuardTest` freezes today's cyclic edges between feature packages (`src/test/resources/architecture/cyclic-edges.txt`); new cycles fail the build. |
+| Scoring engine | The Analyst 30/20/20/30 blend is gone. The decision engine is the only verdict and `ScenarioForecaster` the only forecaster (volatility bands up to 6 months, past-window distributions from 12 months, calibration per horizon); the old `forecast/*` package and `scoring/*` were removed. |
+| Card engine | Best-card ranking runs on counters, `MarginalValueEngine` and `RouteEligibility`; legacy `CardRewardRule` was removed. |
+| Fundamentals, MF holdings | Holdings-based MF overlap with manual AMC import (`mf/overlap`); fundamentals absent. Both in Phase 4. |
+| Schema ownership | Flyway owns the schema in every profile; Hibernate only validates. The former startup patches are migration `V14`. |
+| Secrets and auth | In the prod profile a missing, blank or short `JWT_SECRET` / `PDF_PASSWORD_ENC_KEY` stops startup. Undecryptable Gmail tokens read as absent (reconnect) rather than as plaintext; legacy plaintext tokens are encrypted at startup. Login, OTP, register and refresh are rate-limited per address, and accounts lock for 15 minutes after 5 wrong passwords (in memory; single instance). |
+| Returns | XIRR is solved by Brent's method inside a sign-change bracket and reports when the cash flows allow more than one rate; under one year the absolute return is shown. Time-weighted return is Modified Dietz per month, chained. |
+| Tax | `IncomeTaxSurcharge` (bands, 15% cap on special incomes, 4% cess); `fundtax/FundTaxRules` (dependency-free) classifies funds and decides per-lot long/short and rate; `ports/FundTerms` serves per-scheme exit loads and declared tax types (`mf_scheme_terms`, V15). Unknown fund types widen the estimate range rather than being assumed. |
+| Rebalancing | `AllocationPlanner` (pure) computes drift against 5/25 bands and splits new money; targets live in `allocation_targets` (V16). |
+
 ---
 
 ## 1. Document & ingestion layer

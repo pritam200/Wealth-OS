@@ -7,6 +7,7 @@ import com.marketai.income.repository.IncomeRepository;
 import com.marketai.networth.entity.NetWorthSnapshot;
 import com.marketai.networth.repository.NetWorthSnapshotRepository;
 import com.marketai.networth.service.NetWorthAttributionService;
+import com.marketai.ports.HoldingValuation;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -30,6 +31,7 @@ class NetWorthAttributionServiceTest {
     private NetWorthSnapshotRepository snapshots;
     private IncomeRepository incomes;
     private ExpenseRepository expenses;
+    private HoldingValuation valuation;
     private NetWorthAttributionService service;
 
     private static BigDecimal bd(String s) { return new BigDecimal(s); }
@@ -39,8 +41,10 @@ class NetWorthAttributionServiceTest {
         snapshots = mock(NetWorthSnapshotRepository.class);
         incomes = mock(IncomeRepository.class);
         expenses = mock(ExpenseRepository.class);
+        valuation = mock(HoldingValuation.class);
         service = new NetWorthAttributionService(
-            snapshots, incomes, expenses, new NetWorthAttributionCalculator());
+            snapshots, incomes, expenses, new NetWorthAttributionCalculator(), valuation);
+        givenMarket("0");
 
         when(incomes.findByUserIdAndIncomeDateBetweenOrderByIncomeDateDesc(any(), any(), any()))
             .thenReturn(List.of());
@@ -54,6 +58,11 @@ class NetWorthAttributionServiceTest {
                 .netWorth(bd(opening)).totalAssets(bd(opening)).build(),
             NetWorthSnapshot.builder().userId(USER).snapshotDate(END)
                 .netWorth(bd(closing)).totalAssets(bd(closing)).build()));
+    }
+
+    private void givenMarket(String amount, String... notValued) {
+        when(valuation.marketMovement(eq(USER), any(), any()))
+            .thenReturn(new HoldingValuation.Movement(bd(amount), 3, List.of(notValued)));
     }
 
     private void givenIncome(String amount) {
@@ -76,13 +85,14 @@ class NetWorthAttributionServiceTest {
         givenSnapshots("1000000", "1085000");
         givenIncome("120000");
         givenExpense("55000");
+        givenMarket("20000");
 
         AttributionResult r = service.attribute(USER, START, END).orElseThrow();
 
         assertThat(r.change()).isEqualByComparingTo("85000.00");
         assertThat(r.byKind().get(AttributionKind.INCOME)).isEqualByComparingTo("120000");
         assertThat(r.byKind().get(AttributionKind.EXPENSE)).isEqualByComparingTo("-55000");
-        // 85,000 change − (120,000 earned − 55,000 spent) = 20,000 from the market.
+        // 120,000 earned − 55,000 spent + 20,000 valued market movement = the whole 85,000.
         assertThat(r.revaluation()).isEqualByComparingTo("20000");
         assertThat(r.closes()).isTrue();
         assertThat(r.summary()).contains("₹20000.00 from market movement");
@@ -93,6 +103,7 @@ class NetWorthAttributionServiceTest {
     void handlesADecline() {
         givenSnapshots("1000000", "950000");
         givenExpense("30000");
+        givenMarket("-20000");
 
         AttributionResult r = service.attribute(USER, START, END).orElseThrow();
 
@@ -121,9 +132,10 @@ class NetWorthAttributionServiceTest {
     }
 
     @Test
-    @DisplayName("with no income or expense, the whole change is market movement")
+    @DisplayName("with no income or expense, valued market movement can explain the whole change")
     void allMarketMovement() {
         givenSnapshots("1000000", "1042000");
+        givenMarket("42000");
 
         AttributionResult r = service.attribute(USER, START, END).orElseThrow();
 
@@ -132,16 +144,21 @@ class NetWorthAttributionServiceTest {
     }
 
     @Test
-    @DisplayName("the components always reconcile to the change, by construction")
-    void componentsAlwaysClose() {
+    @DisplayName("what the known parts do not explain is reported as unexplained, not as market movement")
+    void gapIsUnexplainedNotMarket() {
         givenSnapshots("750000", "700000");
         givenIncome("80000");
         givenExpense("140000");
+        givenMarket("4000", "Some Fund: no stored price within 10 days of 2026-08-01");
 
         AttributionResult r = service.attribute(USER, START, END).orElseThrow();
 
-        assertThat(r.unexplained()).isEqualByComparingTo("0.00");
-        assertThat(r.closes()).isTrue();
+        // −50,000 change; 80,000 − 140,000 + 4,000 = −56,000 explained; 6,000 is not.
+        assertThat(r.revaluation()).isEqualByComparingTo("4000");
+        assertThat(r.unexplained()).isEqualByComparingTo("6000.00");
+        assertThat(r.closes()).isFalse();
+        assertThat(r.summary()).contains("₹6000.00 cannot yet be explained").contains("₹4000.00 from market movement");
+        assertThat(r.notes()).singleElement().asString().startsWith("Not valued: Some Fund");
     }
 
     @Test

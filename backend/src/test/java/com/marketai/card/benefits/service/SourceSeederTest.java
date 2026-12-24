@@ -49,7 +49,7 @@ class SourceSeederTest {
     @Test
     void everyResearchedProductHasAVerifiedPageOnItsIssuersOfficialDomain() {
         assertThat(verifiedProducts()).contains(
-            "INDUSIND_LEGEND", "INDUSIND_TIGER", "INDUSIND_PINNACLE", "HDFC_MONEYBACK_PLUS",
+            "INDUSIND_LEGEND", "INDUSIND_TIGER", "INDUSIND_PINNACLE", "HDFC_MONEYBACK_PLUS", "HDFC_REGALIA_GOLD",
             "IDFC_FIRST_WEALTH", "IDFC_FIRST_SELECT", "IDFC_FIRST_CLASSIC", "IDFC_FIRST_MILLENNIA",
             "ICICI_CORAL", "ICICI_SAPPHIRO", "ICICI_RUBYX", "ICICI_AMAZON_PAY");
         for (String key : verifiedProducts()) {
@@ -59,9 +59,17 @@ class SourceSeederTest {
 
     @Test
     void productsWithNoResearchStayUnverifiedPlaceholders() {
-        assertThat(verifiedProducts()).doesNotContain("HDFC_REGALIA_GOLD", "FEDERAL_SIGNET", "FEDERAL_CELESTA", "FEDERAL_IMPERIO");
+        assertThat(verifiedProducts()).doesNotContain("FEDERAL_SIGNET", "FEDERAL_CELESTA", "FEDERAL_IMPERIO");
         assertThat(CardProductRegistry.SOURCE_SEEDS).filteredOn(s -> "FEDERAL".equals(s.issuer())).isNotEmpty().noneMatch(SourceSeed::verified);
-        assertThat(CardProductRegistry.SOURCE_SEEDS).filteredOn(s -> "HDFC_REGALIA_GOLD".equals(s.productKey())).isNotEmpty().noneMatch(SourceSeed::verified);
+    }
+
+    @Test
+    void regaliaGoldHasItsProductPageTermsBoardingEdgeAndRedemptionDocuments() {
+        assertThat(CardProductRegistry.SOURCE_SEEDS).filteredOn(s -> "HDFC_REGALIA_GOLD".equals(s.productKey()))
+            .allMatch(SourceSeed::verified)
+            .extracting(s -> s.url().substring(s.url().lastIndexOf('/') + 1))
+            .containsExactlyInAnyOrder("regalia-gold-credit-card", "terms-and-conditions.pdf",
+                "regalia-gold-travel-edge-tnc.pdf", "reward-points-redemption-through-smartbuy.pdf");
     }
 
     @Test

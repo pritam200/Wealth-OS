@@ -130,5 +130,5 @@ export function StatTile({
 /** Responsive grid for StatTiles: 2 columns on mobile, `cols` (default 4) from `lg`. */
 export function StatGrid({ children, cols = 4, className }: { children: ReactNode; cols?: 2 | 3 | 4 | 5 | 6; className?: string }) {
   const lg = { 2: 'lg:grid-cols-2', 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4', 5: 'lg:grid-cols-5', 6: 'lg:grid-cols-6' }[cols];
-  return <div className={cx('grid grid-cols-1 min-[420px]:grid-cols-2 gap-3', lg, className)}>{children}</div>;
+  return <div className={cx('grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 sm:gap-3', lg, className)}>{children}</div>;
 }

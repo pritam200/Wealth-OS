@@ -86,7 +86,7 @@ function FinancialIdentityCard() {
         is currently saved.
       </p>
 
-      {status && (
+      {status?.message && (
         <div className={`text-xs mb-3 px-3 py-2 rounded-lg border ${
           status.canDerivePasswords
             ? 'border-bull/30 bg-bull/10 text-bull'

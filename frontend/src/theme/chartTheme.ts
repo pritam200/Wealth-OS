@@ -10,7 +10,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   Banknote, Laptop, Coins, Percent, Home, Briefcase, Tag, Utensils, Plane, Zap,
   Clapperboard, HeartPulse, ShoppingBag, CreditCard, TrendingUp, Bike, ShoppingCart,
-  UtensilsCrossed, ArrowLeftRight,
+  UtensilsCrossed, ArrowLeftRight, Fuel, ShieldCheck, Smartphone, Repeat,
 } from 'lucide-react';
 
 /* ── Semantic (unchanged names; values now follow the Ink & Indigo tokens) ── */
@@ -117,6 +117,8 @@ export const CATEGORY_COLORS: Record<string, string> = {
   'Food Delivery': seriesColor(10), Groceries: seriesColor(7), 'Restaurant / Outing': seriesColor(11),
   'Bank Charges': seriesColor(4), Bills: seriesColor(8), Fuel: seriesColor(2), Medical: seriesColor(9),
   'Account Transfer': 'rgb(var(--gray-600))',
+  'Online Shopping': seriesColor(4), Dining: seriesColor(11), Insurance: seriesColor(9), UPI: seriesColor(1),
+  Subscriptions: seriesColor(6), Rent: seriesColor(3),
 };
 export const categoryColor = (key: string) => CATEGORY_COLORS[key] ?? 'rgb(var(--gray-500))';
 
@@ -127,5 +129,7 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
   Health: HeartPulse, Shopping: ShoppingBag, EMI: CreditCard, Investment: TrendingUp,
   'Food Delivery': Bike, Groceries: ShoppingCart, 'Restaurant / Outing': UtensilsCrossed,
   'Account Transfer': ArrowLeftRight,
+  'Online Shopping': ShoppingBag, Dining: UtensilsCrossed, Fuel, Insurance: ShieldCheck, UPI: Smartphone,
+  Subscriptions: Repeat, Rent: Home,
 };
 export const categoryIcon = (key: string): LucideIcon => CATEGORY_ICONS[key] ?? Tag;

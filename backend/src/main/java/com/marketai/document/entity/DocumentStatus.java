@@ -95,4 +95,32 @@ public enum DocumentStatus {
     public boolean canTransitionTo(DocumentStatus next) {
         return next != null && allowedNext().contains(next);
     }
+
+    /**
+     * The shortest run of legal transitions from here to {@code target}, excluding this state;
+     * empty when already there, null when the lifecycle offers no route (e.g. out of a terminal state).
+     * A route never passes through a human-review or failed state it does not start or end in:
+     * recording a review nobody made, or a failure that did not happen, would falsify the history.
+     */
+    public java.util.List<DocumentStatus> pathTo(DocumentStatus target) {
+        if (target == null) return null;
+        if (target == this) return java.util.List.of();
+        java.util.Map<DocumentStatus, DocumentStatus> cameFrom = new java.util.EnumMap<>(DocumentStatus.class);
+        java.util.ArrayDeque<DocumentStatus> queue = new java.util.ArrayDeque<>(java.util.List.of(this));
+        cameFrom.put(this, this);
+        while (!queue.isEmpty()) {
+            DocumentStatus s = queue.poll();
+            for (DocumentStatus n : s.allowedNext()) {
+                if (cameFrom.containsKey(n)) continue;
+                cameFrom.put(n, s);
+                if (n == target) {
+                    java.util.LinkedList<DocumentStatus> path = new java.util.LinkedList<>();
+                    for (DocumentStatus at = n; at != this; at = cameFrom.get(at)) path.addFirst(at);
+                    return path;
+                }
+                if (!n.awaitsHuman() && n != FAILED) queue.add(n);
+            }
+        }
+        return null;
+    }
 }

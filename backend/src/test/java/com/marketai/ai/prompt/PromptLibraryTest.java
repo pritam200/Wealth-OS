@@ -28,6 +28,7 @@ class PromptLibraryTest {
         "research-analyst-v2", "eb6984bdab1ccd5d",
         "research-devils-advocate-v2", "d5de50ac020d46ae",
         "research-web-v1", "02f8823b848c57d1",
+        "analyst-report-v1", "bcf3586e26089f3f",
         "connection-check-v1", "eb9be5e2fc3fa64d");
 
     @Test

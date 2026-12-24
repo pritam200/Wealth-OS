@@ -40,6 +40,27 @@ public record ConfidenceVector(Double arithmetic, Double parserAgreement,
     public static Builder builder() { return new Builder(); }
 
     /**
+     * One extracted line checked against its source: the quoted evidence must be in the document
+     * and the amount must be in the evidence. A line with no evidence quoted is left unmeasured
+     * rather than failed, since rule-based readers do not quote.
+     */
+    public static ConfidenceVector forExtractedLine(String evidence, java.math.BigDecimal amount,
+                                                    String sourceText, Double modelReported) {
+        Builder b = builder().modelReported(modelReported);
+        if (evidence == null || evidence.isBlank() || sourceText == null) return b.build();
+        List<String> unfound = new ArrayList<>();
+        int checks = 1, passed = 0;
+        if (com.marketai.document.extract.SpanVerifier.appearsIn(sourceText, evidence)) passed++;
+        else unfound.add("evidence");
+        if (amount != null) {
+            checks++;
+            if (com.marketai.document.extract.SpanVerifier.containsAmount(evidence, amount)) passed++;
+            else unfound.add("amount");
+        }
+        return b.grounding((double) passed / checks, unfound).build();
+    }
+
+    /**
      * Weighted mean over the signals actually present, renormalised so a missing signal neither
      * helps nor penalises. Returns 0 when nothing was measured — an unmeasured extraction is
      * not a confident one.

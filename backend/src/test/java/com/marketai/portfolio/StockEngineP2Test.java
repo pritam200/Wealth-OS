@@ -268,7 +268,11 @@ class StockEngineP2Test {
         assertThat(divSaved.getSymbol()).isEqualTo("TCS.NS");
 
         PortfolioSummaryDto summary = portfolioService.getCombinedSummary(u.getId());
-        assertThat(summary.getXirr()).isNotNull();
+        // Held 90 days: the headline is the simple return, and no annualised XIRR is shown.
+        assertThat(summary.getXirr()).isNull();
+        assertThat(summary.getReturnBasis()).isEqualTo("ABSOLUTE");
+        assertThat(summary.getReturnPercent()).isNotNull();
+        assertThat(summary.getRiskCoverage()).contains("1 stock");
         assertThat(summary.getCagr()).isNotNull();
         assertThat(summary.getVolatility()).isNotNull().isPositive();
         assertThat(summary.getSharpeRatio()).isNotNull();

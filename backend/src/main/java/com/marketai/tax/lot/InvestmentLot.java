@@ -6,7 +6,6 @@ import lombok.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.temporal.ChronoUnit;
 
 /**
  * Persisted tax & cost-basis lot for a single acquisition (BUY, BONUS, SWITCH_IN, OPENING_BALANCE)
@@ -104,12 +103,6 @@ public class InvestmentLot {
     public boolean isLongTermAsOf(LocalDate asOf) {
         if (acquisitionDateUnknown || purchaseDate == null || asOf == null) return false;
         return CapitalGainsRates.isLongTerm(purchaseDate, asOf);
-    }
-
-    @Transient
-    public boolean isWithinExitLoadWindow(LocalDate asOf) {
-        if (acquisitionDateUnknown || purchaseDate == null || asOf == null) return false;
-        return ChronoUnit.DAYS.between(purchaseDate, asOf) < 365;
     }
 
     @Transient

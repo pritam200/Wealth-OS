@@ -8,6 +8,7 @@ import com.marketai.networth.attribution.AttributionResult;
 import com.marketai.networth.attribution.NetWorthAttributionCalculator;
 import com.marketai.networth.entity.NetWorthSnapshot;
 import com.marketai.networth.repository.NetWorthSnapshotRepository;
+import com.marketai.ports.HoldingValuation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -31,11 +32,11 @@ import java.util.Optional;
  * equal-and-opposite cash effect to every transfer — so internal movement nets to zero before
  * attribution ever sees it.
  *
- * <p><b>Revaluation is derived as the closing residual and then checked, not assumed.</b> Income
- * and expense are known exactly from the ledger; what the market did is whatever remains. That
- * makes the residual meaningful only if the known components are complete, which is why
- * {@link AttributionResult#closes()} is surfaced rather than hidden — an unexplained gap is a
- * reconciliation finding, not a rounding adjustment.
+ * <p><b>Market movement is valued, not inferred.</b> It is the price change on the units actually
+ * held, from stored prices and NAVs ({@link HoldingValuation}), less money put into those holdings.
+ * Whatever income, expense and market movement do not account for is reported as unexplained — a
+ * missing transaction, an unpriced holding, interest not yet recorded — instead of being called
+ * market movement.
  */
 @Service
 @Slf4j
@@ -46,6 +47,7 @@ public class NetWorthAttributionService {
     private final IncomeRepository incomeRepo;
     private final ExpenseRepository expenseRepo;
     private final NetWorthAttributionCalculator calculator;
+    private final HoldingValuation valuation;
 
     /**
      * Attributes the change between the most recent snapshot and the closest one on or before
@@ -75,15 +77,10 @@ public class NetWorthAttributionService {
         BigDecimal income = sumIncome(userId, start.plusDays(1), end);
         BigDecimal expense = sumExpense(userId, start.plusDays(1), end);
 
-        BigDecimal change = closing.getNetWorth().subtract(opening.getNetWorth());
-
-        // What the ledger knows explicitly.
-        BigDecimal knownBehaviour = income.subtract(expense);
-
-        // Everything the known components do not account for is market movement. This is a
-        // residual, and the honest consequence is that a missing transaction shows up here
-        // rather than as a gap — so the caller is told how the figure was derived.
-        BigDecimal revaluation = change.subtract(knownBehaviour);
+        HoldingValuation.Movement market = valuation.marketMovement(userId, start, end);
+        BigDecimal revaluation = market.amount() == null ? BigDecimal.ZERO : market.amount();
+        List<String> notes = new ArrayList<>();
+        for (String x : market.notValued()) notes.add("Not valued: " + x);
 
         List<AttributionComponent> components = new ArrayList<>();
         if (income.signum() != 0) {
@@ -96,11 +93,12 @@ public class NetWorthAttributionService {
         }
         if (revaluation.signum() != 0) {
             components.add(AttributionComponent.of(AttributionKind.REVALUATION, revaluation,
-                "Market movement on holdings", "residual:" + start + ".." + end));
+                "Market movement on " + market.positionsValued() + " holding(s), from stored prices and NAVs",
+                "valuation:" + start + ".." + end));
         }
 
         return Optional.of(calculator.attribute(start, end,
-            opening.getNetWorth(), closing.getNetWorth(), components));
+            opening.getNetWorth(), closing.getNetWorth(), components, notes));
     }
 
     /** The most recent 30 days, the default view. */

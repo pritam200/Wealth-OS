@@ -170,6 +170,12 @@ public class MfNavHistoryService {
             .filter(h -> !h.getDate().isAfter(date.plusDays(Math.max(0, maxDaysAfter))));
     }
 
+    /** Stored NAVs for a scheme between two dates inclusive, oldest first; no fetch. */
+    public List<com.marketai.mf.entity.MfNavHistory> storedSeries(String schemeCode, LocalDate from, LocalDate to) {
+        if (schemeCode == null || schemeCode.isBlank() || from == null || to == null) return List.of();
+        return navHistoryRepository.findBySchemeCodeAndDateBetweenOrderByDateAsc(schemeCode.trim(), from, to);
+    }
+
     /** Most recently stored NAV for a scheme, if any history has been fetched for it. */
     public Optional<BigDecimal> latestNav(String schemeCode) {
         if (schemeCode == null || schemeCode.trim().isEmpty()) return Optional.empty();

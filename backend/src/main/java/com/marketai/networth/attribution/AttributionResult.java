@@ -17,12 +17,19 @@ import java.util.stream.Collectors;
  * cannot tell a ₹50,000 bank-to-mutual-fund transfer from ₹50,000 of new saving.
  *
  * @param unexplained closing − opening − Σ components. <b>Reported, never absorbed.</b>
+ * @param notes what the figures leave out, e.g. holdings that could not be valued
  */
 public record AttributionResult(LocalDate from, LocalDate to,
                                 BigDecimal openingNetWorth, BigDecimal closingNetWorth,
                                 BigDecimal change,
                                 List<AttributionComponent> components,
-                                BigDecimal unexplained) {
+                                BigDecimal unexplained,
+                                List<String> notes) {
+
+    public AttributionResult(LocalDate from, LocalDate to, BigDecimal openingNetWorth, BigDecimal closingNetWorth,
+                             BigDecimal change, List<AttributionComponent> components, BigDecimal unexplained) {
+        this(from, to, openingNetWorth, closingNetWorth, change, components, unexplained, List.of());
+    }
 
     /** A gap this size or smaller is rupee rounding across many components, not a fault. */
     public static final BigDecimal CLOSURE_TOLERANCE = new BigDecimal("1.00");
@@ -59,16 +66,16 @@ public record AttributionResult(LocalDate from, LocalDate to,
     }
 
     /**
-     * Plain-language summary. Deliberately refuses to produce one when the decomposition does
-     * not close — a confident sentence built on numbers that do not add up is worse than no
-     * sentence.
+     * Plain-language summary. When the parts do not close, the gap is stated as its own amount
+     * ("cannot yet be explained") beside the parts that are known; it is never folded into market
+     * movement or anything else.
      */
     public String summary() {
         if (!closes()) {
-            return String.format(
-                "Net worth changed by ₹%s, but ₹%s of that cannot yet be explained. "
-                    + "No breakdown is shown because it would not add up.",
-                scale(change), scale(unexplained));
+            return String.format("Net worth %s by ₹%s: ₹%s from what you saved and spent and ₹%s from market movement "
+                    + "on holdings with stored prices; ₹%s cannot yet be explained from recorded transactions and prices.",
+                change.signum() >= 0 ? "rose" : "fell", scale(change.abs()),
+                scale(behavioural()), scale(revaluation()), scale(unexplained));
         }
         return String.format("Net worth %s by ₹%s: ₹%s from what you saved and spent, "
                 + "₹%s from market movement.",

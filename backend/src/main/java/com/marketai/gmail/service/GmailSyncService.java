@@ -69,6 +69,9 @@ public class GmailSyncService {
     private com.marketai.gmail.holder.LockedStatementHolderService statementHolders;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.document.service.DocumentLifecycleRecorder documentLifecycle;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
     void setLlmService(com.marketai.ai.llm.LlmService llmService) { this.llmService = llmService; }
 
     private ReviewReevaluationService reviewReevaluation;
@@ -657,6 +660,8 @@ public class GmailSyncService {
                         saveProcessed(userId, msgId, "IMPORTED", "IMPORTED",
                             String.join("; ", result.getSummaries()), from, result.parserOr("EmailLLMParserService"),
                             subject, EmailLLMParserService.countsOf(result));
+                        recordDocument(userId, msgId, importedOutcome(result.getImported(), result.getDuplicates(),
+                            result.getQueuedForReview()), null);
                         logEntries.add(GmailSyncResult.SyncLogEntry.builder()
                             .gmailMessageId(msgId).sender(from).subject(subject)
                             .matchedParser(result.parserOr("EmailLLMParserService")).status("IMPORTED")
@@ -673,6 +678,9 @@ public class GmailSyncService {
                         saveProcessed(userId, msgId, "UNKNOWN", "SKIPPED",
                             result.getDetail() != null ? result.getDetail() : "Queued for review", from, result.parserOr("EmailLLMParserService"),
                             subject, EmailLLMParserService.countsOf(result));
+                        recordDocument(userId, msgId, result.getOutcome() == EmailLLMParserService.Outcome.UNAVAILABLE
+                            ? com.marketai.document.entity.DocumentStatus.FAILED
+                            : com.marketai.document.entity.DocumentStatus.REQUIRES_REVIEW, result.getDetail());
                         logEntries.add(GmailSyncResult.SyncLogEntry.builder()
                             .gmailMessageId(msgId).sender(from).subject(subject)
                             .matchedParser(result.parserOr("EmailLLMParserService")).status("REVIEW_REQUIRED")
@@ -692,6 +700,7 @@ public class GmailSyncService {
                         } else {
                             String summary = "PDF queued for unlock: " + subject;
                             saveProcessed(userId, msgId, "UNKNOWN", "SKIPPED", summary, from, "PendingPdf", subject, null);
+                            recordDocument(userId, msgId, com.marketai.document.entity.DocumentStatus.REQUIRES_REVIEW, summary);
                             logEntries.add(GmailSyncResult.SyncLogEntry.builder()
                                 .gmailMessageId(msgId).sender(from).subject(subject)
                                 .matchedParser("PDF").status("PDF_QUEUED").detail(summary)
@@ -715,6 +724,7 @@ public class GmailSyncService {
                         log.error("Failed to process message {} for user {}: {}", msgId, userId, e.getMessage(), e);
                         saveProcessed(userId, msgId, "ERROR", "FAILED", "Sync error: " + e.getMessage(), null, null, null,
                             com.marketai.gmail.entity.DocumentCounts.builder().outcome(com.marketai.gmail.entity.DocumentCounts.FAILED).build());
+                        recordDocument(userId, msgId, com.marketai.document.entity.DocumentStatus.FAILED, "Sync error: " + firstLine(e));
                         logEntries.add(GmailSyncResult.SyncLogEntry.builder()
                             .gmailMessageId(msgId).status("FAILED").detail("Sync error: " + e.getMessage())
                             .build());
@@ -750,6 +760,7 @@ public class GmailSyncService {
                     failed++;
                     saveProcessed(userId, msgId, "ERROR", "FAILED", "Sync error: " + firstLine(e), null, null, null,
                         com.marketai.gmail.entity.DocumentCounts.builder().outcome(com.marketai.gmail.entity.DocumentCounts.FAILED).build());
+                    recordDocument(userId, msgId, com.marketai.document.entity.DocumentStatus.FAILED, "Sync error: " + firstLine(e));
                     logEntries.add(GmailSyncResult.SyncLogEntry.builder()
                         .gmailMessageId(msgId).status("FAILED").detail("Sync error: " + firstLine(e))
                         .build());
@@ -990,6 +1001,24 @@ public class GmailSyncService {
         if (m == null) return e.getClass().getSimpleName();
         int nl = m.indexOf('\n');
         return nl > 0 ? m.substring(0, nl) : m;
+    }
+
+    private void recordDocument(Long userId, String msgId, com.marketai.document.entity.DocumentStatus outcome, String note) {
+        if (documentLifecycle != null && outcome != null) {
+            documentLifecycle.record(userId, com.marketai.document.entity.DocumentSource.GMAIL, msgId, outcome, note);
+        }
+    }
+
+    /**
+     * An email the extractor finished with: booked if any line was, already recorded if every
+     * line was a duplicate, awaiting review if lines are queued. Null when nothing was booked,
+     * duplicated or queued (e.g. a failed payment), which is not a ledger outcome.
+     */
+    static com.marketai.document.entity.DocumentStatus importedOutcome(int imported, int duplicates, int queued) {
+        if (imported > 0) return com.marketai.document.entity.DocumentStatus.IMPORTED;
+        if (queued > 0) return com.marketai.document.entity.DocumentStatus.REQUIRES_REVIEW;
+        if (duplicates > 0) return com.marketai.document.entity.DocumentStatus.DUPLICATE;
+        return null;
     }
 
     private void saveProcessed(Long userId, String msgId, String type, String status, String summary, String sender, String matchedParser) {

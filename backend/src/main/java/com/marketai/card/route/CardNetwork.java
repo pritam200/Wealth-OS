@@ -21,4 +21,18 @@ public enum CardNetwork {
 
     /** Source: NPCI / issuer FAQs — "Currently, only RuPay Credit Cards can be linked on UPI". */
     public boolean supportsUpi() { return upiEligible; }
+
+    /** Null when the saved network is blank or not one of these; callers treat that as unknown. */
+    public static CardNetwork parse(String network) {
+        if (network == null) return null;
+        String n = network.trim().toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z]", "");
+        return switch (n) {
+            case "RUPAY" -> RUPAY;
+            case "VISA" -> VISA;
+            case "MASTERCARD", "MASTER" -> MASTERCARD;
+            case "AMEX", "AMERICANEXPRESS" -> AMEX;
+            case "DINERS", "DINERSCLUB" -> DINERS;
+            default -> null;
+        };
+    }
 }

@@ -48,6 +48,11 @@ public class EmailOtpService {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
+    // application.yml always defines spring.mail.host (blank when MAIL_HOST is unset), and a blank
+    // host still yields a JavaMailSender bean, so the bean's presence alone does not mean a relay exists.
+    @Value("${spring.mail.host:}")
+    private String mailHost;
+
     @Value("${app.otp.from:MarketAI <no-reply@marketai.local>}")
     private String fromAddress;
 
@@ -149,7 +154,7 @@ public class EmailOtpService {
     }
 
     private void sendCodeEmail(String email, String code) {
-        JavaMailSender mailSender = mailSenderProvider.getIfAvailable();
+        JavaMailSender mailSender = mailHost == null || mailHost.isBlank() ? null : mailSenderProvider.getIfAvailable();
         if (mailSender == null && devLogCode) {
             log.warn("DEV ONLY (app.otp.dev-log-code): no mail relay is configured, so the sign-up code for {} is {}", email, code);
             return;

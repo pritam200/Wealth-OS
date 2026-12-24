@@ -9,6 +9,7 @@ import { ScrollRegion, TabWorkspace } from '../components/shared';
 import { DataAuditCard } from '../components/reconciliation/DataAuditCard';
 import { StatementResetCard } from '../components/reconciliation/StatementResetCard';
 import { UnresolvedEmailEventsCard } from '../components/reconciliation/UnresolvedEmailEventsCard';
+import { PageHeader } from '../components/shared/PageHeader';
 
 const OUTCOME_LABEL: Record<string, string> = {
   SUCCESS: 'Fully accounted for',
@@ -334,22 +335,14 @@ export function ReconciliationCenterPage({ onNavigate }: { onNavigate?: (tab: nu
 
   const running = !!data?.refreshing;
   const header = (
-    <div className="flex items-center justify-between gap-3 flex-wrap">
-      <div className="flex items-center gap-3">
-        <span className="chip-icon chip-icon-xl tone-section shrink-0" aria-hidden>
-          <ShieldCheck size={24} strokeWidth={1.9} />
-        </span>
-        <div>
-          <h1 className="text-xl md:text-[1.375rem] font-bold text-ink tracking-tight">Reconciliation Center</h1>
-          <p className="text-xs text-gray-500">
-            {running ? 'Running the checks…' : data ? `Checked ${ago(data.checkedAt)}` : 'Every document read and every transaction found in it, accounted for.'}
-          </p>
-        </div>
-      </div>
-      <button onClick={() => load(true)} disabled={running || (loading && !data)} className="btn-secondary text-xs py-1.5 px-3">
-        <RefreshCw size={16} className={running ? 'animate-spin' : ''} /> {running ? 'Checking…' : 'Run checks now'}
-      </button>
-    </div>
+    <PageHeader art="reconcile" Icon={ShieldCheck} title="Reconciliation Center"
+      subtitle={running ? 'Running the checks…' : data ? `Checked ${ago(data.checkedAt)}` : 'Every document read and every transaction found in it, accounted for.'}
+      actions={(
+        <button onClick={() => load(true)} disabled={running || (loading && !data)} className="btn-secondary text-xs py-1.5 px-3">
+          <RefreshCw size={16} className={running ? 'animate-spin' : ''} /> {running ? 'Checking…' : 'Run checks now'}
+        </button>
+      )}
+    />
   );
 
   if (failed && !data) return <div className="space-y-4">{header}<LoadFailure what="the reconciliation report" onRetry={() => load(false)} /></div>;

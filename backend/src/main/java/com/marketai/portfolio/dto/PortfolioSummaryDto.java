@@ -25,8 +25,14 @@ public class PortfolioSummaryDto {
     private BigDecimal volatility;
     private BigDecimal maxDrawdown;
     private BigDecimal cagr;
-    /** Money-weighted XIRR across all portfolio cash flows (percent). */
+    /** Money-weighted XIRR across all portfolio cash flows (percent); null under a year or when several rates fit. */
     private BigDecimal xirr;
+    /** The headline return: ABSOLUTE under a year, XIRR after, MULTIPLE_RATES or UNAVAILABLE. */
+    private String returnBasis;
+    private BigDecimal returnPercent;
+    private String returnNote;
+    /** Which holdings the volatility, drawdown, Sharpe and beta figures cover. */
+    private String riskCoverage;
 
     /** The same totals split into direct stocks and mutual funds, so the Stocks and MF screens
      *  show the backend's figure instead of re-adding holdings in the browser. */
@@ -72,7 +78,11 @@ public class PortfolioSummaryDto {
         private String dpId;
         private String clientId;
         private java.time.LocalDate buyDate;
+        /** Annualised return; null under a year (see returnBasis) or when several rates fit. */
         private BigDecimal xirr;
+        private String returnBasis;
+        private BigDecimal returnPercent;
+        private String returnNote;
         /** Total dividends received linked to this holding (gross, INR). */
         private BigDecimal dividendsReceived;
         /** Day the price is from; null when unknown. */

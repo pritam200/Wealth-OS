@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Coins, Plus, Trash2, ChevronLeft, ChevronRight, Mail } from 'lucide-react';
+import { EmptyState } from '../shared/EmptyState';
 import { incomeApi } from '../../api/income';
 import type { IncomeResponse } from '../../api/income';
 import { useMaskedText } from '../../hooks/useMasked';
@@ -103,7 +104,7 @@ export function DividendSection() {
       )}
 
       {!items.length
-        ? <p className="text-gray-600 text-xs text-center py-4">No dividends recorded for {year}.</p>
+        ? <EmptyState illustration="growth" illustrationSize="sm" title={`No dividends recorded for ${year}`} />
         : (
           <div className="max-h-56 overflow-y-auto divide-y divide-surface-border/30">
             {items.map(d => (

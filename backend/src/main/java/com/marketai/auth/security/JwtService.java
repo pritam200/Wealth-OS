@@ -36,8 +36,25 @@ public class JwtService {
      * uses for its local key — so nothing secret lives in version control and sessions still
      * survive a restart.
      */
+    /** Set in the prod profile: a missing or short JWT_SECRET stops startup instead of being generated. */
+    @Value("${app.security.require-configured-keys:false}")
+    private boolean requireConfiguredSecret;
+
+    /** HS256 needs a key of at least 256 bits; jjwt would otherwise fail on the first sign-in, not at boot. */
+    static final int MIN_SECRET_BYTES = 32;
+
     @jakarta.annotation.PostConstruct
     void initSecret() {
+        if (requireConfiguredSecret) {
+            if (secret == null || secret.isBlank()) {
+                throw new IllegalStateException("JWT_SECRET is required in this environment and is not set. "
+                    + "Generate one with `openssl rand -base64 64`.");
+            }
+            if (secret.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8).length < MIN_SECRET_BYTES) {
+                throw new IllegalStateException("JWT_SECRET must be at least " + MIN_SECRET_BYTES + " bytes long.");
+            }
+            return;
+        }
         if (secret != null && !secret.trim().isEmpty()) return;
 
         secret = loadFromEnvFile();

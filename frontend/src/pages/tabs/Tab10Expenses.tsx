@@ -81,7 +81,6 @@ export function Tab10Expenses() {
     <TabWorkspace className="!space-y-5">
       <PageHeader art="cashflow" Icon={Receipt} title="Income &amp; Expenses" subtitle="Where the month's money came from, where it went, and how much you saved" />
       <StickyToolbar
-        title="Income & Expenses"
         filters={(
           <div className="flex items-center gap-1" role="group" aria-label="Month">
             <IconButton Icon={ChevronLeft} label="Previous month" onClick={onPrev} />

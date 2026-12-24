@@ -27,7 +27,7 @@ import static com.marketai.card.rewards.domain.RewardDataStatus.*;
 public final class RewardSeedData {
 
     /** Bump when the seed content changes so already-seeded rows are refreshed. */
-    public static final int REVISION = 2;
+    public static final int REVISION = 3;
     public static final LocalDate READ_ON = LocalDate.of(2026, 12, 8);
 
     public record Bundle(List<RewardProgram> programs, List<RewardRedemptionOption> options,
@@ -142,10 +142,10 @@ public final class RewardSeedData {
 
         // Redemption
         options.add(option(p, "statement_credit", "Statement credit", RedemptionType.STATEMENT_CREDIT).value("0.15")
-            .max(50000L).fee("50", GST).status(PARTIAL).src(HDFC_RG_PAGE)
-            .notes("Official redemption table and HDFC's MITC give ₹0.15 a point (since 1 Nov 2025); another block of the "
-                + "same page still says up to ₹0.20. ₹0.15 used. Cap 50,000 points a month is official. The ₹50 + GST fee is "
-                + "from the MITC as reported by secondary sources; the MITC itself was not read.").build());
+            .max(50000L).fee("50", GST).status(VERIFIED).src(CardTermsSeedData.HDFC_RG_REDEMPTION)
+            .notes("HDFC's Regalia Gold redemption PDF and the MITC give ₹0.15 a point (since 1 Nov 2025); one block of the "
+                + "product page still says up to ₹0.20, and the terms outrank it. Cap 50,000 points a month is official. "
+                + "Fee ₹50 + GST per cashback redemption request (MITC v4.25 item g).").build());
         options.add(option(p, "vouchers", "Products & vouchers (SmartBuy / NetBanking)", RedemptionType.VOUCHER).value("0.35")
             .fee("99", GST).status(VERIFIED).src(HDFC_RG_PAGE)
             .notes("Up to ₹0.35 a point; up to 70% of a product's value can be paid with points. Catalogue-request fee "

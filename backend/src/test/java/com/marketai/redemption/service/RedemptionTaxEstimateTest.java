@@ -174,4 +174,46 @@ class RedemptionTaxEstimateTest {
         // ST 250×20% = 50; LT 1,000 within exemption → 0; cess on 50 = 52
         assertThat(r.getEstimatedTax()).isEqualByComparingTo("52.00");
     }
+
+    private void fundCategory(String category) {
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "fundTerms",
+            (com.marketai.ports.FundTerms) (user, code, isin) ->
+                new com.marketai.ports.FundTerms.Terms("120000", category, null, null, null));
+    }
+
+    @Test
+    @DisplayName("a debt fund bought after March 2023 is short-term at the slab however long it is held")
+    void specifiedDebtFundIsAlwaysShortTerm() {
+        fundCategory("Debt Scheme - Corporate Bond Fund");
+
+        MfRedemption r = redeem(800, "1000", "200"); // ₹1,00,000 gain, over two years
+
+        assertThat(r.getTaxTreatment()).isEqualTo("SPECIFIED");
+        assertThat(r.getGainType()).isEqualTo("STCG");
+        // priced at the top 30% slab: 30,000 + 4% cess = 31,200
+        assertThat(r.getEstimatedTax()).isEqualByComparingTo("31200.00");
+    }
+
+    @Test
+    @DisplayName("a gold ETF sold from FY 2025-26 is long-term after 12 months, 12.5% with no exemption")
+    void goldEtfLongTermHasNoExemption() {
+        fundCategory("Other Scheme - Gold ETF");
+
+        MfRedemption r = redeem(400, "1000", "200");
+
+        assertThat(r.getTaxTreatment()).isEqualTo("OTHER");
+        assertThat(r.getGainType()).isEqualTo("LTCG");
+        // 12.5% of 1,00,000 = 12,500 (no ₹1.25L exemption); + 4% cess = 13,000
+        assertThat(r.getEstimatedTax()).isEqualByComparingTo("13000.00");
+    }
+
+    @Test
+    void equityFundKeepsEquityRules() {
+        fundCategory("Equity Scheme - Flexi Cap Fund");
+
+        MfRedemption r = redeem(200, "1000", "200");
+
+        assertThat(r.getTaxTreatment()).isEqualTo("EQUITY_ORIENTED");
+        assertThat(r.getEstimatedTax()).isEqualByComparingTo("20800.00");
+    }
 }

@@ -44,7 +44,9 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      # Flyway owns the schema everywhere: an entity change needs a db/migration script, and a
+      # mismatch stops startup instead of Hibernate patching the database silently.
+      ddl-auto: validate
     show-sql: false
     properties:
       hibernate:
@@ -365,6 +367,8 @@ app:
   security:
     # Required for the same reason — losing it makes every saved statement password unreadable.
     pdf-password-key: ${PDF_PASSWORD_ENC_KEY}
+    # Blank, short, or wrong-length keys stop startup; no key is generated or read from gmail.env.
+    require-configured-keys: true
 
   # A hosted copy must never be open to anyone on the internet: with no SIGNUP_ALLOWED_EMAILS
   # set, nobody can register.

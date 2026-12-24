@@ -67,11 +67,13 @@ function Connections() {
 
   return (
     <div className="space-y-4">
-      <div className={`rounded-xl border p-3 text-xs ${data.institutionSourceConnected ? 'border-bull/30 bg-bull/5 text-gray-300' : 'border-neutral/30 bg-neutral/5 text-gray-300'}`}>
-        {data.institutionSourceConnected
-          ? 'An institution source is connected. Its records verify what emails and manual entries report.'
-          : data.message}
-      </div>
+      {(data.institutionSourceConnected || data.message) && (
+        <div className={`rounded-xl border p-3 text-xs ${data.institutionSourceConnected ? 'border-bull/30 bg-bull/5 text-gray-300' : 'border-neutral/30 bg-neutral/5 text-gray-300'}`}>
+          {data.institutionSourceConnected
+            ? 'An institution source is connected. Its records verify what emails and manual entries report.'
+            : data.message}
+        </div>
+      )}
       {msg && <p className="text-xs text-bear">{msg}</p>}
 
       <div className="card space-y-3">

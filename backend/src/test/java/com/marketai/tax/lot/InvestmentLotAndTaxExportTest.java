@@ -132,11 +132,20 @@ class InvestmentLotAndTaxExportTest {
             new MfRecommendationRequest.LotSummary(null, true, new BigDecimal("20"), new BigDecimal("100"))
         ));
 
+        // Without the scheme's terms no exit load is assumed, and the fund's tax type is flagged unknown.
+        AnalystAssessment plain = engine.recommendMf(req);
+        assertThat(plain.getRisks()).noneMatch(r -> r.contains("exit-load period"));
+        assertThat(plain.getTaxImpact()).contains("tax type is not known");
+
+        org.springframework.test.util.ReflectionTestUtils.setField(engine, "fundTerms",
+            (com.marketai.ports.FundTerms) (user, code, isin) -> new com.marketai.ports.FundTerms.Terms(code,
+                "Equity Scheme - Flexi Cap Fund", new com.marketai.ports.FundTerms.ExitLoad(365, new BigDecimal("0.01")), null, "SID"));
         AnalystAssessment a = engine.recommendMf(req);
         assertThat(a.getTaxImpact()).contains("LTCG-eligible (100 units)");
         assertThat(a.getTaxImpact()).contains("STCG (50 units)");
         assertThat(a.getTaxImpact()).contains("20 units have unknown dates (never assumed LTCG)");
-        assertThat(a.getRisks()).anyMatch(r -> r.contains("50 units are under 365 days old"));
+        assertThat(a.getTaxImpact()).doesNotContain("tax type is not known");
+        assertThat(a.getRisks()).anyMatch(r -> r.contains("50 units are inside the exit-load period (1% if redeemed within 365 days)"));
 
         // Pure unknown-date lots must never be classified as LTCG
         MfRecommendationRequest unknownOnly = new MfRecommendationRequest();

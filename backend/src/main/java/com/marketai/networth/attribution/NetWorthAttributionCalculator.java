@@ -36,6 +36,13 @@ public class NetWorthAttributionCalculator {
     public AttributionResult attribute(LocalDate from, LocalDate to,
                                        BigDecimal opening, BigDecimal closing,
                                        List<AttributionComponent> components) {
+        return attribute(from, to, opening, closing, components, List.of());
+    }
+
+    /** @param notes what the components leave out, carried to the result unchanged */
+    public AttributionResult attribute(LocalDate from, LocalDate to,
+                                       BigDecimal opening, BigDecimal closing,
+                                       List<AttributionComponent> components, List<String> notes) {
 
         BigDecimal open = opening == null ? BigDecimal.ZERO : opening;
         BigDecimal close = closing == null ? BigDecimal.ZERO : closing;
@@ -55,7 +62,8 @@ public class NetWorthAttributionCalculator {
             close.setScale(2, RoundingMode.HALF_UP),
             change.setScale(2, RoundingMode.HALF_UP),
             parts,
-            unexplained.setScale(2, RoundingMode.HALF_UP));
+            unexplained.setScale(2, RoundingMode.HALF_UP),
+            notes == null ? List.of() : List.copyOf(notes));
     }
 
     /**

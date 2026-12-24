@@ -1,6 +1,6 @@
 package com.marketai.signal.service;
 
-import com.marketai.forecast.model.Stats;
+import com.marketai.quant.Stats;
 import com.marketai.market.entity.PriceHistory;
 import com.marketai.market.quality.DailySeries;
 import com.marketai.market.quality.SeriesStatus;

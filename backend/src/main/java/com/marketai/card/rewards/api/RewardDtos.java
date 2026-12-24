@@ -21,6 +21,8 @@ public final class RewardDtos {
         private String category;
         private String merchant;
         private String mcc;
+        /** NPCI transaction type for UPI (e.g. P2P, IPO, MUTUAL_FUND); null for an ordinary merchant payment. */
+        private String txnType;
         /** Null when unknown. */
         private Boolean online;
         /** Defaults to today. Matters for weekend rates and dated rule changes. */
@@ -31,6 +33,8 @@ public final class RewardDtos {
         private String goal;
         /** The user's own rupee value per mile/point for transfer partners, by partner key. */
         private Map<String, BigDecimal> partnerValues;
+        /** NONE (default), FOREIGN_CURRENCY (charged in another currency) or DCC (foreign merchant billing in rupees). */
+        private String foreignSpend;
     }
 
     /** One redemption route as shown to the user. */
@@ -70,7 +74,13 @@ public final class RewardDtos {
                               Route route, Route cashFloorRoute, Route bestRoute,
                               boolean variantAssumed, List<String> alternativeVariants,
                               Integer currentBalance, List<String> caveats,
-                              List<MilestoneDto> milestones) {}
+                              List<MilestoneDto> milestones,
+                              /** Forex, DCC and category fees deducted from netValue, GST included; surcharge is the earn rule's own fee. */
+                              BigDecimal friction, List<String> frictionNotes,
+                              /** Steps that keep the value: perks this purchase can trigger, milestone windows about to close. */
+                              List<String> reminders,
+                              /** One line on why the top card beat the next one; null on other rows. */
+                              String why) {}
 
     public record BestCardResponse(String mode, String goal, BigDecimal amount, String category, LocalDate date,
                                    List<CardRanking> rankings, List<String> assumptions,
@@ -100,6 +110,26 @@ public final class RewardDtos {
                                  List<UnvaluedCard> unvaluedCards) {}
 
     public record IssueDateRequest(LocalDate issueDate) {}
+
+    /**
+     * One stored term of a card. status is VERIFIED, PARTIAL, PENDING_VERIFICATION, NOT_FOUND or DISCONTINUED;
+     * only VERIFIED rows feed calculations. origin is TERMS (curated from issuer documents) or PIPELINE
+     * (read by the benefits refresh).
+     */
+    public record CatalogRow(String key, String title, String detail, String status, String cycle,
+                             String sourceUrl, LocalDate verifiedOn, LocalDate effectiveFrom, LocalDate effectiveTo,
+                             String origin, String notes) {}
+
+    /** bucket is EARN_RULES, MILESTONES_WAIVERS, ACCESS_PERKS, ACTION_TRIGGERED_PERKS, REDEMPTION_ROUTES or FRICTION_COSTS. */
+    public record CatalogBucket(String bucket, String label, List<CatalogRow> rows, int verified, int notVerified) {}
+
+    /** kind is ISSUER_CHANGE, SOURCE_CONFLICT or one of the benefits pipeline's ADDED, CHANGED, REMOVED, DISCONTINUED. */
+    public record CatalogChange(LocalDate date, String kind, String title, String detail, String status,
+                                String sourceUrl, boolean material) {}
+
+    public record CardCatalogResponse(Long cardId, String cardName, String programKey, String programName,
+                                      List<String> productKeys, boolean variantAssumed, List<CatalogBucket> buckets,
+                                      List<CatalogChange> changelog, List<String> notes) {}
 
     public record CardMilestonesResponse(Long cardId, String cardName, String programKey, boolean variantAssumed,
                                          LocalDate issueDate, List<MilestoneDto> milestones, List<String> notes) {}

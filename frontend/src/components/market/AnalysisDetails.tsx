@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { ResearchTrail } from '../research/ResearchPanel';
 import type { ResearchResult } from '../../api/research';
 import { ChevronDown, ChevronUp, FileSearch, AlertTriangle } from 'lucide-react';
-import { forecastApi } from '../../api/forecast';
-import type { ForecastResponse } from '../../api/forecast';
+import { decisionApi } from '../../api/decision';
+import type { ScenarioForecast } from '../../api/decision';
+import { ForecastPanel } from '../decision/EvidenceCentre';
 import { tooShortLabel } from '../../api/analyst';
 import type { AnalystAssessment } from '../../api/analyst';
 import type { TechnicalAnalysis, PriceLevel } from '../../types';
@@ -18,11 +19,11 @@ export function AnalysisDetails({ symbol, tech, assessment, research }: {
   symbol: string; tech: TechnicalAnalysis | null; assessment: AnalystAssessment | null; research?: ResearchResult | null;
 }) {
   const [open, setOpen] = useState(false);
-  const [fc, setFc] = useState<ForecastResponse | null>(null);
+  const [fc, setFc] = useState<ScenarioForecast | null | 'error'>(null);
 
   useEffect(() => {
     if (!open || fc) return;
-    forecastApi.get(symbol, '20D').then(r => setFc(r.data)).catch(() => setFc(null));
+    decisionApi.scenarios(symbol).then(setFc).catch(() => setFc('error'));
   }, [open, symbol, fc]);
   useEffect(() => { setFc(null); }, [symbol]);
 
@@ -171,30 +172,11 @@ function LevelSection({ tech }: { tech: TechnicalAnalysis }) {
   );
 }
 
-function ForecastSection({ fc }: { fc: ForecastResponse | null }) {
-  if (!fc) return <Section title="Volatility and 20-session range"><p className="text-gray-600">Loading…</p></Section>;
-  if (fc.status === 'STALE_DATA' || fc.status === 'INSUFFICIENT_DATA') {
-    return <Section title="Volatility and 20-session range"><p className="text-gray-500">{fc.statusReason}</p></Section>;
-  }
-  const pe = fc.pointErrors;
-  return (
-    <Section title="Volatility and 20-session range">
-      <div className="grid md:grid-cols-2 gap-x-6">
-        <Row k="Daily σ / annualised" v={fc.volatility ? `${fc.volatility.dailyPct.toFixed(2)}% / ${fc.volatility.annualizedPct.toFixed(1)}%` : '—'} />
-        <Row k="20-session σ" v={fc.volatility ? `±${fc.volatility.horizonPct.toFixed(2)}%` : '—'} />
-        <Row k="50% model range" v={fc.range50 ? `₹${fc.range50.low.toLocaleString('en-IN')} – ₹${fc.range50.high.toLocaleString('en-IN')}` : '—'} />
-        <Row k="90% model range" v={fc.range90 ? `₹${fc.range90.low.toLocaleString('en-IN')} – ₹${fc.range90.high.toLocaleString('en-IN')}` : '—'} />
-        <Row k="Historical coverage (50% / 90%)" v={`${pct(fc.range50?.historicalCoverage)} / ${pct(fc.range90?.historicalCoverage)}`} />
-        <Row k="Calibration" v={fc.calibration?.label?.replace(/_/g, ' ').toLowerCase() ?? 'unmeasured'} />
-        <Row k="Backtest windows (independent)" v={fc.calibration ? `${fc.calibration.observations} (${fc.calibration.effectiveSample})` : '—'} />
-        <Row k="Backtest period" v={fc.calibration?.from ? `${fc.calibration.from} → ${fc.calibration.to}` : '—'} />
-        <Row k="Brier score, model vs trailing frequency" v={fc.directional?.brierModel != null ? `${fc.directional.brierModel.toFixed(3)} vs ${fc.directional.brierTrailingFrequency?.toFixed(3) ?? '—'}` : '—'} />
-        <Row k="MAE: last close / drift / SMA20 reversion" v={pe?.maeRandomWalkPct != null ? `${pe.maeRandomWalkPct.toFixed(2)}% / ${pe.maeDriftPct?.toFixed(2)}% / ${pe.maeMaReversionPct?.toFixed(2)}%` : '—'} />
-      </div>
-      {fc.directional?.summary && <p className="text-gray-500 mt-1.5">{fc.directional.summary}</p>}
-      <p className="text-gray-600 mt-1">{fc.methodology}</p>
-    </Section>
-  );
+function ForecastSection({ fc }: { fc: ScenarioForecast | null | 'error' }) {
+  const title = 'Scenario ranges and their track record';
+  if (fc === 'error') return <Section title={title}><p className="text-gray-500">Scenario ranges could not be loaded.</p></Section>;
+  if (!fc) return <Section title={title}><p className="text-gray-600">Loading…</p></Section>;
+  return <Section title={title}><ForecastPanel f={fc} /></Section>;
 }
 
 function SignalSection({ a }: { a: AnalystAssessment }) {
@@ -203,7 +185,8 @@ function SignalSection({ a }: { a: AnalystAssessment }) {
     <Section title="Signal rule and recommendation inputs">
       <div className="grid md:grid-cols-2 gap-x-6">
         <Row k="Rule reading today" v={a.ruleOutput?.replace(/_/g, ' ') ?? '—'} />
-        <Row k="Shown rating" v={a.rating?.replace(/_/g, ' ') ?? '—'} />
+        <Row k="Signal call (evidence)" v={(a.technicalSignal ?? a.rating)?.replace(/_/g, ' ') ?? '—'} />
+        <Row k="Decision engine rating" v={a.rating?.replace(/_/g, ' ') ?? '—'} />
         {v && <>
           <Row k="Past BUY calls: ended higher after 20 sessions" v={`${v.buyCalls} · ${pct(v.buyHitRate)} (95% CI low ${pct(v.buyHitRateCiLow)})`} />
           <Row k="Past SELL calls: ended lower after 20 sessions" v={`${v.sellCalls} · ${pct(v.sellHitRate)} (95% CI low ${pct(v.sellHitRateCiLow)})`} />

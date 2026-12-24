@@ -20,7 +20,10 @@ export interface MfRedemption {
   holdingPeriodDays: number;
   gainType: 'STCG' | 'LTCG';
   capitalGain: number;
+  /** For SPECIFIED/OTHER funds short-term gains are priced at the 30% slab — a ceiling. */
   estimatedTax: number;
+  /** Fund tax type used for this sale; null/UNKNOWN for sales booked before it was known. */
+  taxTreatment?: FundTaxType | null;
   reinvestedAmount: number;
   status: 'ACTIVE' | 'COMPLETED';
   reinvestments: Reinvestment[];
@@ -60,6 +63,36 @@ export interface ReinvestmentRequest {
   targetFund?: string;
   note?: string;
 }
+
+export type FundTaxType = 'EQUITY_ORIENTED' | 'SPECIFIED' | 'OTHER' | 'UNKNOWN';
+export const isSlabTaxedFund = (t?: string | null) => t === 'SPECIFIED' || t === 'OTHER';
+
+/* ── Per-scheme terms the user enters from the scheme documents (mirrors SchemeTermsService.View) ── */
+export interface SchemeTerms {
+  schemeCode: string;
+  schemeName: string | null;
+  amfiCategory: string | null;
+  exitLoadDays: number | null;
+  exitLoadPercent: number | null;
+  /** e.g. "1% if redeemed within 365 days", or a "Not entered" prompt. */
+  exitLoad: string;
+  taxTreatment: FundTaxType;
+  taxTreatmentEntered: boolean;
+  taxBasis: string | null;
+  source: string | null;
+  updatedAt: string | null;
+}
+export interface SchemeTermsUpdate {
+  exitLoadDays: number | null;
+  exitLoadPercent: number | null;
+  taxTreatment: Exclude<FundTaxType, 'UNKNOWN'> | null;
+  source: string;
+}
+export const schemeTermsApi = {
+  held: () => apiClient.get<SchemeTerms[]>('/api/mf/terms'),
+  save: (schemeCode: string, u: SchemeTermsUpdate) =>
+    apiClient.put<SchemeTerms>(`/api/mf/terms/${encodeURIComponent(schemeCode)}`, u),
+};
 
 export const redemptionApi = {
   list: () => apiClient.get<MfRedemption[]>('/api/redemptions'),

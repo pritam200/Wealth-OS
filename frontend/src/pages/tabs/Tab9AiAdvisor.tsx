@@ -1,136 +1,53 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  Sparkles, TrendingUp, TrendingDown, Minus, ArrowUpRight,
-  ArrowDownRight, RefreshCw, Loader2, Brain, Activity, ShieldCheck,
+  Sparkles, TrendingUp, TrendingDown, Minus, RefreshCw, Loader2, Brain, ShieldCheck,
   ChevronDown, ChevronUp, HelpCircle,
 } from 'lucide-react';
-import { AnalystPanel } from '../../components/market/AnalystPanel';
 import { RedeemedInvestments } from '../../components/wealth/RedeemedInvestments';
 import { AdvisorChat } from '../../components/advisor/AdvisorChat';
 import { StatTile } from '../../components/shared/StatTile';
 import { LoadFailure } from '../../components/shared/LoadFailure';
 import { useMaskedText } from '../../hooks/useMasked';
 import { portfolioApi } from '../../api/portfolio';
-import { recommendationApi, recommendationMfApi, isInsufficient, modelCallRecord, type ModelExecution } from '../../api/analyst';
-import type { NextAction, MfNextAction } from '../../api/analyst';
+import {
+  decisionApi, RECOMMENDATION_META, TONE_CLASS, GRADE_META, HORIZONS,
+  type InvestmentDecision, type Recommendation, type Horizon,
+} from '../../api/decision';
+import { useHorizonStore } from '../../store/horizonStore';
+import { DecisionReport } from '../../components/decision/DecisionReport';
 import { aiApi } from '../../api/ai';
 import { AiProvenance } from '../../components/ai/AiProvenance';
 import { ResearchSection } from '../../components/research/ResearchPanel';
-import { marketApi } from '../../api/market';
-import type { PortfolioSummary, HoldingDto, AiResponse, MarketOverview } from '../../types';
+import type { PortfolioSummary, HoldingDto, AiResponse } from '../../types';
 import { PageHeader } from '../../components/shared/PageHeader';
 import { clickable } from '../../components/shared/clickable';
 
-const fmtPrice = (n: number) =>
-  new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 const fmtINR = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
 
-type ActionKind = NextAction | MfNextAction;
-
 interface Action {
   holding: HoldingDto;
-  kind: ActionKind;
-  headline: string;
-  reason: string;
-  signal?: string;
-  /** The rule's raw BUY/SELL/HOLD reading — shown as unvalidated when no call has a proven edge. */
-  ruleOutput?: string;
-  ruleEvidence?: string;
-  modelLevels?: ModelExecution | null;
-  modelRecord?: string | null;
-  trend?: string;
-  rsi?: number;
-  confidenceScore?: number | null;
-  taxImpact?: string | null;
-  /** The fund engine's own working — what it looked at and why. Shown when the card is expanded. */
-  fundDetail?: { positives: string[]; risks: string[]; factors: { name: string; reading?: string | null; note?: string | null }[]; basis: string };
+  /** Null when the decision service could not be reached — shown as not analysed, never as HOLD. */
+  decision: InvestmentDecision | null;
 }
 
-const ACTION_META: Record<ActionKind, { label: string; cls: string; Icon: any }> = {
-  ACCUMULATE:  { label: 'Accumulate',  cls: 'text-bull bg-bull/10 border-bull/30',       Icon: ArrowUpRight },
-  CONTINUE:    { label: 'Continue',    cls: 'text-bull bg-bull/10 border-bull/30',       Icon: TrendingUp },
-  BOOK_PROFIT: { label: 'Book Profit', cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: TrendingDown },
-  EXIT:        { label: 'Exit',        cls: 'text-bear bg-bear/10 border-bear/30',       Icon: ArrowDownRight },
-  REVIEW:      { label: 'Review',      cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: Activity },
-  HOLD:        { label: 'Hold',        cls: 'text-gray-400 bg-surface-hover border-surface-border', Icon: Minus },
-  // MF-specific next actions (from RecommendationEngine.recommendMf)
-  CONTINUE_SIP:           { label: 'Continue SIP',  cls: 'text-bull bg-bull/10 border-bull/30',       Icon: TrendingUp },
-  INCREASE_SIP:           { label: 'Increase SIP',  cls: 'text-bull bg-bull/10 border-bull/30',       Icon: ArrowUpRight },
-  PAUSE_SIP:              { label: 'Pause SIP',     cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: Activity },
-  REDIRECT_SIP:           { label: 'Redirect SIP',  cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: Activity },
-  TOP_UP:                 { label: 'Top up',        cls: 'text-bull bg-bull/10 border-bull/30',       Icon: ArrowUpRight },
-  PARTIAL_PROFIT_BOOKING: { label: 'Book Partial Profit', cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: TrendingDown },
-  FULL_REDEMPTION:        { label: 'Redeem',        cls: 'text-bear bg-bear/10 border-bear/30',       Icon: ArrowDownRight },
-  REBALANCE:              { label: 'Rebalance',     cls: 'text-neutral bg-neutral/10 border-neutral/30', Icon: Activity },
-  SWITCH_FUND:            { label: 'Switch Fund',   cls: 'text-bear bg-bear/10 border-bear/30',       Icon: ArrowDownRight },
-  // Not an action — the engine had nothing verifiable to work from, or the call failed.
-  // Styled unlike Hold (dashed, unfilled, dimmer) so it can't be read as "nothing to do".
-  AVOID:                  { label: 'Avoid adding',  cls: 'text-bear bg-bear/10 border-bear/30',       Icon: ArrowDownRight },
-  NO_ACTIONABLE_SIGNAL:   { label: 'No signal',     cls: 'text-gray-400 bg-surface-hover border-surface-border', Icon: Minus },
-  STALE_DATA:             { label: 'Stale data',    cls: 'text-amber-300 bg-transparent border-dashed border-amber-500/50', Icon: HelpCircle },
-  INSUFFICIENT_DATA:      { label: 'No data',       cls: 'text-gray-600 bg-transparent border-dashed border-gray-700', Icon: HelpCircle },
+const TONE_ICON = { buy: TrendingUp, hold: Minus, sell: TrendingDown, none: HelpCircle } as const;
+
+// Most urgent first; holdings with no decision last, since there is nothing to act on.
+const RANK: Record<Recommendation, number> = {
+  SELL: 0, PARTIAL_SELL: 1, AVOID: 2, STRONG_BUY: 3, BUY: 4, HOLD: 5, INSUFFICIENT_DATA: 6,
 };
 
-const HEADLINE: Record<ActionKind, string> = {
-  ACCUMULATE: 'Add on strength', CONTINUE: 'Ride the trend', BOOK_PROFIT: 'Book partial profit',
-  EXIT: 'Exit / cut losses', REVIEW: 'Review position', HOLD: 'Hold',
-  CONTINUE_SIP: 'Keep the SIP running', INCREASE_SIP: 'Step up the SIP', PAUSE_SIP: 'Pause new contributions',
-  REDIRECT_SIP: 'Send future SIP instalments to a stronger fund', TOP_UP: 'Add a lump sum (staggered)',
-  PARTIAL_PROFIT_BOOKING: 'Book partial profit', FULL_REDEMPTION: 'Redeem', REBALANCE: 'Rebalance allocation',
-  SWITCH_FUND: 'Switch to a better fund',
-  AVOID: 'Avoid adding for now', NO_ACTIONABLE_SIGNAL: 'No validated signal', STALE_DATA: 'Price data is out of date',
-  INSUFFICIENT_DATA: 'Not enough data to analyse',
-};
-
-// The single call every tab uses for BUY/HOLD/SELL + next action — same engine
-// as the Research/Analyst panel and the Portfolio holdings badge, so this can
-// never show a different verdict for the same stock than those tabs do.
-async function decide(h: HoldingDto, totalMfPortfolioValue: number): Promise<Action> {
-  if (h.symbol.endsWith('.MF')) {
-    try {
-      const { data } = await recommendationMfApi.get({
-        symbol: h.symbol, fundName: h.name, schemeCode: h.amfiSchemeCode ?? undefined, buyDate: h.buyDate ?? undefined, xirr: h.xirr ?? undefined,
-        investedValue: h.investedValue ?? 0, currentValue: h.currentValue ?? 0, quantity: h.quantity,
-        totalMfPortfolioValue,
-      });
-      const kind = (isInsufficient(data) ? 'INSUFFICIENT_DATA' : data.nextAction) as ActionKind;
-      return {
-        holding: h, kind, headline: HEADLINE[kind] ?? 'Hold',
-        reason: data.nextActionReason || [...(data.positives || []), ...(data.risks || [])].join(' ') || data.basis,
-        confidenceScore: data.confidenceScore, taxImpact: data.taxImpact,
-        fundDetail: { positives: data.positives ?? [], risks: data.risks ?? [], factors: data.factorBreakdown ?? [], basis: data.basis },
-      };
-    } catch {
-      // The call failed, so we know nothing about this fund right now. Deriving a verdict
-      // from P&L here ("in profit → CONTINUE_SIP") would be inventing a recommendation the
-      // engine never made, and it would look identical to a real one.
-      return { holding: h, kind: 'INSUFFICIENT_DATA', headline: HEADLINE.INSUFFICIENT_DATA,
-        reason: 'Could not reach the recommendation service — no recommendation is shown rather than guessing one.' };
-    }
-  }
+// The same decision engine the holdings badges and Today's Actions use, so a holding can never
+// read one way here and another way elsewhere.
+async function decide(h: HoldingDto, horizon: Horizon | null): Promise<Action> {
   try {
-    const { data } = await recommendationApi.get(h.symbol, { name: h.name, pnlPercent: h.pnlPercent });
-    const insufficient = isInsufficient(data);
-    const kind = (insufficient ? 'INSUFFICIENT_DATA' : data.nextAction) as ActionKind;
-    return {
-      holding: h, kind, headline: HEADLINE[kind] ?? 'Hold',
-      // Never the AI narrative: the reason must come from the engine's own verified inputs.
-      reason: data.nextActionReason || data.basis,
-      // Indicator context is only shown when it's real — on the INSUFFICIENT path the
-      // rating is null and the trend is UNKNOWN.
-      signal: data.rating === 'BUY' || data.rating === 'SELL' ? data.rating : undefined,
-      ruleOutput: insufficient ? undefined : data.ruleOutput ?? undefined,
-      ruleEvidence: data.signalValidation?.summary,
-      modelLevels: insufficient ? undefined : data.modelExecution,
-      modelRecord: insufficient ? undefined : modelCallRecord(data.ruleOutput, data.signalValidation),
-      trend: insufficient ? undefined : data.fundamentals?.trend,
-      rsi: insufficient ? undefined : data.fundamentals?.rsi ?? undefined,
-      confidenceScore: data.confidenceScore,
-    };
+    const { data } = h.symbol.endsWith('.MF')
+      ? await decisionApi.fund({ symbol: h.symbol, fundName: h.name, schemeCode: h.amfiSchemeCode ?? undefined, horizon: horizon ?? undefined })
+      : await decisionApi.stock(h.symbol, horizon ?? undefined);
+    return { holding: h, decision: data };
   } catch {
-    return { holding: h, kind: 'INSUFFICIENT_DATA', headline: HEADLINE.INSUFFICIENT_DATA,
-      reason: 'Could not reach the recommendation service — no recommendation is shown rather than guessing one.' };
+    return { holding: h, decision: null };
   }
 }
 
@@ -143,10 +60,9 @@ export function Tab9AiAdvisor() {
   const [aiReview, setAiReview] = useState<AiResponse | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
-  const [market, setMarket] = useState<MarketOverview | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
-  // Bumped per symbol when its research completes, so the analyst panel above it reloads.
-  const [researched, setResearched] = useState<Record<string, number>>({});
+  const horizon = useHorizonStore(st => st.horizon);
+  const setHorizon = useHorizonStore(st => st.setHorizon);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -157,25 +73,12 @@ export function Tab9AiAdvisor() {
       if (!sum.holdings?.length) { setSummary(null); setActions([]); setLoading(false); return; }
       setSummary(sum);
 
-      const totalMfPortfolioValue = sum.mfCurrentValue ?? 0;
-      const acts = await Promise.all((sum.holdings ?? []).map(h => decide(h, totalMfPortfolioValue)));
-      // priority order for display — most urgent first
-      const rank: Record<ActionKind, number> = {
-        EXIT: 0, FULL_REDEMPTION: 0,
-        BOOK_PROFIT: 1, PARTIAL_PROFIT_BOOKING: 1,
-        REVIEW: 2, REBALANCE: 2, SWITCH_FUND: 2,
-        ACCUMULATE: 3, INCREASE_SIP: 3,
-        CONTINUE: 4, CONTINUE_SIP: 4,
-        PAUSE_SIP: 4.5, REDIRECT_SIP: 2, TOP_UP: 3,
-        HOLD: 5, AVOID: 3.5, NO_ACTIONABLE_SIGNAL: 5.5, STALE_DATA: 5.8,
-        // Least urgent — there's nothing to act on, because there was nothing to analyse.
-        INSUFFICIENT_DATA: 6,
-      };
-      acts.sort((a, b) => rank[a.kind] - rank[b.kind]);
+      const acts = await Promise.all((sum.holdings ?? []).map(h => decide(h, horizon)));
+      const rank = (a: Action) => a.decision ? RANK[a.decision.recommendation] : 7;
+      acts.sort((a, b) => rank(a) - rank(b));
       setActions(acts);
     } catch { setLoadFailed(true); } finally { setLoading(false); }
-    marketApi.getOverview().then(r => setMarket(r.data)).catch(() => {});
-  }, []);
+  }, [horizon]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -189,40 +92,32 @@ export function Tab9AiAdvisor() {
     } finally { setAiLoading(false); }
   };
 
-  const counts = actions.reduce((m, a) => { m[a.kind] = (m[a.kind] ?? 0) + 1; return m; }, {} as Record<string, number>);
-  const exitCount = (counts.EXIT ?? 0) + (counts.BOOK_PROFIT ?? 0) + (counts.FULL_REDEMPTION ?? 0) + (counts.PARTIAL_PROFIT_BOOKING ?? 0);
-  const continueCount = (counts.CONTINUE ?? 0) + (counts.ACCUMULATE ?? 0) + (counts.CONTINUE_SIP ?? 0) + (counts.INCREASE_SIP ?? 0) + (counts.TOP_UP ?? 0);
-  const reviewCount = (counts.REVIEW ?? 0) + (counts.REBALANCE ?? 0) + (counts.SWITCH_FUND ?? 0) + (counts.PAUSE_SIP ?? 0) + (counts.REDIRECT_SIP ?? 0);
+  const count = (...recs: Recommendation[]) => actions.filter(a => a.decision && recs.includes(a.decision.recommendation)).length;
+  const buyCount = count('STRONG_BUY', 'BUY');
+  const holdCount = count('HOLD');
+  const sellCount = count('PARTIAL_SELL', 'SELL', 'AVOID');
   // Counted separately and never folded into an actionable bucket — these holdings have no
-  // verdict at all, so rolling them into "Continue / Add" would overstate how much of the
-  // portfolio the engine has actually vouched for.
-  const noDataCount = counts.INSUFFICIENT_DATA ?? 0;
+  // decision at all, so rolling them into Hold would overstate what the engine has vouched for.
+  const noDataCount = actions.length - buyCount - holdCount - sellCount;
 
   return (
     <div className="space-y-5">
-      <div className="flex items-start justify-between gap-3 flex-wrap">
-        <PageHeader art="ai" Icon={Brain} title="AI Advisor" subtitle="Research each holding — the verdict, the full analysis behind it, and an AI review of the portfolio" />
-        <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-sm">
-          <RefreshCw size={20} className={loading ? 'animate-spin' : ''} /> Refresh
-        </button>
-      </div>
-
-      {/* Market pulse */}
-      {market && (
-        <div className="flex flex-wrap gap-3">
-          {[
-            ['NIFTY 50', market.nifty50], ['SENSEX', market.sensex], ['BANK NIFTY', market.bankNifty],
-          ].map(([label, idx]: any) => idx && (
-            <div key={label} className="card py-2 px-3 flex items-center gap-3">
-              <span className="text-2xs text-gray-500 uppercase tracking-wider">{label}</span>
-              <span className="text-sm font-mono text-ink">{idx.value?.toLocaleString('en-IN')}</span>
-              <span className={`text-xs font-mono ${idx.changePercent >= 0 ? 'text-bull' : 'text-bear'}`}>
-                {idx.changePercent >= 0 ? '+' : ''}{idx.changePercent?.toFixed(2)}%
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
+      <PageHeader art="ai" Icon={Brain} title="AI Advisor" subtitle="A rule-based decision for each holding with the evidence behind it, plus AI research and review kept separate as opinion"
+        actions={(
+          <div className="flex items-center gap-2">
+            <label className="flex items-center gap-1.5 text-xs text-gray-500">
+              Horizon
+              <select aria-label="Investment horizon" className="input-field py-1 text-xs w-auto"
+                      value={horizon ?? ''} onChange={e => setHorizon(e.target.value as Horizon)}>
+                {!horizon && <option value="">Not chosen (3–5 yrs assumed)</option>}
+                {HORIZONS.map(h => <option key={h.value} value={h.value}>{h.label}</option>)}
+              </select>
+            </label>
+            <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-sm">
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
+            </button>
+          </div>
+        )} />
 
       {loading ? (
         <div className="card h-40 flex items-center justify-center text-gray-500"><Loader2 className="animate-spin mr-2" size={16} /> Analysing your portfolio…</div>
@@ -238,12 +133,12 @@ export function Tab9AiAdvisor() {
         <>
           {/* Summary strip */}
           <div className={`grid gap-3 ${noDataCount ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-3'}`}>
-            <StatTile label="Continue / Add" value={String(continueCount)} Icon={TrendingUp} tone="bull" sensitive={false} />
-            <StatTile label="Review" value={String(reviewCount)} Icon={Activity} tone="neutral" sensitive={false} />
-            <StatTile label="Exit / Book" value={String(exitCount)} Icon={TrendingDown} tone="bear" sensitive={false} />
+            <StatTile label="Buy / Add" value={String(buyCount)} Icon={TrendingUp} tone="bull" sensitive={false} />
+            <StatTile label="Hold" value={String(holdCount)} Icon={Minus} tone="neutral" sensitive={false} />
+            <StatTile label="Reduce / Sell" value={String(sellCount)} Icon={TrendingDown} tone="bear" sensitive={false} />
             {noDataCount > 0 && (
-              <StatTile label="Not analysed" value={String(noDataCount)} Icon={HelpCircle} tone="neutral"
-                sub="No verdict — insufficient data" sensitive={false} />
+              <StatTile label="No decision" value={String(noDataCount)} Icon={HelpCircle} tone="neutral"
+                sub="Insufficient data — do not decide yet" sensitive={false} />
             )}
           </div>
 
@@ -253,6 +148,7 @@ export function Tab9AiAdvisor() {
               <div className="flex items-center gap-2.5">
                 <div className="icon-badge-brand"><Sparkles size={16} /></div>
                 <h3 className="font-bold text-ink text-sm">AI Portfolio Review</h3>
+                <span className="text-[10px] uppercase tracking-wide px-1 rounded border text-violet-300/90 border-violet-400/30">Opinion</span>
               </div>
               {!aiReview && (
                 <button onClick={runAiReview} disabled={aiLoading} className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1.5">
@@ -289,10 +185,13 @@ export function Tab9AiAdvisor() {
             <h3 className="section-title"><div className="icon-badge-bull"><ShieldCheck size={16} /></div> Verdict for each holding</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {actions.map(a => {
-                const meta = ACTION_META[a.kind] ?? ACTION_META.HOLD;
-                const Icon = meta.Icon;
+                const d = a.decision;
+                const meta = d ? RECOMMENDATION_META[d.recommendation] : RECOMMENDATION_META.INSUFFICIENT_DATA;
+                const Icon = TONE_ICON[meta.tone];
                 const isStock = !(a.holding.symbol ?? '').endsWith('.MF');
                 const open = expanded === a.holding.id;
+                const why = !d ? 'Could not reach the decision service — no recommendation is shown rather than guessing one.'
+                  : d.holdJustification ?? d.keyReasons[0] ?? d.summary;
                 return (
                   <div key={a.holding.id} className={`card py-3 ${open ? 'md:col-span-2' : ''}`}>
                     <div className="cursor-pointer" {...clickable(() => setExpanded(open ? null : a.holding.id), open)}>
@@ -301,8 +200,8 @@ export function Tab9AiAdvisor() {
                           <div className="font-mono text-ink text-sm font-semibold">{a.holding.symbol.replace('.NS', '').replace('.MF', '')}</div>
                           <div className="text-2xs text-gray-600 truncate max-w-[180px]">{a.holding.name}</div>
                         </div>
-                        <span className={`text-2xs font-semibold px-2 py-0.5 rounded border flex items-center gap-1 shrink-0 ${meta.cls}`}>
-                          <Icon size={16} /> {meta.label}
+                        <span className={`text-2xs font-semibold px-2 py-0.5 rounded border flex items-center gap-1 shrink-0 ${TONE_CLASS[meta.tone]}`}>
+                          <Icon size={16} /> {meta.short}
                         </span>
                       </div>
                       <div className="flex items-center gap-3 mb-1.5 text-2xs flex-wrap">
@@ -310,58 +209,34 @@ export function Tab9AiAdvisor() {
                         <span className={a.holding.pnlPercent >= 0 ? 'text-bull' : 'text-bear'}>
                           {maskText(`${a.holding.pnlPercent >= 0 ? '+' : ''}${a.holding.pnlPercent?.toFixed(1)}%`)}
                         </span>
-                        {a.signal && <span className="text-gray-600">Validated {a.signal}{a.confidenceScore != null ? ` · ${a.confidenceScore}% historical hit rate` : ''}</span>}
-                        {a.trend && <span className="text-gray-600">{a.trend.replace(/_/g, ' ').toLowerCase()}</span>}
-                        {a.rsi != null && <span className="text-gray-600">RSI {a.rsi.toFixed(0)}</span>}
+                        {d && d.recommendation !== 'INSUFFICIENT_DATA' && <span className="text-gray-500">{d.confidence.toLowerCase()} confidence</span>}
+                        {d && <span className={`px-1 rounded border ${GRADE_META[d.dataQuality].cls}`}>{GRADE_META[d.dataQuality].label}</span>}
+                        {d?.priceDate && <span className="text-gray-600">data as of {d.priceDate}</span>}
                       </div>
-                      {isStock && a.ruleOutput && ['BUY', 'SELL', 'HOLD'].includes(a.ruleOutput) && (
-                        <div className="mb-1.5 rounded border border-surface-border/60 px-2 py-1.5 text-2xs" title={a.ruleEvidence}>
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-gray-500">Model call</span>
-                            <span className={`font-semibold ${a.ruleOutput === 'BUY' ? 'text-bull' : a.ruleOutput === 'SELL' ? 'text-bear' : 'text-gray-300'}`}>{a.ruleOutput}</span>
-                            {a.signal
-                              ? <span className="px-1 rounded bg-bull/10 text-bull border border-bull/30">Validated</span>
-                              : <span className="px-1 rounded text-amber-300/90 border border-dashed border-amber-500/50">Unvalidated</span>}
-                            {a.modelRecord && <span className="text-gray-600">· {a.modelRecord}</span>}
-                          </div>
-                          {a.modelLevels && (
-                            <div className="mt-1 font-mono text-gray-400">
-                              Entry {fmtPrice(a.modelLevels.entryLow)}–{fmtPrice(a.modelLevels.entryHigh)} · Stop {fmtPrice(a.modelLevels.stopLoss)} · Target {fmtPrice(a.modelLevels.takeProfit)}
-                              {a.modelLevels.riskRewardRatio != null && <span className="text-gray-600"> · R:R {a.modelLevels.riskRewardRatio}</span>}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      <p className="text-xs text-gray-400 leading-snug"><span className="text-ink font-medium">{a.headline}.</span> {a.reason}</p>
-                      {a.taxImpact && <p className="text-2xs text-neutral/90 mt-1">{a.taxImpact}</p>}
+                      <p className="text-xs text-gray-400 leading-snug">{why}</p>
                       <div className="text-2xs text-brand mt-1.5 flex items-center gap-1">
                         {open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        {open ? 'Hide full analysis' : isStock ? 'Why? Full analysis and research' : 'Fund research'}
+                        {open ? 'Hide full analysis' : 'Why? Full analysis, data quality and sources'}
                       </div>
                     </div>
                     {open && (
-                      <div className="mt-3 pt-3 border-t border-surface-border/40 space-y-3">
-                        {isStock && <AnalystPanel symbol={a.holding.symbol} name={a.holding.name} reloadKey={researched[a.holding.symbol]} />}
-                        {a.fundDetail && (
-                          <div className="space-y-2 text-xs">
-                            {a.fundDetail.factors.map((f, i) => (
-                              <div key={i} className="text-gray-400"><span className="text-ink font-medium">{f.name}</span>{f.reading ? ` · ${f.reading}` : ''}{f.note ? ` — ${f.note}` : ''}</div>
-                            ))}
-                            {a.fundDetail.positives.map((r, i) => <div key={`p${i}`} className="text-gray-400 flex gap-1.5"><span className="text-bull">▸</span>{r}</div>)}
-                            {a.fundDetail.risks.map((r, i) => <div key={`r${i}`} className="text-gray-400 flex gap-1.5"><span className="text-bear">▸</span>{r}</div>)}
-                            <p className="text-2xs text-gray-600">{a.fundDetail.basis}</p>
+                      <div className="mt-3 pt-3 border-t border-surface-border/40 space-y-4">
+                        {d && <DecisionReport d={d} onHorizonChange={setHorizon} />}
+                        <div>
+                          <div className="flex items-center gap-1.5 mb-1.5 text-2xs text-gray-500">
+                            <span className="text-[10px] uppercase tracking-wide px-1 rounded border text-violet-300/90 border-violet-400/30">Opinion</span>
+                            AI research is commentary. It does not feed the decision above.
                           </div>
-                        )}
-                        <ResearchSection subject={isStock ? { kind: 'stock', symbol: a.holding.symbol, name: a.holding.name } : { kind: 'fund', symbol: a.holding.symbol }}
-                          title={isStock ? 'AI Research' : 'AI fund research'}
-                          onResult={() => setResearched(m => ({ ...m, [a.holding.symbol]: (m[a.holding.symbol] ?? 0) + 1 }))} />
+                          <ResearchSection subject={isStock ? { kind: 'stock', symbol: a.holding.symbol, name: a.holding.name } : { kind: 'fund', symbol: a.holding.symbol }}
+                            title={isStock ? 'AI Research' : 'AI fund research'} />
+                        </div>
                       </div>
                     )}
                   </div>
                 );
               })}
             </div>
-            <p className="text-2xs text-gray-700 mt-3">Signals are generated from technical indicators and are informational, not financial advice.</p>
+            <p className="text-2xs text-gray-700 mt-3">Decisions combine fundamentals, valuation, technicals and risk (stocks) or category-relative performance, risk-adjusted return and cost (funds), weighted by your horizon. Informational, not financial advice.</p>
           </div>
         </>
       )}

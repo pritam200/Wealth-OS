@@ -286,7 +286,7 @@ public class ResearchOrchestrator {
         QuantAssessment q = ctx.quant();
         if (q != null) {
             sb.append("QUANTITATIVE ASSESSMENT (deterministic, tested — interpret, do not change):\n");
-            sb.append("- Rating: ").append(q.rating()).append(q.validated() ? " (validated)" : " (not validated)").append('\n');
+            sb.append("- Rating: ").append(q.rating()).append(q.validated() ? " (directional call)" : " (no directional call)").append('\n');
             sb.append("- ").append(q.summary()).append('\n');
             if (q.signalSummary() != null) sb.append("- Signal validation: ").append(q.signalSummary()).append('\n');
             if (q.trend() != null) sb.append("- Trend (descriptive only): ").append(q.trend()).append(q.trendSummary() != null ? ", " + q.trendSummary() : "").append('\n');

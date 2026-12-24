@@ -9,12 +9,9 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * Current-allocation concentration report — deliberately NOT a target-allocation rebalancer.
- * There is no user-defined target allocation anywhere in this codebase (checked: FinancialGoal
- * stores rupee targets and dates, never an asset mix), so "rebalance to target" would require
- * inventing a target-allocation model. Instead this surfaces what is already true of the
- * portfolio — concentration by holding and sector — and, only where a real tax-lot ledger exists,
- * the real tax cost of trimming the flagged position.
+ * Current-allocation concentration report: concentration by holding and sector against conventional
+ * guidelines and, only where a real tax-lot ledger exists, the real tax cost of trimming the flagged
+ * position. Drift from the user's own target mix is {@link AllocationPlanResponse}.
  */
 @Data
 @Builder

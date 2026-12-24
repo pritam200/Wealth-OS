@@ -11,6 +11,7 @@ import { LoadFailure } from '../../components/shared/LoadFailure';
 import { PageHeader } from '../../components/shared/PageHeader';
 import { Avatar } from '../../components/shared/Image';
 import { ModalShell } from '../../components/shared/Dialog';
+import { BestIdeasCard } from '../../components/discover/BestIdeasCard';
 
 const DEFAULT_WATCHLIST = [
   'RELIANCE.NS','TCS.NS','HDFCBANK.NS','INFY.NS',
@@ -458,11 +459,12 @@ function WatchlistSection() {
   );
 }
 
-export function Tab2StockAnalysis() {
+export function Tab2StockAnalysis({ onNavigate }: { onNavigate?: (tabId: number) => void } = {}) {
   return (
     <div className="space-y-6">
       <PageHeader art="stocks" Icon={LineChart} title="Stock Insights" subtitle="Your stock portfolio + market watchlist with technical indicators" />
       <MyPortfolioSection />
+      <BestIdeasCard kind="stocks" onNavigate={onNavigate} />
       <WatchlistSection />
     </div>
   );

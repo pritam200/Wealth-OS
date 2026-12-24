@@ -3,6 +3,39 @@
 **"Wealth OS Today"** is verified against the code as of this audit — file:line cited, not
 assumed. **"Competitors"** is sourced from [`COMPETITIVE_RESEARCH.md`](COMPETITIVE_RESEARCH.md).
 
+## Status at 2026-12-24 (re-verified against the code)
+
+The matrix below is the original audit and is kept as written. Many of its "Wealth OS Today"
+cells are now out of date; this table is the current state. "Phase" refers to
+[`REPOSITORY_ANALYSIS_AND_TECHNICAL_ROADMAP.md`](../REPOSITORY_ANALYSIS_AND_TECHNICAL_ROADMAP.md) §9.
+
+| Area | Now | Where | Remaining |
+|---|---|---|---|
+| Ledger as single writer | ✅ Guarded by an ArchUnit test | `architecture/HoldingLedgerInvariantTest` | — |
+| Net-worth attribution | ✅ Built, with an "unexplained" band: a residual the data cannot assign is shown as unexplained rather than as market movement | `networth/attribution/NetWorthAttributionCalculator`, `NetWorthAttributionService` | — |
+| Return-metric correctness | ✅ Brent-bracketed XIRR that flags cash flows with more than one rate; absolute return (not annualised) under one year; time-weighted return (Modified Dietz by month) | `XirrCalculator`, `PositionValuation.timeWeighted`, `GET /api/portfolios/time-weighted-return` | Benchmark XIRR |
+| Refuse-to-answer | ✅ For verdicts: `INSUFFICIENT_DATA` is a first-class recommendation | `decision/*` | Extend to every computed number |
+| Reconciliation coverage | ✅ 21 typed checks | `reconciliation/check/*` | — |
+| Economic identity | ✅ UTR/RRN first, then fingerprint, then `TransactionMatchScorer`; one resolver (`EconomicIdentityResolver` removed) | `gmail/service/ParsedEmailImporter` | — |
+| Source traceability | ✅ Verbatim spans verified against the source | `document/extract/SpanVerifier`, `ExtractedField` | — |
+| Extraction confidence | ✅ `ConfidenceVector` gates extracted lines on the live path | `EmailLLMParserService`, `document/confidence/ConfidenceVector` | — |
+| Ingestion status model | ✅ The Gmail path records each document's lifecycle in `FinancialDocument` | `document/service/DocumentLifecycleRecorder` | — |
+| AMFI feed | ✅ Points at `portal.amfiindia.com` | `amfi/service/AmfiNavService` | — |
+| Stock factor model | ✅ The decision engine is the only verdict (StockPage, AnalystPanel, recommendations, research); the technical signal is one input | `decision/*` | — |
+| Rating eligibility, quality factor | ✅ Moved into `decision/*`; `scoring/*` removed | `decision/*` | — |
+| Red flags | ✅ Veto channel in screening | `decision/discover/StockScreen` | — |
+| Card counters, marginal value | ✅ Best-card ranking values each card with `MarginalValueEngine` over live counters | `card/rewards/service/BestCardService`, `card/counter/*` | — |
+| Card exclusions, effective dating | ✅ Purpose-keyed spend sets; effective-dated benefits; `CardRewardRule` retired | `card/counter/SpendPurpose`, `card/benefits/domain/CardBenefit` | — |
+| UPI/RuPay gate | ✅ `RouteEligibility` applied in `MarginalValueEngine` | `card/route/RouteEligibility` | — |
+| Card friction and perk reminders | ✅ Forex, DCC and category fees (with GST) are deducted in the ranking; a markup that is not stored is named, never assumed zero. Action-triggered perks (e.g. Boarding Edge's upload window) and milestone windows closing within 3 days appear as reminders; the winner carries a one-line reason | `card/rewards/service/CardTermsService`, `BestCardService`, `reward_action_perk`, `reward_friction_charge` | Curated terms exist only for HDFC Regalia Gold and MoneyBack+; other cards show the missing markup |
+| Card-terms changelog | ✅ Six-bucket view per card (earn, milestones and waivers, access perks, action perks, redemption, fees) with source URL, date checked and status; dated issuer changes and source conflicts beside the benefits refresh's version history | `card/rewards/service/CardCatalogService`, `GET /api/cards/rewards/cards/{id}/catalog` | Private to the user, not a public changelog |
+| Yearly card review | ✅ Verdicts count the fee with 18% GST; share of uncategorised spend is reported; spend plan routes each category to the best owned card and shows each verified milestone, fee waiver and lounge gate against it | `card/optimizer/CardOptimizerService` | Upgrade suggestions still come from the catalogue ranking, which uses saved rates |
+| MF overlap | ⚠️ Holdings-based overlap from AMC disclosures, imported manually | `mf/overlap/*`, `/api/mf/portfolio/*` | Automatic monthly ingestion for held funds (Phase 4) |
+| Capital-gains engine | ✅ Lot-level FIFO, 31 Jan 2018 grandfathering, set-off in statutory order with carry-forward, surcharge by income band (capped at 15% on gains and dividends) and 4% cess; funds taxed by type (equity-oriented, specified under s.50AA, other non-equity, with the FY 2025-26 definition change); per-scheme exit loads entered by the user, never assumed; deferral list ("wait N days, save ₹X") | `tax/*`, `fundtax/FundTaxRules`, `mf/terms/*`, `GET /api/tax/deferral` | Marginal relief on surcharge is not computed; exit loads and fund type need the user to enter them when the AMFI category does not decide it |
+| Portfolio risk | ✅ Volatility, drawdown and beta include mutual funds via their NAV history | `portfolio/service/PortfolioValuationService`, `PortfolioRiskCalculator` | — |
+| Rebalancing triggers | ✅ User target mix; drift bands of the smaller of 5 points or 25% of the target; new money first, then tax-costed sell alternatives (lowest tax per rupee first) | `rebalancing/service/AllocationPlanner`, `TargetAllocationService`, `/api/rebalancing/targets`, `/plan` | Hybrid funds stay out of the mix (their split is not known) |
+| Fundamentals | ❌ | — | Off-by-default, personal-use Screener adapter (Phase 4) |
+
 ## Priority definitions (from the spec)
 
 | | Scope |
@@ -53,7 +86,7 @@ rather than corrective.
 | **Card: UPI/RuPay gate** | ❌ Not modelled | Nobody models it well either | **Only RuPay works on UPI; P2P/C2C/P2PM/MF/IPO blocked.** Recommending a Visa card for a UPI rail is a correctness bug | **P1** |
 | **Card: exclusions** | ❌ Zero exclusion files | Kotak publishes **five lists for five purposes** | One exclusion list per card is **the most common modelling error**. Need `EligibleSpendSet` keyed by purpose | **P1** |
 | **Card: point valuation** | ⚠️ Single rate | Most tools use best-case transfer value as headline | Axis runs two currencies with a **~5× gap**. Need a vector by redemption route | **P1** |
-| **Portfolio concentration** | ⚠️ `AssetAllocationRing` displays, doesn't alert | Zerodha's new 50% single-stock/sector nudge | Needs **look-through** — direct + MF + smallcase combined | **P1** |
+| **Portfolio concentration** | ◑ The decision engine's 10% single-stock and 35% sector caps use look-through through held funds' latest monthly disclosures (per-fund fallback to direct-only when missing or older than 45 days, flagged `LOOKTHROUGH_PARTIAL`); `AssetAllocationRing` still only displays | Zerodha's new 50% single-stock/sector nudge | Needs **look-through** — direct + MF + smallcase combined | **P1** |
 | **Risk metrics** | ❌ None at portfolio level | VR publishes 15; Kuvera/INDmoney publish none | **Lead with max drawdown + downside capture.** Alpha/beta/R² on 36 observations are uninformative | **P1** |
 | **Rebalancing triggers** | ❌ Display only | Kuvera: 5% band, "deviation beats time-based" | Vanguard supports a **200/175bp trigger/destination** rule | **P1** |
 | **Benchmarks** | ❌ No benchmark model | SEBI two-tier TRI; AMFI publishes the tier-1 mapping table | **Three peer-group definitions exist and disagree** for flexicap/multicap/BAF. Store all three | **P1** |

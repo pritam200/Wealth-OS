@@ -4,6 +4,9 @@ import com.marketai.card.dto.CardDtos.*;
 import com.marketai.card.entity.CreditCard;
 import com.marketai.card.entity.RewardTransaction;
 import com.marketai.card.repository.CreditCardRepository;
+import com.marketai.card.route.CardNetwork;
+import com.marketai.card.route.PaymentRoute;
+import com.marketai.card.route.RouteEligibility;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -50,7 +53,7 @@ public class CardService {
                 .lastFour(req.getLastFour())
                 .annualFee(cat.annualFee).pointValue(cat.pointValue)
                 .pointsBalance(req.getPointsBalance() != null ? req.getPointsBalance() : 0)
-                .billingDay(req.getBillingDay()).dueDay(req.getDueDay())
+                .billingDay(req.getBillingDay()).dueDay(req.getDueDay()).creditLimit(req.getCreditLimit())
                 .benefits(String.join("\n", cat.benefits)).bestFor(cat.bestFor)
                 .rewardRates(new LinkedHashMap<>(cat.rewardRates))
                 .build();
@@ -60,9 +63,9 @@ public class CardService {
                 .name(req.getName()).issuer(req.getIssuer()).network(req.getNetwork())
                 .lastFour(req.getLastFour())
                 .annualFee(req.getAnnualFee() != null ? req.getAnnualFee() : BigDecimal.ZERO)
-                .pointValue(req.getPointValue() != null ? req.getPointValue() : new BigDecimal("0.25"))
+                .pointValue(req.getPointValue())
                 .pointsBalance(req.getPointsBalance() != null ? req.getPointsBalance() : 0)
-                .billingDay(req.getBillingDay()).dueDay(req.getDueDay())
+                .billingDay(req.getBillingDay()).dueDay(req.getDueDay()).creditLimit(req.getCreditLimit())
                 .benefits(req.getBenefits()).bestFor(req.getBestFor())
                 .rewardRates(req.getRewardRates() != null ? req.getRewardRates() : new LinkedHashMap<String, BigDecimal>())
                 .build();
@@ -316,12 +319,10 @@ public class CardService {
     }
 
     public static String checkEligibility(String network, String category, String merchant) {
-        // UPI requires RuPay
         if ("UPI".equals(category)) {
-            if (!"RuPay".equalsIgnoreCase(network)) {
-                return "Not eligible — UPI payments require a RuPay credit card. " +
-                       network + " cards cannot be linked for UPI transactions.";
-            }
+            RouteEligibility.Verdict upi = RouteEligibility.check(
+                CardNetwork.parse(network), PaymentRoute.UPI_P2M, null, null, null);
+            if (!upi.eligible()) return "Not eligible — " + upi.reason() + ".";
         }
         // Rent payments: most issuers code this as a cash advance or exclude from rewards
         if ("Rent".equals(category)) {
@@ -377,19 +378,28 @@ public class CardService {
             .map(e -> {
                 CreditCard c = e.getKey();
                 int pts = e.getValue();
-                BigDecimal cash = c.getPointValue().multiply(BigDecimal.valueOf(pts)).setScale(2, RoundingMode.HALF_UP);
-                // best value ~ transferring to travel/airline partners typically ~2x cashback value
-                BigDecimal best = cash.multiply(new BigDecimal("2")).setScale(2, RoundingMode.HALF_UP);
+                BigDecimal cash = pointsCash(c.getPointValue(), pts);
                 String rec;
-                if (pts < 500) rec = "Low balance — let points accumulate before redeeming.";
+                if (cash == null)
+                    rec = "Set what one point is worth on this card to see its rupee value.";
+                else if (pts < 500) rec = "Low balance — let points accumulate before redeeming.";
                 else if ("Amex".equalsIgnoreCase(c.getIssuer()) || "Axis".equalsIgnoreCase(c.getIssuer()))
-                    rec = "Transfer to airline/hotel partners for up to 2x value (" + inr(best) + ") vs " + inr(cash) + " cashback.";
+                    rec = "Compare airline/hotel transfer partners against " + inr(cash)
+                        + " cashback before redeeming — transfer value depends on the partner and the booking.";
                 else
                     rec = "Redeem for statement credit / vouchers (" + inr(cash) + "). Avoid low-value catalogue products.";
+                // No transfer value: there is no per-card partner data here, and a fixed multiple
+                // of the cash value would be an invented figure.
                 return PointsTip.builder()
                     .cardId(c.getId()).cardName(c.getName()).pointsBalance(pts)
-                    .cashValue(cash).bestValue(best).recommendation(rec).build();
+                    .cashValue(cash).bestValue(null).recommendation(rec).build();
             }).collect(Collectors.toList());
+    }
+
+    /** Null when the card has no point value saved: the balance's worth is unknown, not zero. */
+    private static BigDecimal pointsCash(BigDecimal pointValue, long points) {
+        if (pointValue == null) return null;
+        return pointValue.multiply(BigDecimal.valueOf(points)).setScale(2, RoundingMode.HALF_UP);
     }
 
     private String inr(BigDecimal v) {
@@ -398,8 +408,7 @@ public class CardService {
 
     private CardResponse toDto(CreditCard c) {
         int balance = rewardLedger.getBalance(c.getId(), c.getPointsBalance());
-        BigDecimal cash = c.getPointValue().multiply(BigDecimal.valueOf(balance))
-            .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal cash = pointsCash(c.getPointValue(), balance);
         return CardResponse.builder()
             .id(c.getId()).name(c.getName()).issuer(c.getIssuer()).network(c.getNetwork())
             .lastFour(c.getLastFour()).annualFee(c.getAnnualFee()).pointValue(c.getPointValue())

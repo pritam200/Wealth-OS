@@ -13,6 +13,7 @@ import { WealthCalculator } from '../../components/wealth/WealthCalculator';
 import { CashAccountsSection } from '../../components/wealth/CashAccountsSection';
 import { ChunkRebalancingTracker } from '../../components/wealth/ChunkRebalancingTracker';
 import { ConcentrationRiskCard } from '../../components/wealth/ConcentrationRiskCard';
+import { TargetMixCard } from '../../components/wealth/TargetMixCard';
 import { useCachedQuery } from '../../data/useCachedQuery';
 import { Q } from '../../data/queries';
 import { PortfolioSection, NetWorthBar } from './Tab7RiskMatrix';
@@ -54,7 +55,6 @@ export function Tab8MyWealth() {
       )}
       <PageHeader art="wealth" Icon={Wallet} title="My Wealth" subtitle="Everything you own and owe: cash, deposits, investments, loans and insurance" />
       <StickyToolbar
-        title="My Wealth"
         actions={<Button size="sm" Icon={UploadCloud} onClick={() => setShowImport(true)}>Bulk import</Button>}
         below={<SectionNav embedded items={PAGE_ANCHORS[8]} />}
       />
@@ -80,6 +80,10 @@ export function Tab8MyWealth() {
       <div id="wealth-equity" className="scroll-mt-anchor">
         <SectionHeader title="Equity &amp; Funds" description="Stocks and mutual funds you hold" />
         <PortfolioSection onValues={() => {}} />
+      </div>
+
+      <div id="wealth-target-mix" className="scroll-mt-anchor">
+        <TargetMixCard />
       </div>
 
       <div id="wealth-concentration" className="scroll-mt-anchor">

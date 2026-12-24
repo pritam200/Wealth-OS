@@ -5,8 +5,7 @@ import com.marketai.amfi.dto.MfCategoryBucket;
 import com.marketai.amfi.service.AmfiNavService;
 import com.marketai.analyst.dto.AnalystAssessment;
 import com.marketai.analyst.service.AnalystService;
-import com.marketai.forecast.dto.ForecastResponse;
-import com.marketai.forecast.service.ForecastService;
+import com.marketai.verdict.ScenarioRanges;
 import com.marketai.market.dto.QuoteDto;
 import com.marketai.market.entity.PriceHistory;
 import com.marketai.market.entity.Stock;
@@ -53,7 +52,6 @@ import java.util.*;
 public class ResearchContextBuilder {
 
     static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-    static final List<String> HORIZONS = List.of("1D", "5D", "20D", "60D");
 
     /** Global and macro series, fetched through the same canonical daily-series pipeline. */
     static final List<String[]> MACRO = List.of(
@@ -82,7 +80,6 @@ public class ResearchContextBuilder {
     }
 
     private final TechnicalIndicatorService technical;
-    private final ForecastService forecasts;
     private final SignalEngine signals;
     private final MarketDataService marketData;
     private final StockRepository stocks;
@@ -91,6 +88,12 @@ public class ResearchContextBuilder {
     private final HoldingRepository holdings;
     private final MfPerformanceService mfPerformance;
     private final AmfiNavService amfiNav;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.marketai.verdict.StockVerdicts> verdicts;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<ScenarioRanges> scenarios;
 
     /** Optional so research still works where the data platform is absent (and in tests that build this by hand). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -115,7 +118,7 @@ public class ResearchContextBuilder {
 
         marketFacts(ta, q, facts);
         technicalFacts(ta, facts);
-        List<ForecastResponse> fcs = forecastFacts(sym, name, facts);
+        ScenarioRanges.Ranges fcs = scenarioFacts(sym, facts);
         SignalPayload sig = signalFacts(sym, facts);
         fundamentalFacts(q, ta, facts);
         companyFacts(base, q, facts);
@@ -129,7 +132,7 @@ public class ResearchContextBuilder {
 
         EvidenceRetriever.Retrieved ev = retriever.forCompany(base, name);
         sentimentFacts(ev, facts);
-        QuantAssessment quant = quant(ta, sig, fcs);
+        QuantAssessment quant = withDecision(quant(ta, sig, fcs), sym);
         return assemble("STOCK", base, name, ta.getLastBarDate(), facts, ev, quant, userId);
     }
 
@@ -142,7 +145,7 @@ public class ResearchContextBuilder {
         TechnicalAnalysisDto ta = technical.analyse(sym);
         marketFacts(ta, null, facts);
         technicalFacts(ta, facts);
-        List<ForecastResponse> fcs = forecastFacts(sym, name, facts);
+        ScenarioRanges.Ranges fcs = scenarioFacts(sym, facts);
         SignalPayload sig = signalFacts(sym, facts);
         indexFacts("financial services", facts);
         seriesFacts("^INDIAVIX", "India VIX", "MARKET", facts);
@@ -333,41 +336,42 @@ public class ResearchContextBuilder {
         f.add(Fact.of("TECHNICAL", "CALCULATION", label + " (" + p.getSource() + ", " + p.getDistancePct() + "% away)", d(p.getPrice()), "₹", at, p.getReason()));
     }
 
-    private List<ForecastResponse> forecastFacts(String sym, String name, List<Fact> f) {
-        List<ForecastResponse> out = new ArrayList<>();
-        for (String h : HORIZONS) {
-            ForecastResponse r;
-            try { r = forecasts.forecast(sym, h, name); } catch (Exception e) { log.debug("Forecast {} {} failed: {}", sym, h, e.getMessage()); continue; }
-            out.add(r);
-            String at = String.valueOf(r.getPriceDate());
-            String src = "Volatility range model (zero-drift log-normal, σ of the last 120 daily log returns)";
-            if (r.getRange90() == null) {
-                f.add(Fact.missing("FORECAST", h + " model range", r.getStatusReason() != null ? r.getStatusReason() : "Unavailable"));
+    private ScenarioRanges.Ranges scenarioFacts(String sym, List<Fact> f) {
+        ScenarioRanges svc = scenarios == null ? null : scenarios.getIfAvailable();
+        ScenarioRanges.Ranges r = svc == null ? null : svc.forSymbol(sym).orElse(null);
+        if (r == null) {
+            f.add(Fact.missing("FORECAST", "Scenario ranges", "Unavailable"));
+            return null;
+        }
+        if (r.bands().isEmpty()) {
+            f.add(Fact.missing("FORECAST", "Scenario ranges", r.note() != null ? r.note() : "Unavailable"));
+            return r;
+        }
+        String at = r.asOf();
+        String empirical = "Empirical scenario ranges (this instrument's own past returns over windows of the same length)";
+        String vol = "Volatility band (σ of the last 120 daily returns, scaled to the horizon, zero drift)";
+        for (ScenarioRanges.Band b : r.bands()) {
+            String h = b.horizon();
+            if (!"AVAILABLE".equals(b.status())) {
+                f.add(Fact.missing("FORECAST", h + " scenario range", b.note() != null ? b.note() : "Unavailable"));
                 continue;
             }
-            f.add(Fact.of("FORECAST", "MODEL", h + " 50% model range — low", r.getRange50().getLow(), "₹", at, src));
-            f.add(Fact.of("FORECAST", "MODEL", h + " 50% model range — high", r.getRange50().getHigh(), "₹", at, src));
-            f.add(Fact.of("FORECAST", "MODEL", h + " 90% model range — low", r.getRange90().getLow(), "₹", at, src));
-            f.add(Fact.of("FORECAST", "MODEL", h + " 90% model range — high", r.getRange90().getHigh(), "₹", at, src));
-            if (r.getRange90().getHistoricalCoverage() != null)
-                f.add(Fact.of("FORECAST", "CALCULATION", h + " 90% range: share of past windows it held", 100 * r.getRange90().getHistoricalCoverage(), "%", at, "Walk-forward backtest on this instrument"));
-            if (r.getRange50().getHistoricalCoverage() != null)
-                f.add(Fact.of("FORECAST", "CALCULATION", h + " 50% range: share of past windows it held", 100 * r.getRange50().getHistoricalCoverage(), "%", at, "Walk-forward backtest on this instrument"));
-            if (r.getCalibration() != null)
-                f.add(Fact.text("FORECAST", "CALCULATION", h + " calibration", r.getCalibration().getLabel() + " — " + r.getCalibration().getSummary(), at, "Walk-forward backtest"));
-            if ("EMPIRICAL".equals(r.getProbabilityStatus()) && r.getScenarios() != null) {
-                for (ForecastResponse.Scenario s : r.getScenarios()) {
-                    if (s.getProbability() != null)
-                        f.add(Fact.of("FORECAST", "CALCULATION", h + " " + s.getLabel() + " band: measured historical frequency", s.getProbability(), "%", at,
-                                "Share of past outcomes in the " + Math.round(s.getQuantileLow() * 100) + "–" + Math.round(s.getQuantileHigh() * 100) + " percentile band"));
-                }
-            } else {
-                f.add(Fact.missing("FORECAST", h + " scenario probabilities", "Too few independent past windows to measure"));
-            }
-            if (r.getDirectional() != null && r.getDirectional().getHistoricalUpFrequency() != null)
-                f.add(Fact.of("FORECAST", "CALCULATION", h + " share of past windows that ended higher", 100 * r.getDirectional().getHistoricalUpFrequency(), "%", at, "Walk-forward backtest"));
+            String src = b.volatility() ? vol : empirical;
+            String of = b.volatility() ? "of the volatility band" : "of past returns";
+            f.add(Fact.of("FORECAST", "MODEL", h + " bear case (10th percentile " + of + ")", b.bearValue(), "₹", at, src));
+            f.add(Fact.of("FORECAST", "MODEL", h + " base case (median " + of + ")", b.baseValue(), "₹", at, src));
+            f.add(Fact.of("FORECAST", "MODEL", h + " bull case (90th percentile " + of + ")", b.bullValue(), "₹", at, src));
+            if (!b.volatility())
+                f.add(Fact.of("FORECAST", "CALCULATION", h + " independent past windows", (double) b.independentWindows(), "windows", at, src));
+            if (b.lossFrequency() != null)
+                f.add(Fact.of("FORECAST", "CALCULATION", h + " share of past windows that lost money", 100 * b.lossFrequency(), "%", at, src));
+            if (b.coverage() != null)
+                f.add(Fact.of("FORECAST", "CALCULATION", h + " 10–90 band: share of walk-forward tests it held", 100 * b.coverage(), "%", at,
+                        "Walk-forward check over " + b.calibrationTests() + " past dates"));
+            else
+                f.add(Fact.missing("FORECAST", h + " band calibration", "Too few out-of-sample tests to judge"));
         }
-        return out;
+        return r;
     }
 
     private SignalPayload signalFacts(String sym, List<Fact> f) {
@@ -610,7 +614,28 @@ public class ResearchContextBuilder {
         }
     }
 
-    private QuantAssessment quant(TechnicalAnalysisDto ta, SignalPayload sig, List<ForecastResponse> fcs) {
+    /**
+     * For a stock, the quantitative call research is checked against is the decision engine's —
+     * the same verdict the stock page shows — with the signal rule kept as supporting evidence.
+     * BUY/STRONG_BUY is a BUY call; SELL/PARTIAL_SELL/AVOID a SELL call; HOLD or INSUFFICIENT_DATA
+     * is no directional call. Unusable price data, or no decision, leaves the signal-only view.
+     */
+    QuantAssessment withDecision(QuantAssessment q, String symbol) {
+        if ("STALE_DATA".equals(q.rating()) || "INSUFFICIENT_DATA".equals(q.rating())) return q;
+        com.marketai.verdict.StockVerdicts svc = verdicts == null ? null : verdicts.getIfAvailable();
+        com.marketai.verdict.StockVerdicts.Verdict d = svc == null ? null : svc.forSymbol(symbol).orElse(null);
+        if (d == null) return q;
+        String rating = d.buy() ? "BUY" : d.sell() || d.avoid() ? "SELL" : "NO_ACTIONABLE_SIGNAL";
+        boolean directional = !"NO_ACTIONABLE_SIGNAL".equals(rating);
+        Integer hit = rating.equals(q.rating()) ? q.hitRatePct() : null;
+        String summary = "Decision engine: " + d.label()
+                + (d.confidence() != null ? " (" + d.confidence().toLowerCase(Locale.ROOT) + " confidence)" : "")
+                + (d.summary() != null ? " — " + d.summary() : "") + " Signal rule: " + q.summary();
+        return new QuantAssessment(rating, q.ruleOutput(), directional, hit, q.signalSummary(), q.trend(), q.trendSummary(),
+                q.forecastSummary(), q.calibrationSummary(), q.seriesStatus(), q.priceDate(), summary);
+    }
+
+    private QuantAssessment quant(TechnicalAnalysisDto ta, SignalPayload sig, ScenarioRanges.Ranges fcs) {
         String rating;
         Integer hit = null;
         boolean validated = false;
@@ -629,14 +654,16 @@ public class ResearchContextBuilder {
         }
         List<String> fsum = new ArrayList<>();
         String cal = null;
-        for (ForecastResponse r : fcs) {
-            if (r.getRange90() != null) {
-                fsum.add(String.format(Locale.ROOT, "%s: 90%% model range ₹%.2f–₹%.2f (held in %s of past windows)", r.getHorizon(),
-                        r.getRange90().getLow(), r.getRange90().getHigh(),
-                        r.getRange90().getHistoricalCoverage() == null ? "unmeasured" : String.format(Locale.ROOT, "%.1f%%", 100 * r.getRange90().getHistoricalCoverage())));
-                if ("20D".equals(r.getHorizon()) && r.getCalibration() != null) cal = r.getCalibration().getSummary();
+        if (fcs != null && fcs.bands().isEmpty()) fsum.add("no scenario range — " + (fcs.note() != null ? fcs.note() : fcs.status()));
+        for (ScenarioRanges.Band b : fcs == null ? List.<ScenarioRanges.Band>of() : fcs.bands()) {
+            if ("AVAILABLE".equals(b.status())) {
+                fsum.add(String.format(Locale.ROOT, "%s: bear ₹%.2f / base ₹%.2f / bull ₹%.2f (10th/50th/90th percentile of %s; band held in %s of walk-forward tests)",
+                        b.horizon(), b.bearValue(), b.baseValue(), b.bullValue(),
+                        b.volatility() ? "a volatility band from the last 120 sessions" : b.independentWindows() + " independent past windows",
+                        b.coverage() == null ? "too few tests to measure" : String.format(Locale.ROOT, "%.0f%%", 100 * b.coverage())));
+                if (cal == null && b.calibrationVerdict() != null && b.coverage() != null) cal = b.horizon() + ": " + b.calibrationVerdict();
             } else {
-                fsum.add(r.getHorizon() + ": no range — " + r.getStatusReason());
+                fsum.add(b.horizon() + ": no range — " + b.note());
             }
         }
         String trend = ta.getTrendAssessment() != null ? ta.getTrendAssessment().getLabel() : ta.getTrend();

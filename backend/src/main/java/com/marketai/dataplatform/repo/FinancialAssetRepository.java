@@ -16,4 +16,5 @@ public interface FinancialAssetRepository extends JpaRepository<FinancialAsset, 
     Optional<FinancialAsset> findFirstByAssetClassAndAssetKey(AssetClass assetClass, String assetKey);
     Optional<FinancialAsset> findFirstByAssetClassAndNameKey(AssetClass assetClass, String nameKey);
     Optional<FinancialAsset> findFirstByAmfiCode(String amfiCode);
+    Optional<FinancialAsset> findFirstByAssetClassAndSymbolInAndIsinIsNotNull(AssetClass assetClass, Collection<String> symbols);
 }

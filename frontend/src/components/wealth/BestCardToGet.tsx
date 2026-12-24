@@ -3,6 +3,7 @@ import { Award, Plus } from 'lucide-react';
 import { cardApi } from '../../api/card';
 import type { CatalogRanking, CatalogEntry } from '../../api/card';
 import { useMaskedText } from '../../hooks/useMasked';
+import { CardThumb } from './CardFace';
 
 const fmtINR = (n: number | null | undefined) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
@@ -45,7 +46,10 @@ export function BestCardToGet({ catalog, onAdd }: { catalog: CatalogEntry[]; onA
               {top.map((c, i) => (
                 <div key={c.cardName} className={`tint-surface p-2.5 ${i === 0 ? 'tone-bull ring-1 ring-bull/25' : 'tone-muted'}`}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-ink text-xs font-medium">{i === 0 && <span className="text-bull mr-1">Best ·</span>}{c.cardName}</span>
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <CardThumb name={c.cardName} />
+                      <span className="text-ink text-xs font-medium">{i === 0 && <span className="text-bull mr-1">Best ·</span>}{c.cardName}</span>
+                    </span>
                     <span className={`text-xs font-mono font-bold ${(c.netValue ?? 0) > 0 ? 'text-bull' : 'text-gray-500'}`}>
                       {maskText(fmtINR(c.netValue))}/yr
                     </span>

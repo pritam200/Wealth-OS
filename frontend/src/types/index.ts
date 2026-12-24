@@ -240,7 +240,12 @@ export interface HoldingDto {
   /** AMFI scheme code for a mutual fund; null for stocks and unlinked funds. */
   amfiSchemeCode?: string | null;
   buyDate?: string | null;
+  /** Annualised; null under a year or when several rates fit. */
   xirr?: number | null;
+  /** ABSOLUTE under a year (simple return), XIRR after; MULTIPLE_RATES when several rates fit the cash flows. */
+  returnBasis?: 'ABSOLUTE' | 'XIRR' | 'MULTIPLE_RATES' | 'UNAVAILABLE' | null;
+  returnPercent?: number | null;
+  returnNote?: string | null;
   dividendsReceived?: number | null;
   /** Day the price is from; null when unknown. */
   priceAsOf?: string | null;
@@ -292,6 +297,12 @@ export interface PortfolioSummary {
   maxDrawdown?: number | null;
   cagr?: number | null;
   xirr?: number | null;
+  /** ABSOLUTE under a year (simple return), XIRR after; MULTIPLE_RATES when several rates fit the cash flows. */
+  returnBasis?: 'ABSOLUTE' | 'XIRR' | 'MULTIPLE_RATES' | 'UNAVAILABLE' | null;
+  returnPercent?: number | null;
+  returnNote?: string | null;
+  /** Which holdings the volatility, drawdown, Sharpe and beta figures cover. */
+  riskCoverage?: string | null;
   stocksInvested?: number;
   stocksCurrentValue?: number;
   mfInvested?: number;

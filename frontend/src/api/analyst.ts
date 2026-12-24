@@ -79,8 +79,9 @@ export type NextAction =
   | 'ACCUMULATE' | 'CONTINUE' | 'BOOK_PROFIT' | 'EXIT' | 'REVIEW' | 'HOLD' | 'AVOID' | 'REBALANCE'
   | 'NO_ACTIONABLE_SIGNAL' | 'STALE_DATA' | 'INSUFFICIENT_DATA';
 
-/** BUY/SELL only for a call validated on the instrument's own history; otherwise one of the non-ratings. */
-export type Rating = 'BUY' | 'SELL' | 'NO_ACTIONABLE_SIGNAL' | 'STALE_DATA' | 'INSUFFICIENT_DATA' | 'NOT_RATED';
+/** The decision engine's recommendation, or a non-rating when the price data can't support one. */
+export type Rating = 'STRONG_BUY' | 'BUY' | 'HOLD' | 'PARTIAL_SELL' | 'SELL' | 'AVOID'
+  | 'NO_ACTIONABLE_SIGNAL' | 'STALE_DATA' | 'INSUFFICIENT_DATA' | 'NOT_RATED';
 
 export const INSUFFICIENT_DATA = 'INSUFFICIENT_DATA';
 export const NO_ACTIONABLE_SIGNAL = 'NO_ACTIONABLE_SIGNAL';
@@ -107,7 +108,11 @@ export interface AnalystAssessment {
   // null when dataQuality === 'INSUFFICIENT' — the backend deliberately emits no rating
   // rather than one that isn't based on verifiable data.
   rating: Rating | string | null;
+  /** The decision engine's confidence in the rating. */
   conviction: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  decisionSummary?: string | null;
+  /** The 20-session signal rule's validated call — evidence for the decision, not a verdict. */
+  technicalSignal?: string | null;
   /** Factor agreement of a validated call (−100..100); null otherwise. Not a probability. */
   compositeScore: number | null;
   ruleOutput?: string | null;

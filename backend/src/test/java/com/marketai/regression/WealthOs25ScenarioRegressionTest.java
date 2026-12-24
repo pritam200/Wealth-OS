@@ -482,11 +482,14 @@ class WealthOs25ScenarioRegressionTest {
             new MfRecommendationRequest.LotSummary(today.minusDays(90), false, new BigDecimal("50"), new BigDecimal("100")),
             new MfRecommendationRequest.LotSummary(null, true, new BigDecimal("20"), new BigDecimal("100"))
         ));
+        org.springframework.test.util.ReflectionTestUtils.setField(engine, "fundTerms",
+            (com.marketai.ports.FundTerms) (user, code, isin) -> new com.marketai.ports.FundTerms.Terms(code,
+                "Equity Scheme - Flexi Cap Fund", new com.marketai.ports.FundTerms.ExitLoad(365, new BigDecimal("0.01")), null, "SID"));
         AnalystAssessment a = engine.recommendMf(req);
         assertThat(a.getTaxImpact()).contains("LTCG-eligible (100 units)");
         assertThat(a.getTaxImpact()).contains("STCG (50 units)");
         assertThat(a.getTaxImpact()).contains("20 units have unknown dates (never assumed LTCG)");
-        assertThat(a.getRisks()).anyMatch(r -> r.contains("50 units are under 365 days old"));
+        assertThat(a.getRisks()).anyMatch(r -> r.contains("50 units are inside the exit-load period (1% if redeemed within 365 days)"));
     }
 
     @Test
@@ -583,7 +586,11 @@ class WealthOs25ScenarioRegressionTest {
         holdingRepo.save(h);
 
         PortfolioSummaryDto s = portfolioService.getCombinedSummary(u.getId());
-        assertThat(s.getXirr()).isNotNull();
+        // Held 90 days: the headline is the simple return, and no annualised XIRR is shown.
+        assertThat(s.getXirr()).isNull();
+        assertThat(s.getReturnBasis()).isEqualTo("ABSOLUTE");
+        assertThat(s.getReturnPercent()).isNotNull();
+        assertThat(s.getRiskCoverage()).contains("1 stock");
         assertThat(s.getVolatility()).isNotNull().isPositive();
         assertThat(s.getSharpeRatio()).isNotNull();
         assertThat(s.getBeta()).isNotNull().isPositive();

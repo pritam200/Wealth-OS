@@ -113,7 +113,21 @@ public class TransactionMatchScorer {
         return Optional.empty();
     }
 
+    /** Money in. Every other scored type moves money out or bills for it. */
+    private static final java.util.Set<String> CREDIT_TYPES = java.util.Set.of(
+        ParsedEmail.Type.INCOME.name(), ParsedEmail.Type.DIVIDEND.name());
+
+    /**
+     * A credit and a debit of the same amount are opposites — typically a refund and its
+     * purchase — never one event described twice. Unknown types are not gated.
+     */
+    static boolean oppositeDirection(ParsedEmail.Type candidate, String existingType) {
+        if (candidate == null || existingType == null || existingType.isBlank()) return false;
+        return CREDIT_TYPES.contains(candidate.name()) != CREDIT_TYPES.contains(existingType);
+    }
+
     double score(ParsedEmail candidate, ImportedTransactionFingerprint existing) {
+        if (oppositeDirection(candidate.getType(), existing.getType())) return 0.0;
         double s = 0.0;
 
         // Amount is always a match here — the caller already filtered the pool by exact amount —

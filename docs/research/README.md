@@ -12,6 +12,17 @@ Read in order:
 | 3 | **[PRODUCT_GAPS.md](PRODUCT_GAPS.md)** | Area · Wealth OS Today · Competitors · Gap · Priority (P0–P3) |
 | 4 | **[TECHNICAL_GAPS.md](TECHNICAL_GAPS.md)** | System · Current · Problem · Industry Pattern · Proposed Architecture |
 
+Investment intelligence (2026-12-23):
+
+| # | Document | What it answers |
+|---|---|---|
+| 5 | **[INVESTMENT_PLATFORM_BENCHMARK.md](INVESTMENT_PLATFORM_BENCHMARK.md)** | How Morningstar, Screener, Tickertape, Trendlyne, MarketsMojo, Value Research, TradingView, CRISIL and AMFI/NSE/SEBI/RBI rate and explain investments, and what Wealth OS takes or rejects |
+| 6 | **[DATA_SOURCE_CATALOG.md](DATA_SOURCE_CATALOG.md)** | Every input: provider, freshness, checks, provenance state; what is not connected |
+| 7 | **[SCORING_METHODOLOGY.md](SCORING_METHODOLOGY.md)** | Pipeline, overlays (news, market, sector), Discover lenses, red flags, three rankings |
+| 8 | **[FORECASTING_METHODOLOGY.md](FORECASTING_METHODOLOGY.md)** | Empirical scenario ranges, refusal rules, walk-forward calibration |
+| 9 | **[EVIDENCE_AND_PROVENANCE.md](EVIDENCE_AND_PROVENANCE.md)** | Signal fields, score trail, snapshot IDs, provenance states |
+| 10 | **[BACKTESTING_METHODOLOGY.md](BACKTESTING_METHODOLOGY.md)** | What is backtested, point-in-time rules, and why the full engine cannot be backtested yet |
+
 ## How to read the labels
 
 Every research claim carries its evidence grade, preserved from the source agent:

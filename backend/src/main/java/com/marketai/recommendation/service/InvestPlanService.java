@@ -72,6 +72,10 @@ public class InvestPlanService {
     @Autowired(required = false)
     private MfPeerComparisonService peers;
 
+    @Autowired(required = false)
+    @org.springframework.context.annotation.Lazy
+    private com.marketai.decision.discover.DiscoverService discover;
+
     public Plan suggest(Long userId, BigDecimal amount, int horizonYears, Risk risk) {
         PortfolioContext ctx = contextService.build(userId);
         List<Holding> holdings = contextService.getAllHoldings(userId);
@@ -95,42 +99,50 @@ public class InvestPlanService {
         Part.DEBT, new String[] { "Debt Scheme - Short Duration Fund", null },
         Part.GOLD, new String[] { "Other Scheme - FoF Domestic", "gold" });
 
-    /** Up to three funds not already held, strongest 3-year record in the part's category first. */
+    /**
+     * Up to three funds not already held that the fund engine rates BUY or better within the part's
+     * category — ranked on consistency, risk-adjusted return and cost as well as return, never on
+     * return alone. No idea is shown when no fund in the category earns a buy rating.
+     */
     private Step withIdeas(Step st, java.util.Set<String> held) {
         String[] cat = IDEA_CATEGORY.get(st.part());
-        if (cat == null || peers == null) return st;
+        if (cat == null || discover == null) return st;
         try {
-            var found = peers.leaders(cat[0], cat[1], 6);
-            if (found.leaders().isEmpty()) {
-                return st.withIdeas(List.of(), found.loading()
+            var found = discover.bestInCategory(cat[0], cat[1], 8);
+            String label = cat[0].replaceFirst("^.* - ", "") + (cat[1] != null ? " (" + cat[1] + " funds only)" : "");
+            if (found.best().isEmpty()) {
+                return st.withIdeas(List.of(), found.loading() && found.screened() == 0
                     ? "Fund ideas for this part are being worked out from AMFI data — check back in a few minutes."
-                    : null);
+                    : "No fund in \"" + label + "\" currently earns a buy rating from the fund engine (" + found.screened()
+                      + " screened). Open Discover → Mutual funds to see the full category.");
             }
-            List<Idea> ideas = found.leaders().stream()
-                .filter(l -> !held.contains(l.schemeCode()))
+            List<Idea> ideas = found.best().stream()
+                .filter(c -> !held.contains(c.schemeCode()))
                 .limit(3)
-                .map(l -> idea(l, st.part()))
+                .map(c -> idea(c, st.part()))
                 .toList();
-            return st.withIdeas(ideas, "Direct growth plans ranked by their own 3-year return in \"" + cat[0].replaceFirst("^.* - ", "")
-                + "\". Past returns are not a promise of future ones — compare expense ratio and exit load before choosing.");
+            return st.withIdeas(ideas, "Direct growth plans rated BUY or better by the fund engine within \"" + label
+                + "\" — scored on 3- and 5-year rank, rolling returns, Sharpe, Sortino, drawdown and plan cost, not on recent return. "
+                + "Past performance is not a promise; check expense ratio and exit load before choosing.");
         } catch (Exception e) {
             log.debug("No fund ideas for {}: {}", st.part(), e.getMessage());
             return st;
         }
     }
 
-    private static Idea idea(MfPeerComparisonService.PeerMetrics l, Part part) {
-        var m = l.m();
-        Double r3 = m.getReturn3YCagr() != null ? m.getReturn3YCagr().doubleValue() : null;
-        Double r1 = m.getReturn1Y() != null ? m.getReturn1Y().doubleValue() : null;
-        Double vol = m.getAnnualisedVolatility() != null ? m.getAnnualisedVolatility().doubleValue() : null;
-        Double fall = m.getMaxDrawdownPercent() != null ? m.getMaxDrawdownPercent().abs().doubleValue() : null;
-        StringBuilder why = new StringBuilder();
-        if (r3 != null) why.append(String.format("%.1f%% a year over 3 years", r3));
-        if (r1 != null) why.append(why.length() > 0 ? ", " : "").append(String.format("%.1f%% in the last year", r1));
-        if (fall != null) why.append(String.format("; its worst fall was %.0f%%", fall));
-        if (vol != null && part.name().startsWith("EQUITY")) why.append(String.format(", swings about %.0f%% a year", vol));
-        return new Idea(l.name(), l.schemeCode(), r3, r1, vol, fall, why.append('.').toString());
+    private static Idea idea(com.marketai.decision.discover.FundScreen.Candidate c, Part part) {
+        var m = c.metrics();
+        Double r3 = m.return3Y() != null ? m.return3Y().doubleValue() : null;
+        Double r1 = m.return1Y() != null ? m.return1Y().doubleValue() : null;
+        Double vol = m.volatility() != null ? m.volatility().doubleValue() : null;
+        Double fall = m.maxDrawdown3Y() != null ? m.maxDrawdown3Y().abs().doubleValue() : null;
+        StringBuilder why = new StringBuilder(c.recommendationLabel()).append(" (confidence ").append(c.confidence().toLowerCase(java.util.Locale.ROOT))
+            .append(", composite ").append(c.composite()).append(")");
+        if (r3 != null) why.append(String.format(java.util.Locale.ROOT, "; %.1f%% a year over 3 years", r3));
+        if (c.percentiles().get("Sharpe") != null) why.append("; Sharpe percentile ").append(c.percentiles().get("Sharpe")).append(" in category (0 = best)");
+        if (fall != null) why.append(String.format(java.util.Locale.ROOT, "; worst 3-year fall %.0f%%", fall));
+        if (vol != null && part.name().startsWith("EQUITY")) why.append(String.format(java.util.Locale.ROOT, ", swings about %.0f%% a year", vol));
+        return new Idea(c.name(), c.schemeCode(), r3, r1, vol, fall, why.append('.').toString());
     }
 
     /** What is already held, by asset class, in rupees. */

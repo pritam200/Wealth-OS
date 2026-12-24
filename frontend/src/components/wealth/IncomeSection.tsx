@@ -7,6 +7,7 @@ import { TransactionDetail } from '../shared/TransactionDetail';
 import { AiProvenanceButton } from '../shared/AiProvenanceButton';
 import { LoadFailure } from '../shared/LoadFailure';
 import { categoryColor } from '../../theme/chartTheme';
+import { CategoryGlyph } from '../shared/CategoryGlyph';
 import { localToday, errorText } from '../../utils/dates';
 import { downloadCsv } from '../../utils/csv';
 import { rentApi } from '../../api/rent';
@@ -253,11 +254,11 @@ export function IncomeSection({ year, month, onPrev, onNext, refreshKey, onChang
                 <div key={e.id} className="flex items-center justify-between py-1.5 cursor-pointer hover:bg-surface-hover/50 rounded -mx-1 px-1 transition-colors"
                      onClick={() => setDetail(e)}>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: categoryColor(e.source) }} />
+                    <div className="flex items-center gap-2">
+                      <CategoryGlyph category={e.source} size="sm" />
                       <span className="text-ink text-xs font-medium truncate">{displayName}</span>
                     </div>
-                    <div className="text-2xs text-gray-600 ml-3 truncate">{subtitle}</div>
+                    <div className="text-2xs text-gray-600 ml-8 truncate">{subtitle}</div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     <span className="text-bull text-xs font-mono font-semibold">{maskText(fmtINR(e.amount))}</span>
@@ -347,27 +348,27 @@ export function SavingsRatioCard({ year, month, refreshKey }: { year: number; mo
         <h3 className="font-bold text-ink text-sm">Savings — {monthLabel}</h3>
       </div>
       {rent > 0 && <p className="text-2xs text-gray-600 -mt-2 mb-2">Expenses include {maskText(fmtINR(rent))} rent paid.</p>}
-      <div className="grid grid-cols-3 gap-3 mb-3">
-        <div className="bg-surface-hover rounded p-2">
+      <div className="grid grid-cols-3 gap-2 sm:gap-3 mb-4">
+        <div className="tone-bull tint-surface px-3 py-2.5 min-w-0">
           <div className="stat-label text-2xs">Income</div>
-          <div className="font-bold font-mono text-bull text-sm">{maskText(fmtINR(income))}</div>
+          <div className="font-bold font-mono text-bull text-base tabular-nums truncate">{maskText(fmtINR(income))}</div>
         </div>
-        <div className="bg-surface-hover rounded p-2">
+        <div className="tone-bear tint-surface px-3 py-2.5 min-w-0">
           <div className="stat-label text-2xs">Expenses</div>
-          <div className="font-bold font-mono text-bear text-sm">{maskText(fmtINR(expense))}</div>
+          <div className="font-bold font-mono text-bear text-base tabular-nums truncate">{maskText(fmtINR(expense))}</div>
         </div>
-        <div className="bg-surface-hover rounded p-2">
+        <div className={`${saved >= 0 ? 'tone-bull' : 'tone-bear'} tint-surface px-3 py-2.5 min-w-0`}>
           <div className="stat-label text-2xs">Saved</div>
-          <div className={`font-bold font-mono text-sm ${saved >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtINR(saved))}</div>
+          <div className={`font-bold font-mono text-base tabular-nums truncate ${saved >= 0 ? 'text-bull' : 'text-bear'}`}>{maskText(fmtINR(saved))}</div>
         </div>
       </div>
       <div>
         <div className="flex justify-between text-2xs text-gray-500 mb-1">
           <span>Savings rate</span>
-          <span className={ratio >= 20 ? 'text-bull' : ratio >= 10 ? 'text-neutral' : 'text-bear'}>{maskText(`${ratio.toFixed(1)}%`)}</span>
+          <span className={`font-semibold ${ratio >= 20 ? 'text-bull' : ratio >= 10 ? 'text-neutral' : 'text-bear'}`}>{maskText(`${ratio.toFixed(1)}%`)}</span>
         </div>
         <div className="h-2 bg-surface-hover rounded-full overflow-hidden">
-          <div className="h-full rounded-full bg-brand-gradient transition-all"
+          <div className={`h-full rounded-full transition-all ${ratio >= 20 ? 'bg-bull-vivid' : ratio >= 10 ? 'bg-neutral-vivid' : 'bg-bear-vivid'}`}
             style={{ width: `${Math.min(100, Math.max(0, ratio))}%` }} />
         </div>
         <div className="text-2xs text-gray-600 mt-1">{ratio >= 30 ? 'Excellent savings!' : ratio >= 20 ? 'Good savings rate' : ratio >= 10 ? 'Try to save more' : 'High expenses this month'}</div>

@@ -25,6 +25,8 @@ public class RewardDataSeeder implements ApplicationRunner {
     private final RewardEarnRuleRepository rules;
     private final RewardTransferPartnerRepository partners;
     private final RewardMilestoneRepository milestones;
+    private final ActionPerkRepository perks;
+    private final FrictionChargeRepository charges;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -55,6 +57,12 @@ public class RewardDataSeeder implements ApplicationRunner {
         for (RewardMilestone m : bundle.milestones()) {
             changed += upsert(milestones.findByProgramKeyAndMilestoneKey(m.getProgramKey(), m.getMilestoneKey()).orElse(null), m, milestones);
         }
+        for (ActionPerk a : CardTermsSeedData.perks()) {
+            changed += upsert(perks.findByProgramKeyAndPerkKey(a.getProgramKey(), a.getPerkKey()).orElse(null), a, perks);
+        }
+        for (FrictionCharge c : CardTermsSeedData.charges()) {
+            changed += upsert(charges.findByProgramKeyAndChargeKey(c.getProgramKey(), c.getChargeKey()).orElse(null), c, charges);
+        }
         if (changed > 0) log.info("Reward valuation seed r{} applied: {} rows inserted or refreshed", RewardSeedData.REVISION, changed);
     }
 
@@ -74,6 +82,8 @@ public class RewardDataSeeder implements ApplicationRunner {
         if (o instanceof RewardRedemptionOption p) return p.getDataSource();
         if (o instanceof RewardEarnRule p) return p.getDataSource();
         if (o instanceof RewardMilestone p) return p.getDataSource();
+        if (o instanceof ActionPerk p) return p.getDataSource();
+        if (o instanceof FrictionCharge p) return p.getDataSource();
         return ((RewardTransferPartner) o).getDataSource();
     }
 
@@ -82,6 +92,8 @@ public class RewardDataSeeder implements ApplicationRunner {
         if (o instanceof RewardRedemptionOption p) return p.getSeedRevision();
         if (o instanceof RewardEarnRule p) return p.getSeedRevision();
         if (o instanceof RewardMilestone p) return p.getSeedRevision();
+        if (o instanceof ActionPerk p) return p.getSeedRevision();
+        if (o instanceof FrictionCharge p) return p.getSeedRevision();
         return ((RewardTransferPartner) o).getSeedRevision();
     }
 }

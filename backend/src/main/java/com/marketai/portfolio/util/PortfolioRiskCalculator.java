@@ -16,6 +16,10 @@ import java.util.*;
  * locally stored daily price history. Returns {@code null} for any metric that lacks sufficient
  * observations (minimum 20 daily sessions for volatility/Sharpe/drawdown/beta; minimum 30 days
  * for CAGR) — never fabricates defaults.
+ *
+ * <p>Mutual funds count in volatility, drawdown, Sharpe and beta when the caller supplies their
+ * stored NAV series in {@code dailyBarsBySymbol} under the holding's symbol; a fund without one is
+ * left out and named in {@link Metrics#riskCoverage()}.
  */
 public final class PortfolioRiskCalculator {
 
@@ -34,8 +38,17 @@ public final class PortfolioRiskCalculator {
         BigDecimal volatility,
         BigDecimal maxDrawdown,
         BigDecimal sharpeRatio,
-        BigDecimal beta
-    ) {}
+        BigDecimal beta,
+        /** Headline return under the horizon policy: simple under a year, XIRR after. */
+        XirrCalculator.ReturnFigure portfolioReturn,
+        /** Which holdings the risk figures cover, e.g. "5 stocks and 3 of 4 funds (1 has no stored NAV history)". */
+        String riskCoverage
+    ) {
+        public Metrics(BigDecimal xirr, BigDecimal cagr, BigDecimal dayChange, BigDecimal dayChangePercent,
+                       BigDecimal volatility, BigDecimal maxDrawdown, BigDecimal sharpeRatio, BigDecimal beta) {
+            this(xirr, cagr, dayChange, dayChangePercent, volatility, maxDrawdown, sharpeRatio, beta, null, null);
+        }
+    }
 
     public static Metrics compute(List<Holding> holdings,
                                   Map<Long, List<Transaction>> txnsByHolding,
@@ -48,8 +61,16 @@ public final class PortfolioRiskCalculator {
             return new Metrics(null, null, null, null, null, null, null, null);
         }
 
-        BigDecimal xirr = computePortfolioXirr(holdings, txnsByHolding, currentValue);
+        XirrCalculator.Solution xirrSolution = XirrCalculator.solve(portfolioFlows(holdings, txnsByHolding, currentValue));
+        BigDecimal solved = xirrSolution.status() == XirrCalculator.Status.OK
+            ? BigDecimal.valueOf(xirrSolution.ratePercent()).setScale(2, RoundingMode.HALF_UP) : null;
         BigDecimal cagr = computePortfolioCagr(holdings, txnsByHolding, totalInvested, currentValue);
+        BigDecimal absolutePct = totalInvested != null && totalInvested.signum() > 0 && currentValue != null
+            ? currentValue.subtract(totalInvested).multiply(BigDecimal.valueOf(100)).divide(totalInvested, 4, RoundingMode.HALF_UP)
+            : null;
+        XirrCalculator.ReturnFigure headline = XirrCalculator.headline(solved, xirrSolution,
+            earliestInvestment(holdings, txnsByHolding), LocalDate.now(), absolutePct);
+        BigDecimal xirr = XirrCalculator.BASIS_XIRR.equals(headline.basis()) ? solved : null;
 
         // Day change from fetched quotes or stored latest two daily bars
         BigDecimal dayChangeSum = BigDecimal.ZERO;
@@ -91,13 +112,19 @@ public final class PortfolioRiskCalculator {
         Map<LocalDate, Double> weightedRet = new TreeMap<>();
         Map<LocalDate, Double> weightSum = new TreeMap<>();
 
+        int stocksIn = 0, fundsIn = 0, stocksOut = 0, fundsOut = 0;
         for (Holding h : holdings) {
-            if (h.getSymbol() == null || h.getSymbol().toUpperCase().endsWith(".MF")) continue;
+            if (h.getSymbol() == null) continue;
             BigDecimal val = h.getCurrentValue();
             if (val == null || val.signum() <= 0) continue;
+            boolean fund = isFund(h);
             double w = val.doubleValue();
             List<PriceHistory> asc = lookupBars(dailyBarsBySymbol, h.getSymbol());
-            if (asc.size() < 2) continue;
+            if (asc.size() < 2) {
+                if (fund) fundsOut++; else stocksOut++;
+                continue;
+            }
+            if (fund) fundsIn++; else stocksIn++;
 
             for (int i = 1; i < asc.size(); i++) {
                 double p0 = effectiveClose(asc.get(i - 1));
@@ -189,12 +216,38 @@ public final class PortfolioRiskCalculator {
             }
         }
 
-        return new Metrics(xirr, cagr, dayChange, dayChangePct, volatility, maxDrawdown, sharpeRatio, beta);
+        return new Metrics(xirr, cagr, dayChange, dayChangePct, volatility, maxDrawdown, sharpeRatio, beta,
+            headline, coverage(stocksIn, stocksOut, fundsIn, fundsOut));
     }
 
-    private static BigDecimal computePortfolioXirr(List<Holding> holdings,
-                                                    Map<Long, List<Transaction>> txnsByHolding,
-                                                    BigDecimal currentValue) {
+    private static boolean isFund(Holding h) {
+        return h.getAmfiSchemeCode() != null || (h.getSymbol() != null && h.getSymbol().toUpperCase(Locale.ROOT).endsWith(".MF"));
+    }
+
+    static String coverage(int stocksIn, int stocksOut, int fundsIn, int fundsOut) {
+        List<String> parts = new ArrayList<>();
+        if (stocksIn + stocksOut > 0) parts.add(stocksOut == 0 ? plural(stocksIn, "stock") : stocksIn + " of " + plural(stocksIn + stocksOut, "stock"));
+        if (fundsIn + fundsOut > 0) parts.add(fundsOut == 0 ? plural(fundsIn, "fund") : fundsIn + " of " + plural(fundsIn + fundsOut, "fund"));
+        if (parts.isEmpty()) return "No holdings with a stored price series.";
+        String s = "Volatility, drawdown, Sharpe and beta cover " + String.join(" and ", parts) + " over the last year";
+        int missing = stocksOut + fundsOut;
+        return missing == 0 ? s + "." : s + "; " + missing + (missing == 1 ? " holding has" : " holdings have") + " no stored price or NAV history and " + (missing == 1 ? "is" : "are") + " left out.";
+    }
+
+    private static String plural(int n, String noun) { return n + " " + noun + (n == 1 ? "" : "s"); }
+
+    private static LocalDate earliestInvestment(List<Holding> holdings, Map<Long, List<Transaction>> txnsByHolding) {
+        LocalDate first = null;
+        for (Holding h : holdings) {
+            LocalDate d = XirrCalculator.firstInvested(h, txnsByHolding.getOrDefault(h.getId(), List.of()));
+            if (d != null && (first == null || d.isBefore(first))) first = d;
+        }
+        return first;
+    }
+
+    private static List<XirrCalculator.CashFlow> portfolioFlows(List<Holding> holdings,
+                                                               Map<Long, List<Transaction>> txnsByHolding,
+                                                               BigDecimal currentValue) {
         List<XirrCalculator.CashFlow> flows = new ArrayList<>();
         for (Holding h : holdings) {
             for (Transaction t : txnsByHolding.getOrDefault(h.getId(), List.of())) {
@@ -216,8 +269,7 @@ public final class PortfolioRiskCalculator {
         if (currentValue != null && currentValue.signum() > 0) {
             flows.add(new XirrCalculator.CashFlow(LocalDate.now(), currentValue));
         }
-        Double pct = XirrCalculator.computeXirrPercent(flows);
-        return pct != null ? BigDecimal.valueOf(pct).setScale(2, RoundingMode.HALF_UP) : null;
+        return flows;
     }
 
     private static BigDecimal computePortfolioCagr(List<Holding> holdings,

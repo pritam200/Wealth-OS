@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronLeft, ChevronRight, LayoutGrid, Zap } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, LayoutGrid } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { NAV_GROUPS, groupedSections } from '../../navigation/registry';
 import type { NavGroup, NavSection } from '../../navigation/types';
 import { Tooltip } from '../shared/Tooltip';
 import { TabLink } from './TabLink';
 import { cx } from '../shared/cx';
+import { BrandLogo } from '../shared/BrandLogo';
 
 export type { NavSection } from '../../navigation/types';
 export type SubTab = NavSection['tabs'][number];
@@ -27,8 +28,9 @@ function readCollapsed(): boolean {
 
 type Group = ReturnType<typeof groupedSections>[number];
 
-const sectionTone = (section: NavSection, group?: Group) => `tone-${section.accent ?? group?.accent ?? 'indigo'}`;
-const groupTone = (group: Group) => `tone-${group.accent ?? group.sections[0]?.accent ?? 'indigo'}`;
+const sectionTone = (section: NavSection, group?: Group) => `tone-${section.accent ?? group?.accent ?? 'green'}`;
+const groupTone = (group: Group) => `tone-${group.accent ?? group.sections[0]?.accent ?? 'green'}`;
+const glyphTone = (x: { tint?: string; accent?: string }) => `tone-${x.tint ?? x.accent ?? 'green'}`;
 
 /**
  * Persistent left navigation (desktop, md and up). It is `h-screen sticky top-0`, so it never
@@ -47,6 +49,30 @@ export function Sidebar({ sections, groups = NAV_GROUPS, activeTab, onSelect }: 
   // Navigating by any other route (palette, dashboard card, bottom bar) opens the right group.
   useEffect(() => { setOpenGroup(activeGroupId); }, [activeGroupId]);
 
+  const main = grouped.filter(g => !g.utility);
+  const utility = grouped.filter(g => g.utility);
+  const renderGroup = (group: Group) => {
+    if (collapsed) return <RailGroup key={group.id} group={group} activeTab={activeTab} onSelect={onSelect} />;
+    // A group with one section is a destination of its own: no folder to open first.
+    if (group.sections.length === 1) {
+      return (
+        <ul key={group.id} className={cx('mb-1', groupTone(group))}>
+          <ExpandedSection section={group.sections[0]} group={group} activeTab={activeTab} onSelect={onSelect} />
+        </ul>
+      );
+    }
+    return (
+      <ExpandedGroup
+        key={group.id}
+        group={group}
+        activeTab={activeTab}
+        open={openGroup === group.id}
+        onToggle={() => setOpenGroup(g => (g === group.id ? null : group.id))}
+        onSelect={onSelect}
+      />
+    );
+  };
+
   useEffect(() => {
     try { window.localStorage.setItem(COLLAPSE_KEY, collapsed ? '1' : '0'); } catch { /* storage unavailable */ }
   }, [collapsed]);
@@ -62,35 +88,19 @@ export function Sidebar({ sections, groups = NAV_GROUPS, activeTab, onSelect }: 
       )}
     >
       <div className={cx('flex items-center h-14 border-b border-surface-border shrink-0', collapsed ? 'justify-center' : 'px-4')}>
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 bg-ai-gradient rounded-xl flex items-center justify-center shrink-0 shadow-glow ring-1 ring-white/20">
-            <Zap size={20} className="text-white" fill="currentColor" aria-hidden />
-          </div>
-          {!collapsed && (
-            <div className="leading-tight min-w-0">
-              <div className="text-[0.9375rem] font-extrabold text-ink tracking-tight">MarketAI</div>
-              <div className="text-2xs font-semibold uppercase tracking-[0.12em] text-gradient-brand -mt-0.5">Wealth OS</div>
-            </div>
-          )}
-        </div>
+        <BrandLogo compact={collapsed} />
       </div>
 
       <nav
         aria-label="Sections"
         className={cx('flex-1 min-h-0 py-3 px-2.5', collapsed ? 'overflow-visible flex flex-col items-center gap-1.5' : 'overflow-y-auto')}
       >
-        {grouped.map(group => collapsed
-          ? <RailGroup key={group.id} group={group} activeTab={activeTab} onSelect={onSelect} />
-          : (
-            <ExpandedGroup
-              key={group.id}
-              group={group}
-              activeTab={activeTab}
-              open={openGroup === group.id}
-              onToggle={() => setOpenGroup(g => (g === group.id ? null : group.id))}
-              onSelect={onSelect}
-            />
-          ))}
+        {main.map(renderGroup)}
+        {utility.length > 0 && (
+          <div className={cx('mt-3 pt-3 border-t border-surface-border', collapsed && 'flex flex-col items-center gap-1.5 w-full')}>
+            {utility.map(renderGroup)}
+          </div>
+        )}
       </nav>
 
       <button
@@ -128,7 +138,7 @@ function ExpandedGroup({ group, activeTab, open, onToggle, onSelect }: {
           hasActive ? 'text-ink' : 'text-gray-500 hover:text-ink hover:bg-surface-hover',
         )}
       >
-        <span className="inline-flex items-center justify-center w-5 h-5 rounded-md text-tone-ink"><GroupIcon group={group} /></span>
+        <span className={cx('group-glyph', glyphTone(group))}><GroupIcon group={group} /></span>
         <span className="flex-1 text-left truncate">{group.label}</span>
         {hasActive && !open && <span aria-hidden className="w-1.5 h-1.5 rounded-full bg-tone shrink-0" />}
         <ChevronDown size={16} aria-hidden className={cx('shrink-0 text-gray-600 transition-transform duration-200', open && 'rotate-180')} />
@@ -150,7 +160,7 @@ function ExpandedSection({ section, group, activeTab, onSelect }: {
   const Icon = section.Icon;
   const isActive = section.tabs.some(t => t.id === activeTab);
   const multi = section.tabs.length > 1;
-  const glyph = <span className="side-glyph" aria-hidden><Icon size={16} /></span>;
+  const glyph = <span className={cx('side-glyph', glyphTone(section))} aria-hidden><Icon size={16} /></span>;
 
   if (!multi) {
     return (
@@ -223,7 +233,7 @@ function RailGroup({ group, activeTab, onSelect }: { group: Group; activeTab: nu
           data-active={hasActive}
           className={cx('rail-btn', railTone(group, activeTab))}
         >
-          <GroupIcon group={group} size={20} />
+          <span className={cx('side-glyph rail-glyph', glyphTone(group))}><GroupIcon group={group} size={20} /></span>
         </button>
       </Tooltip>
       {open && (

@@ -21,6 +21,7 @@ public class RewardsController {
     private final PointsWalletService wallet;
     private final RewardCatalogService catalog;
     private final CardMilestoneService cardMilestones;
+    private final CardCatalogService cardCatalog;
 
     /** Ranks the user's cards for one purchase by points earned and what those points are worth. */
     @PostMapping("/best-card")
@@ -47,6 +48,12 @@ public class RewardsController {
                                                @RequestBody IssueDateRequest req) {
         cardMilestones.setIssueDate(user.getId(), cardId, req.issueDate());
         return cardMilestones.milestones(user.getId(), cardId, null, null);
+    }
+
+    /** Every stored term of one card in six buckets, with source, verified date and status, plus its changelog. */
+    @GetMapping("/cards/{cardId}/catalog")
+    public CardCatalogResponse catalog(@AuthenticationPrincipal User user, @PathVariable Long cardId) {
+        return cardCatalog.catalog(user.getId(), cardId);
     }
 
     @GetMapping("/programs")

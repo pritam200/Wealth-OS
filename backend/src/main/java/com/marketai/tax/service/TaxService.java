@@ -1,6 +1,8 @@
 package com.marketai.tax.service;
 
+import com.marketai.fundtax.FundTaxRules;
 import com.marketai.income.entity.IncomeSource;
+import com.marketai.ports.FundTerms;
 import com.marketai.income.repository.IncomeRepository;
 import com.marketai.portfolio.service.PortfolioService;
 import com.marketai.redemption.entity.MfRedemption;
@@ -9,6 +11,7 @@ import com.marketai.tax.dto.CapitalGainsExportRow;
 import com.marketai.tax.dto.TaxResponse;
 import com.marketai.tax.lot.CapitalGainsRates;
 import com.marketai.tax.lot.FyExemptionLedger;
+import com.marketai.tax.lot.IncomeTaxSurcharge;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -37,7 +40,19 @@ public class TaxService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.tax.lot.LotConsumptionRepository lotConsumptionRepo;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private FundTerms fundTerms;
+
     public TaxResponse summary(Long userId, Integer fyStartYearArg) {
+        return summary(userId, fyStartYearArg, null, null);
+    }
+
+    /**
+     * @param totalIncomeArg the user's total income for the year, if they entered it; otherwise
+     *                       the surcharge band is judged from income recorded here
+     */
+    public TaxResponse summary(Long userId, Integer fyStartYearArg, BigDecimal totalIncomeArg,
+                               IncomeTaxSurcharge.Regime regime) {
         LocalDate today = LocalDate.now();
         int fyStart = fyStartYearArg != null ? fyStartYearArg
             : (today.getMonthValue() >= 4 ? today.getYear() : today.getYear() - 1);
@@ -58,29 +73,32 @@ public class TaxService {
                 && !r.getRedemptionDate().isBefore(from) && !r.getRedemptionDate().isAfter(to)
                 && r.getCapitalGain() != null)
             .toList();
-        BigDecimal mfLt = BigDecimal.ZERO;
-        BigDecimal mfSt = BigDecimal.ZERO;
+        // Each redemption is taxed by its fund's type: equity-oriented funds like shares; specified
+        // and other funds at the slab (short-term) or 12.5% with no exemption (long-term). A fund
+        // whose type is not known is priced both ways, which widens the range.
+        BigDecimal mfSt = BigDecimal.ZERO, mfLt = BigDecimal.ZERO;
+        BigDecimal mfSlab = BigDecimal.ZERO, mfLtNoExemption = BigDecimal.ZERO;
+        BigDecimal unknownSt = BigDecimal.ZERO, unknownLt = BigDecimal.ZERO;
+        List<String> unknownFunds = new ArrayList<>();
         for (MfRedemption r : mfInYear) {
-            // FIFO-booked rows carry the ST/LT split explicitly (including MIXED). Older rows
-            // only have gainType + capitalGain — treat non-LTCG as short-term.
-            if (r.getShortTermGain() != null || r.getLongTermGain() != null) {
-                mfSt = mfSt.add(r.getShortTermGain() != null ? r.getShortTermGain() : BigDecimal.ZERO);
-                mfLt = mfLt.add(r.getLongTermGain() != null ? r.getLongTermGain() : BigDecimal.ZERO);
-            } else if ("LTCG".equals(r.getGainType())) {
-                mfLt = mfLt.add(r.getCapitalGain());
-            } else {
-                mfSt = mfSt.add(r.getCapitalGain());
+            MfSplit m = mfSplit(userId, r);
+            switch (m.treatment()) {
+                case EQUITY_ORIENTED -> { mfSt = mfSt.add(m.st()); mfLt = mfLt.add(m.lt()); }
+                case SPECIFIED, OTHER -> { mfSlab = mfSlab.add(m.st()); mfLtNoExemption = mfLtNoExemption.add(m.lt()); }
+                default -> {
+                    unknownSt = unknownSt.add(m.st()); unknownLt = unknownLt.add(m.lt());
+                    String name = r.getFundName() != null ? r.getFundName() : r.getSymbol();
+                    if (name != null && !unknownFunds.contains(name)) unknownFunds.add(name);
+                }
             }
         }
         PortfolioService.RealisedEquity equity = portfolioService.realisedEquity(userId, from, to);
 
-        // Set-off, as the Act applies it within a year: a short-term loss reduces long-term
-        // gains too; a long-term loss reduces only long-term gains (the rest carries forward).
-        BigDecimal st = equity.shortTerm().add(mfSt);
-        BigDecimal lt = equity.longTerm().add(mfLt);
-        if (st.signum() < 0) { lt = lt.add(st); st = BigDecimal.ZERO; }
-        if (lt.signum() < 0) lt = BigDecimal.ZERO;
-        BigDecimal cg = st.add(lt);
+        SetOff g = setOff(equity.shortTerm().add(mfSt), mfSlab, equity.longTerm().add(mfLt), mfLtNoExemption);
+        BigDecimal uSt = unknownSt.max(BigDecimal.ZERO), uLt = unknownLt.max(BigDecimal.ZERO);
+        BigDecimal st = g.shortTerm20().add(g.shortTermSlab());
+        BigDecimal lt = g.longTerm112A().add(g.longTerm112());
+        BigDecimal cg = st.add(lt).add(uSt).add(uLt);
 
         BigDecimal legacyCg = bySource.getOrDefault(IncomeSource.CAPITAL_GAIN.getLabel(), BigDecimal.ZERO);
         BigDecimal div = bySource.getOrDefault("Dividend", BigDecimal.ZERO);
@@ -89,22 +107,61 @@ public class TaxService {
 
         BigDecimal totalInv = cg.add(div).add(intr);
 
-        // Capital-gains tax is exact given the lots: short-term at the STCG rate, long-term at
-        // the LTCG rate above the yearly exemption, then the 4% cess — the same path
-        // DisposalCalculator / RedemptionService use. Only dividends and interest are a range,
-        // because they are taxed at the user's slab. Surcharge is not applied (needs total income).
-        BigDecimal cgTaxBase = st.multiply(CapitalGainsRates.STCG_RATE)
-            .add(lt.subtract(CapitalGainsRates.LTCG_EXEMPTION).max(BigDecimal.ZERO).multiply(CapitalGainsRates.LTCG_RATE));
-        BigDecimal cgTax = CapitalGainsRates.withCess(cgTaxBase);
-        BigDecimal low  = cgTax.add(div.add(intr).multiply(new BigDecimal("0.10")));
-        BigDecimal high = cgTax.add(div.add(intr).multiply(new BigDecimal("0.30")));
+        // Surcharge depends on total income. Entered by the user when known; otherwise only what
+        // is recorded here, which can miss rent or business income and so understate the band.
+        boolean entered = totalIncomeArg != null && totalIncomeArg.signum() > 0;
+        BigDecimal totalIncome = entered ? totalIncomeArg : sal.add(totalInv);
+        BigDecimal special = div.add(g.shortTerm20()).add(lt).add(uSt).add(uLt);
+        BigDecimal exclSpecial = totalIncome.subtract(special).max(BigDecimal.ZERO);
+        IncomeTaxSurcharge.Regime reg = regime != null ? regime : IncomeTaxSurcharge.Regime.NEW;
+        IncomeTaxSurcharge.Rates rates = IncomeTaxSurcharge.rates(totalIncome, exclSpecial, reg);
+        BigDecimal one = BigDecimal.ONE;
+
+        // Capital gains at special rates are exact given the lots: 20% short-term, 12.5% long-term
+        // (above the yearly exemption for equity), the surcharge (capped at 15% on these gains),
+        // then the 4% cess. Slab-taxed income (dividends, interest, short-term gains of specified
+        // and other funds) is a range — unless other income alone already reaches the 30% slab.
+        BigDecimal cgTaxBase = g.shortTerm20().multiply(CapitalGainsRates.STCG_RATE)
+            .add(g.longTerm112A().subtract(CapitalGainsRates.LTCG_EXEMPTION).max(BigDecimal.ZERO).multiply(CapitalGainsRates.LTCG_RATE))
+            .add(g.longTerm112().multiply(CapitalGainsRates.LTCG_RATE));
+        BigDecimal cgTax = CapitalGainsRates.withCess(cgTaxBase.multiply(one.add(rates.specialIncome())));
+        BigDecimal otherIncome = totalIncome.subtract(totalInv).max(BigDecimal.ZERO);
+        boolean topSlab = otherIncome.compareTo(IncomeTaxSurcharge.topSlabThreshold(reg, fyStart)) > 0;
+        BigDecimal thirty = new BigDecimal("0.30");
+        BigDecimal lowSlab = topSlab ? thirty : new BigDecimal("0.10");
+        BigDecimal slabIncome = intr.add(g.shortTermSlab());
+        BigDecimal unknownLow = CapitalGainsRates.withCess(uSt.multiply(CapitalGainsRates.STCG_RATE)
+            .add(uLt.multiply(CapitalGainsRates.LTCG_RATE)).multiply(one.add(rates.specialIncome())));
+        BigDecimal unknownHigh = CapitalGainsRates.withCess(uSt.add(uLt).multiply(thirty).multiply(one.add(rates.general())));
+        BigDecimal low  = cgTax.add(unknownLow).add(slabTax(div, slabIncome, lowSlab, rates));
+        BigDecimal high = cgTax.add(unknownHigh).add(slabTax(div, slabIncome, thirty, rates));
 
         List<String> notes = new ArrayList<>();
         notes.add(String.format("Realised capital gains: short-term ₹%s taxed at %s%%, long-term ₹%s taxed at %s%% above the ₹1.25L exemption, "
-            + "plus 4%% health-and-education cess. Equity and MF sales are matched to purchases first-in-first-out; "
-            + "losses are set off as the Act allows. Surcharge is not included (needs total-income context).",
-            strip(st), CapitalGainsRates.STCG_RATE.movePointRight(2).stripTrailingZeros().toPlainString(),
-            strip(lt), CapitalGainsRates.LTCG_RATE.movePointRight(2).stripTrailingZeros().toPlainString()));
+            + "plus any surcharge and 4%% health-and-education cess. Equity and MF sales are matched to purchases first-in-first-out; "
+            + "losses are set off as the Act allows.",
+            strip(g.shortTerm20()), CapitalGainsRates.STCG_RATE.movePointRight(2).stripTrailingZeros().toPlainString(),
+            strip(g.longTerm112A()), CapitalGainsRates.LTCG_RATE.movePointRight(2).stripTrailingZeros().toPlainString()));
+        if (g.shortTermSlab().signum() > 0 || g.longTerm112().signum() > 0) {
+            notes.add("Debt, gold, overseas and other non-equity funds: short-term gains of ₹" + strip(g.shortTermSlab())
+                + " are taxed at your slab (units of a specified debt fund bought from April 2023 are always short-term), "
+                + "and long-term gains of ₹" + strip(g.longTerm112()) + " at 12.5% with no exemption.");
+        }
+        if (uSt.add(uLt).signum() > 0) {
+            notes.add("₹" + strip(uSt.add(uLt)) + " of gains are from funds whose tax type is not known (" + String.join(", ", unknownFunds)
+                + "). The low end taxes them as equity funds and the high end at the 30% slab; set each fund's tax type to narrow this.");
+        }
+        if (unknownSt.signum() < 0 || unknownLt.signum() < 0) {
+            notes.add("Losses on funds whose tax type is not known are not set off until the type is set.");
+        }
+        if (g.carriedForward().signum() > 0) {
+            notes.add("₹" + strip(g.carriedForward()) + " of capital losses are left after set-off and can be carried forward for eight years if the return is filed on time.");
+        }
+        notes.add(surchargeNote(entered, totalIncome, rates, reg));
+        if (topSlab) {
+            notes.add("Your other income is above ₹" + strip(IncomeTaxSurcharge.topSlabThreshold(reg, fyStart))
+                + ", so dividends and interest are taxed at 30% in the " + reg.name().toLowerCase() + " regime.");
+        }
         if (equity.unmatchedUnits().signum() > 0) {
             notes.add("Some recorded sales have no matching purchase in the history (" + strip(equity.unmatchedUnits())
                 + " units), so their gain is not included. Add the missing purchase for a complete figure.");
@@ -128,9 +185,131 @@ public class TaxService {
             .estimatedTaxLow(low.setScale(0, RoundingMode.HALF_UP))
             .estimatedTaxHigh(high.setScale(0, RoundingMode.HALF_UP))
             .tdsDeducted(tds)
+            .capitalGainsTax(cgTax)
+            .slabTaxedGains(g.shortTermSlab())
+            .longTermGainsWithoutExemption(g.longTerm112())
+            .unknownTreatmentGains(uSt.add(uLt))
+            .taxRegime(reg.name())
+            .totalIncomeUsed(totalIncome.setScale(0, RoundingMode.HALF_UP))
+            .totalIncomeBasis(entered ? "ENTERED" : "RECORDED")
+            .slabRateLow(lowSlab).slabRateHigh(thirty)
+            .surchargeRate(rates.general())
+            .specialIncomeSurchargeRate(rates.specialIncome())
             .notes(notes)
             .build();
     }
+
+    /**
+     * Gains after set-off within the year, by how they are taxed.
+     *
+     * @param shortTerm20   equity short-term (20%)
+     * @param shortTermSlab non-equity fund short-term (slab)
+     * @param longTerm112A  equity long-term (12.5% above the exemption)
+     * @param longTerm112   non-equity fund long-term (12.5%, no exemption)
+     */
+    record SetOff(BigDecimal shortTerm20, BigDecimal shortTermSlab, BigDecimal longTerm112A,
+                  BigDecimal longTerm112, BigDecimal carriedForward) {}
+
+    /**
+     * A short-term loss may reduce any capital gain; a long-term loss only long-term gains. Losses
+     * go first against the gains taxed hardest (slab, then 20%, then 12.5% without exemption), and
+     * last against equity long-term gains, whose first ₹1.25L is exempt anyway.
+     */
+    static SetOff setOff(BigDecimal st20, BigDecimal stSlab, BigDecimal lt112A, BigDecimal lt112) {
+        BigDecimal z = BigDecimal.ZERO;
+        BigDecimal stLoss = st20.min(z).negate().add(stSlab.min(z).negate());
+        BigDecimal ltLoss = lt112A.min(z).negate().add(lt112.min(z).negate());
+        BigDecimal[] g = {stSlab.max(z), st20.max(z), lt112.max(z), lt112A.max(z)};
+        for (int i = 0; i < 4 && stLoss.signum() > 0; i++) {
+            BigDecimal used = g[i].min(stLoss); g[i] = g[i].subtract(used); stLoss = stLoss.subtract(used);
+        }
+        for (int i = 2; i < 4 && ltLoss.signum() > 0; i++) {
+            BigDecimal used = g[i].min(ltLoss); g[i] = g[i].subtract(used); ltLoss = ltLoss.subtract(used);
+        }
+        return new SetOff(g[1], g[0], g[3], g[2], stLoss.add(ltLoss));
+    }
+
+    private record MfSplit(FundTaxRules.Treatment treatment, BigDecimal st, BigDecimal lt) {}
+
+    /**
+     * A redemption's gains by how they are taxed. Rows booked without a known fund type had their
+     * short/long split made with the equity 12-month rule; if the type is known now, an equity fund
+     * keeps that split and any other fund is re-split from its recorded lots. Without lots with
+     * dates, the row stays UNKNOWN.
+     */
+    private MfSplit mfSplit(Long userId, MfRedemption r) {
+        BigDecimal st, lt;
+        // FIFO-booked rows carry the ST/LT split explicitly (including MIXED). Older rows
+        // only have gainType + capitalGain — treat non-LTCG as short-term.
+        if (r.getShortTermGain() != null || r.getLongTermGain() != null) {
+            st = r.getShortTermGain() != null ? r.getShortTermGain() : BigDecimal.ZERO;
+            lt = r.getLongTermGain() != null ? r.getLongTermGain() : BigDecimal.ZERO;
+        } else if ("LTCG".equals(r.getGainType())) {
+            st = BigDecimal.ZERO; lt = r.getCapitalGain();
+        } else {
+            st = r.getCapitalGain(); lt = BigDecimal.ZERO;
+        }
+        FundTaxRules.Treatment stored = FundTaxRules.parse(r.getTaxTreatment());
+        if (stored != null && stored != FundTaxRules.Treatment.UNKNOWN) return new MfSplit(stored, st, lt);
+        MfSplit unknown = new MfSplit(FundTaxRules.Treatment.UNKNOWN, st, lt);
+        if (fundTerms == null) return unknown;
+        try {
+            FundTerms.Terms terms = fundTerms.terms(userId, null, r.getIsin());
+            FundTaxRules.Treatment now = FundTaxRules.classify(terms.amfiCategory(), terms.taxTreatment(), r.getRedemptionDate()).treatment();
+            if (now == FundTaxRules.Treatment.EQUITY_ORIENTED) return new MfSplit(now, st, lt);
+            if (now == FundTaxRules.Treatment.UNKNOWN) return unknown;
+            List<com.marketai.tax.lot.LotConsumption> lots = lotsOf(r);
+            if (lots.isEmpty() || lots.stream().anyMatch(c -> c.isAcquisitionDateUnknown() || c.getAcquiredOn() == null)) return unknown;
+            boolean listed = FundTaxRules.listed(terms.amfiCategory());
+            BigDecimal reSt = BigDecimal.ZERO, reLt = BigDecimal.ZERO;
+            for (var c : lots) {
+                FundTaxRules.LotRule rule = FundTaxRules.lotRule(now, listed, c.getAcquiredOn(), c.getSoldOn());
+                BigDecimal gain = c.getGain() != null ? c.getGain() : BigDecimal.ZERO;
+                if (rule != null && rule.longTerm()) reLt = reLt.add(gain); else reSt = reSt.add(gain);
+            }
+            return new MfSplit(now, reSt, reLt);
+        } catch (Exception e) {
+            return unknown;
+        }
+    }
+
+    private List<com.marketai.tax.lot.LotConsumption> lotsOf(MfRedemption r) {
+        if (lotConsumptionRepo == null) return List.of();
+        List<com.marketai.tax.lot.LotConsumption> lots = List.of();
+        if (r.getId() != null) lots = lotConsumptionRepo.findByRedemptionIdOrderByIdAsc(r.getId());
+        if (lots.isEmpty() && r.getSaleTransactionId() != null) {
+            lots = lotConsumptionRepo.findBySaleTransactionIdOrderByIdAsc(r.getSaleTransactionId());
+        }
+        return lots;
+    }
+
+    /** Dividends and slab-taxed income at a slab rate, each with its own surcharge, plus the 4% cess. */
+    private static BigDecimal slabTax(BigDecimal div, BigDecimal slabIncome, BigDecimal slab, IncomeTaxSurcharge.Rates rates) {
+        BigDecimal onDiv = div.multiply(slab).multiply(BigDecimal.ONE.add(rates.specialIncome()));
+        BigDecimal onInt = slabIncome.multiply(slab).multiply(BigDecimal.ONE.add(rates.general()));
+        BigDecimal base = onDiv.add(onInt);
+        return base.signum() <= 0 ? BigDecimal.ZERO : base.multiply(BigDecimal.ONE.add(CapitalGainsRates.CESS_RATE));
+    }
+
+    private String surchargeNote(boolean entered, BigDecimal totalIncome, IncomeTaxSurcharge.Rates rates,
+                                 IncomeTaxSurcharge.Regime reg) {
+        String basis = entered
+            ? "the total income you entered (₹" + strip(totalIncome.setScale(0, RoundingMode.HALF_UP)) + ")"
+            : "income recorded here (₹" + strip(totalIncome.setScale(0, RoundingMode.HALF_UP))
+                + ": salary, dividends, interest and realised gains). Income not recorded here, such as rent or "
+                + "business income, would raise it; enter your total income for the right band";
+        if (rates.general().signum() == 0) {
+            return "No surcharge: it starts above ₹50 lakh of total income, and this uses " + basis + ".";
+        }
+        String s = "Surcharge of " + pct(rates.general()) + "% on slab tax";
+        if (rates.specialIncome().compareTo(rates.general()) != 0) {
+            s += " and " + pct(rates.specialIncome()) + "% on tax on dividends and capital gains (capped at 15%)";
+        }
+        return s + ", " + reg.name().toLowerCase() + " regime, from " + basis
+            + ". Marginal relief near a band threshold is not computed, so the figure can be slightly high there.";
+    }
+
+    private static String pct(BigDecimal rate) { return rate.movePointRight(2).stripTrailingZeros().toPlainString(); }
 
     private String strip(BigDecimal v) { return v == null ? "0" : v.stripTrailingZeros().toPlainString(); }
 
@@ -172,21 +351,23 @@ public class TaxService {
         }
 
         for (MfRedemption r : redemptions) {
-            List<com.marketai.tax.lot.LotConsumption> lots = List.of();
-            if (lotConsumptionRepo != null) {
-                if (r.getId() != null) lots = lotConsumptionRepo.findByRedemptionIdOrderByIdAsc(r.getId());
-                if (lots.isEmpty() && r.getSaleTransactionId() != null) {
-                    lots = lotConsumptionRepo.findBySaleTransactionIdOrderByIdAsc(r.getSaleTransactionId());
-                }
-            }
+            List<com.marketai.tax.lot.LotConsumption> lots = lotsOf(r);
+            FundTaxRules.Treatment treatment = mfSplit(userId, r).treatment();
+            boolean equityFund = treatment == FundTaxRules.Treatment.EQUITY_ORIENTED || treatment == FundTaxRules.Treatment.UNKNOWN;
+            boolean listed = !equityFund && fundTerms != null && FundTaxRules.listed(fundTerms.terms(userId, null, r.getIsin()).amfiCategory());
             if (!lots.isEmpty()) {
                 for (var c : lots) {
+                    boolean longTerm = c.isLongTerm();
+                    if (!equityFund && !c.isAcquisitionDateUnknown()) {
+                        FundTaxRules.LotRule rule = FundTaxRules.lotRule(treatment, listed, c.getAcquiredOn(), c.getSoldOn());
+                        if (rule != null) longTerm = rule.longTerm();
+                    }
                     pending.add(new Pending(c.getSoldOn(), new CapitalGainsExportRow(
                         r.getSymbol(), r.getFundName(), r.getIsin(),
                         c.isAcquisitionDateUnknown() ? null : c.getAcquiredOn(),
                         c.getSoldOn(), c.getUnitsConsumed(), c.getCostBasis(), c.getSaleProceeds(),
-                        c.isLongTerm() ? "LTCG" : "STCG", c.getGain(), BigDecimal.ZERO),
-                        c.isLongTerm(), c.getGain()));
+                        longTerm ? "LTCG" : "STCG", c.getGain(), BigDecimal.ZERO),
+                        longTerm && equityFund, c.getGain()));
                 }
                 continue;
             }
@@ -218,7 +399,7 @@ public class TaxService {
                         stQty, stCost, stProc, "STCG", st, BigDecimal.ZERO), false, st));
                     pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
                         r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
-                        ltQty, ltCost, ltProc, "LTCG", lt, BigDecimal.ZERO), true, lt));
+                        ltQty, ltCost, ltProc, "LTCG", lt, BigDecimal.ZERO), equityFund, lt));
                 } else if (hasSt) {
                     pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
                         r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
@@ -228,7 +409,7 @@ public class TaxService {
                     pending.add(new Pending(r.getRedemptionDate(), new CapitalGainsExportRow(
                         r.getSymbol(), r.getFundName(), r.getIsin(), acquiredOn, r.getRedemptionDate(),
                         r.getUnitsRedeemed(), r.getInvestedValueAtRedemption(), r.getRedeemedAmount(),
-                        "LTCG", lt, BigDecimal.ZERO), true, lt));
+                        "LTCG", lt, BigDecimal.ZERO), equityFund, lt));
                 }
             } else {
                 BigDecimal gain = r.getCapitalGain() == null ? BigDecimal.ZERO : r.getCapitalGain();
@@ -236,7 +417,7 @@ public class TaxService {
                     r.getSymbol(), r.getFundName(), r.getIsin(),
                     acquiredOn, r.getRedemptionDate(),
                     r.getUnitsRedeemed(), r.getInvestedValueAtRedemption(), r.getRedeemedAmount(),
-                    r.getGainType(), gain, BigDecimal.ZERO), "LTCG".equals(r.getGainType()), gain));
+                    r.getGainType(), gain, BigDecimal.ZERO), "LTCG".equals(r.getGainType()) && equityFund, gain));
             }
         }
 

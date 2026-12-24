@@ -135,20 +135,21 @@ export function CashFlowForecastPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between flex-wrap gap-3">
-        <PageHeader art="forecast" Icon={Calendar} title="Cash Flow Forecast" subtitle="Day-by-day projected balance from your income, expenses, SIPs and deposit maturities." />
-        <div className="flex items-center gap-2">
-          {HORIZONS.map(h => (
-            <button key={h} onClick={() => setHorizon(h)}
-              className={h === horizon ? 'btn-primary text-xs py-1.5 px-3' : 'btn-secondary text-xs py-1.5 px-3'}>
-              {h}d
+      <PageHeader art="forecast" Icon={Calendar} title="Cash Flow Forecast" subtitle="Day-by-day projected balance from your income, expenses, SIPs and deposit maturities."
+        actions={(
+          <>
+            <div className="segmented" role="group" aria-label="Forecast horizon">
+              {HORIZONS.map(h => (
+                <button key={h} type="button" onClick={() => setHorizon(h)} aria-pressed={h === horizon} className="segmented-item">
+                  {h}d
+                </button>
+              ))}
+            </div>
+            <button onClick={() => load(horizon)} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading}>
+              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
             </button>
-          ))}
-          <button onClick={() => load(horizon)} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading}>
-            <RefreshCw size={16} className={loading ? 'animate-spin' : ''} /> Refresh
-          </button>
-        </div>
-      </div>
+          </>
+        )} />
 
       {loading && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

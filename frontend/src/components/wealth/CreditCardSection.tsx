@@ -2,17 +2,18 @@ import { useState, useEffect, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CreditCard as CardIcon, Plus, Trash2, Sparkles, Gift,
-  TrendingUp, Wand2, ChevronDown, ChevronUp, Search, AlertTriangle, Ban, Pencil, X, Star, Dot,
+  TrendingUp, ChevronDown, ChevronUp, Search, AlertTriangle, Pencil, X, Star, Dot,
 } from 'lucide-react';
 import { CardFace } from './CardFace';
 import { cardApi } from '../../api/card';
-import type { CardResponse, CatalogEntry, RecommendResult, PointsTip, CardStatement } from '../../api/card';
+import type { CardResponse, CatalogEntry, PointsTip, CardStatement } from '../../api/card';
 import { useMaskedText } from '../../hooks/useMasked';
 import { BestCardToGet } from './BestCardToGet';
 import { CardChargesPanel } from './CardChargesPanel';
 import { DetectedCardsPrompt } from './DetectedCardsPrompt';
 import { CardStatementsSection } from './CardStatementsSection';
 import { ModalShell } from '../shared/Dialog';
+import { EmptyState } from '../shared/EmptyState';
 import { useConfirm } from '../../components/shared/useConfirm';
 
 const fmtINR = (n: number) =>
@@ -50,13 +51,26 @@ const ISSUERS = [
   'Slice', 'CRED', 'PNB', 'Bank of Baroda', 'Citi', 'Other',
 ];
 
-export function CreditCardSection({ showAdvisor = true }: { showAdvisor?: boolean } = {}) {
+/**
+ * `cards`: saved cards and cards seen in email · `statements`: bank charges and statement tallies ·
+ * `rewards`: how to redeem each card's points · `explore`: which card to get next and the benefits guide.
+ */
+export type CardSectionPart = 'cards' | 'statements' | 'rewards' | 'explore';
+const ALL_PARTS: readonly CardSectionPart[] = ['cards', 'statements', 'rewards', 'explore'];
+
+export function CreditCardSection({ parts = ALL_PARTS, startAdding = false, onCardsChanged }: {
+  parts?: readonly CardSectionPart[];
+  /** Open the add-card form on first render. */
+  startAdding?: boolean;
+  onCardsChanged?: () => void;
+} = {}) {
   const [cards, setCards]     = useState<CardResponse[]>([]);
   const [detectedKey, setDetectedKey] = useState(0);
   const [catalog, setCatalog] = useState<CatalogEntry[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [tips, setTips]       = useState<PointsTip[]>([]);
-  const [showAdd, setShowAdd] = useState(false);
+  const [showAdd, setShowAdd] = useState(startAdding);
+  const has = (p: CardSectionPart) => parts.includes(p);
   const [catalogFailed, setCatalogFailed] = useState(false);
 
   const load = useCallback(async () => {
@@ -69,63 +83,72 @@ export function CreditCardSection({ showAdvisor = true }: { showAdvisor?: boolea
     setCards(c.data); setCatalog(cat.data); setCategories(cats.data); setTips(t.data);
   }, []);
   useEffect(() => { load(); }, [load]);
+  const changed = useCallback(async () => { await load(); onCardsChanged?.(); }, [load, onCardsChanged]);
+  const addFromCatalog = async (name: string) => { await cardApi.add({ catalogName: name }); changed(); };
 
   return (
     <div className="space-y-4">
-      {showAdvisor && <SpendAdvisor categories={categories} hasCards={cards.length > 0} />}
+      {has('cards') && (
+        <>
+          <DetectedCardsPrompt key={detectedKey} cards={cards} onChanged={changed} />
 
-      {/* ── Cards seen in email but not saved yet ── */}
-      <DetectedCardsPrompt key={detectedKey} cards={cards} onChanged={load} />
+          <div className="card">
+            <div className="row-split mb-4">
+              <div className="flex items-center gap-2.5">
+                <span className="icon-badge icon-badge-brand" aria-hidden><CardIcon size={16} /></span>
+                <div>
+                  <h3 className="font-semibold text-ink text-sm flex items-center gap-1.5">
+                    My cards
+                    {cards.length > 0 && <span className="badge-brand num">{cards.length}</span>}
+                  </h3>
+                  <p className="text-2xs text-gray-500">Tap the points on a card to update them; the pencil edits limits, fees and dates.</p>
+                </div>
+              </div>
+              <button onClick={() => setShowAdd(s => !s)} className="btn-primary btn-sm flex items-center gap-1">
+                <Plus size={16} /> Add card
+              </button>
+            </div>
 
-      {/* ── My Cards ── */}
-      <div className="card">
-        <div className="row-split mb-4">
-          <div className="flex items-center gap-2">
-            <CardIcon size={16} className="text-brand" />
-            <h3 className="font-semibold text-ink text-sm">My Cards</h3>
-            {cards.length > 0 && <span className="text-2xs bg-brand/20 text-brand px-1.5 py-0.5 rounded-full">{cards.length}</span>}
+            {showAdd && (
+              <AddCardForm catalog={catalog} categories={categories}
+                onDone={() => { setShowAdd(false); changed(); }} onCancel={() => setShowAdd(false)} />
+            )}
+
+            {!cards.length
+              ? (
+                <EmptyState illustration="cards" title="No cards yet"
+                  description="Add a card to track its points, bills and fees, or browse popular cards under Explore." />
+              )
+              : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+                  {cards.map(c => <CardTile key={c.id} card={c} categories={categories} onDelete={async () => { await cardApi.delete(c.id); changed(); }} onPoints={changed} />)}
+                </div>
+              )}
           </div>
-          <button onClick={() => setShowAdd(s => !s)} className="btn-ghost text-xs flex items-center gap-1">
-            <Plus size={16} /> Add Card
-          </button>
-        </div>
+        </>
+      )}
 
-        {showAdd && (
-          <AddCardForm catalog={catalog} categories={categories}
-            onDone={() => { setShowAdd(false); load(); }} onCancel={() => setShowAdd(false)} />
-        )}
+      {has('statements') && (
+        <>
+          <CardStatementsSection cards={cards} refreshKey={cards.length} onFetched={() => { setDetectedKey(k => k + 1); changed(); }} />
+          <CardChargesPanel refreshKey={cards.length} />
+        </>
+      )}
 
-        {!cards.length
-          ? <p className="text-gray-600 text-xs text-center py-6">No cards yet. Add one to track reward points and card bills — or browse benefits of popular cards below.</p>
-          : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {cards.map(c => <CardTile key={c.id} card={c} categories={categories} onDelete={async () => { await cardApi.delete(c.id); load(); }} onPoints={load} />)}
+      {has('rewards') && <RewardsPanel tips={tips} cards={cards} />}
+
+      {has('explore') && (
+        <>
+          <BestCardToGet catalog={catalog} onAdd={addFromCatalog} />
+          {catalogFailed && (
+            <div className="card row-split">
+              <p className="text-xs text-gray-500">The card list could not be loaded.</p>
+              <button onClick={load} className="btn-ghost text-xs">Retry</button>
             </div>
           )}
-      </div>
-
-      {/* ── Bank charges and unusual activity from every statement read ── */}
-      <CardChargesPanel refreshKey={cards.length} />
-
-      {/* ── Every statement's transactions, tallied against expenses ── */}
-      <CardStatementsSection cards={cards} refreshKey={cards.length} onFetched={() => { setDetectedKey(k => k + 1); load(); }} />
-
-      {/* ── Rewards & Points (always visible) ── */}
-      <RewardsPanel tips={tips} cards={cards} />
-
-      {/* ── Which card to get next, from the user's own spend ── */}
-      <BestCardToGet catalog={catalog} onAdd={async (name) => { await cardApi.add({ catalogName: name }); load(); }} />
-
-      {/* ── Card Benefits Explorer (always visible) ── */}
-      {catalogFailed && (
-        <div className="card row-split">
-          <p className="text-xs text-gray-500">The card list could not be loaded.</p>
-          <button onClick={load} className="btn-ghost text-xs">Retry</button>
-        </div>
+          <CardBenefitsExplorer catalog={catalog} ownedNames={cards.map(c => c.name)} onAdd={addFromCatalog} />
+        </>
       )}
-      <CardBenefitsExplorer catalog={catalog}
-        ownedNames={cards.map(c => c.name)}
-        onAdd={async (name) => { await cardApi.add({ catalogName: name }); load(); }} />
     </div>
   );
 }
@@ -141,7 +164,7 @@ function redemptionOptions(card: CardResponse): RedemptionOption[] {
   const benefits = (card.benefits || '').toLowerCase();
   const transfers = /transfer|miles/.test(benefits);
   const travelPortal = /smartbuy|travel edge|travel portal/.test(benefits);
-  const cashback = card.pointValue >= 0.9 || /cashback auto|auto-credit|auto credit/.test(benefits);
+  const cashback = (card.pointValue ?? 0) >= 0.9 || /cashback auto|auto-credit|auto credit/.test(benefits);
   const portal = `${card.issuer} NetBanking or the ${card.issuer} card app → Credit card → Rewards / Redeem`;
 
   if (cashback) {
@@ -205,7 +228,7 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
                       <span className={i === 0 ? 'text-bull' : o.avoid ? 'text-bear' : 'text-gray-600'}>{i === 0 ? <Star size={16} aria-hidden /> : o.avoid ? <X size={16} aria-hidden /> : <Dot size={16} aria-hidden />}</span>
                       <span className="text-gray-400">
                         <span className={`font-medium ${i === 0 ? 'text-bull' : 'text-gray-300'}`}>{o.label}</span>
-                        {c.pointsBalance > 0 && <span className="font-mono"> · ≈ {maskText(fmtINR(c.pointsCashValue * o.multiple))}</span>}
+                        {c.pointsBalance > 0 && c.pointsCashValue != null && <span className="font-mono"> · ≈ {maskText(fmtINR(c.pointsCashValue * o.multiple))}</span>}
                         {' — '}{o.note}
                         {!o.avoid && (
                           <details className="mt-0.5">
@@ -232,8 +255,8 @@ function RewardsPanel({ tips, cards }: { tips: PointsTip[]; cards: CardResponse[
                 <span className="text-2xs text-gray-500">{t.pointsBalance.toLocaleString('en-IN')} pts</span>
               </div>
               <div className="flex items-center gap-4 mb-1.5">
-                <div><span className="text-2xs text-gray-600">Cashback: </span><span className="text-xs font-mono text-gray-300">{maskText(fmtINR(t.cashValue))}</span></div>
-                <div><span className="text-2xs text-gray-600">Best (transfer): </span><span className="text-xs font-mono text-bull">{maskText(fmtINR(t.bestValue))}</span></div>
+                <div><span className="text-2xs text-gray-600">Cashback: </span><span className="text-xs font-mono text-gray-300">{t.cashValue != null ? maskText(fmtINR(t.cashValue)) : 'not set'}</span></div>
+                {t.bestValue != null && <div><span className="text-2xs text-gray-600">Best (transfer): </span><span className="text-xs font-mono text-bull">{maskText(fmtINR(t.bestValue))}</span></div>}
               </div>
               <p className="text-2xs text-gray-400 flex gap-1.5"><Sparkles size={16} className="text-neutral shrink-0 mt-0.5" />{t.recommendation}</p>
             </div>
@@ -362,173 +385,6 @@ function CardBenefitsExplorer({ catalog, ownedNames, onAdd }:
   );
 }
 
-/* ── Smart Spend Advisor ── */
-function SpendAdvisor({ categories, hasCards }: { categories: string[]; hasCards: boolean }) {
-  const maskText = useMaskedText();
-  const [category, setCategory] = useState('Online Shopping');
-  const [merchant, setMerchant] = useState('');
-  const [amount, setAmount]     = useState('');
-  const [results, setResults]   = useState<RecommendResult[]>([]);
-  const [loading, setLoading]   = useState(false);
-
-  useEffect(() => {
-    setCategory(prev => (categories.length && !categories.includes(prev) ? categories[0] : prev));
-  }, [categories]);
-
-  const run = async () => {
-    if (!amount) return;
-    setLoading(true);
-    try {
-      const { data } = await cardApi.recommend(category, Number(amount), merchant || undefined);
-      setResults(data);
-    } catch {} finally { setLoading(false); }
-  };
-
-  const RANK_COLORS = ['text-neutral', 'text-gray-300', 'text-neutral'];
-  const RANK_BG     = ['bg-neutral/15 border-neutral/30', 'bg-gray-400/10 border-gray-400/20', 'bg-neutral/10 border-neutral/20'];
-
-  return (
-    <div className="card bg-gradient-to-br from-brand/5 to-transparent border border-brand/20">
-      <div className="flex items-center gap-2 mb-3">
-        <Wand2 size={16} className="text-brand" />
-        <h3 className="font-semibold text-ink text-sm">Which card should I use?</h3>
-      </div>
-      {!hasCards ? (
-        <p className="text-gray-500 text-xs">Add your cards below, then type a purchase here to see which card earns the most.</p>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-2 mb-3">
-            <div className="flex-1 min-w-[140px]">
-              <label className="stat-label block mb-1 text-2xs">Spending on</label>
-              <select value={category} onChange={e => setCategory(e.target.value)} className="input-field text-xs">
-                {categories.map(c => <option key={c}>{c}</option>)}
-              </select>
-            </div>
-            <div className="flex-1 min-w-[140px]">
-              <label className="stat-label block mb-1 text-2xs">Merchant / Store</label>
-              <input value={merchant} onChange={e => setMerchant(e.target.value)}
-                placeholder="e.g. Swiggy, Amazon, Blinkit"
-                className="input-field text-xs" />
-            </div>
-            <div className="flex-1 min-w-[120px]">
-              <label className="stat-label block mb-1 text-2xs">Amount (₹)</label>
-              <input type="number" value={amount} onChange={e => setAmount(e.target.value)}
-                placeholder="5000" className="input-field text-xs" onKeyDown={e => e.key === 'Enter' && run()} />
-            </div>
-            <button onClick={run} disabled={loading || !amount} className="btn-primary text-xs py-2 px-4">
-              {loading ? '…' : 'Find Best Card'}
-            </button>
-          </div>
-
-          {results.length > 0 && (() => {
-            const eligibleResults = results.filter(r => r.eligible !== false);
-            const ineligibleResults = results.filter(r => r.eligible === false);
-            const noneEligible = eligibleResults.length === 0 && ineligibleResults.length > 0;
-
-            return (
-              <div className="space-y-2">
-                {/* No eligible cards warning */}
-                {noneEligible && (
-                  <div className="flex items-start gap-3 p-4 rounded-lg bg-bear/10 border border-bear/30">
-                    <AlertTriangle size={20} className="text-bear shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-semibold text-bear mb-1">None of your saved cards are eligible for this transaction.</p>
-                      <p className="text-2xs text-gray-400">
-                        {category === 'UPI'
-                          ? 'UPI credit card payments require a RuPay-enabled card. Consider adding a RuPay credit card (e.g. IDFC First WOW, Tata Neu HDFC, Kiwi, AU LIT) to use for UPI.'
-                          : 'None of your cards support this payment method or merchant. See details below.'}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                {/* Eligible cards ranked */}
-                {eligibleResults.map((r, i) => {
-                  const rank = i + 1;
-                  const isTop3 = rank <= 3;
-                  const isFirst = rank === 1;
-                  return (
-                    <div key={r.cardId ?? r.cardName}
-                      className={`rounded-lg overflow-hidden ${
-                        isFirst
-                          ? 'bg-gradient-to-r from-yellow-400/10 via-yellow-400/5 to-transparent border border-neutral/30 ring-1 ring-yellow-400/20'
-                          : isTop3
-                            ? `border ${RANK_BG[Math.min(i, 2)]}`
-                            : 'bg-surface-hover'
-                      }`}>
-                      <div className="flex items-start gap-3 p-3">
-                        {isTop3 ? (
-                          <div className={`shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm ${RANK_COLORS[Math.min(i, 2)]} bg-surface/60`}>
-                            #{rank}
-                          </div>
-                        ) : (
-                          <div className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center text-xs text-gray-600 bg-surface/40">
-                            #{rank}
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-0.5">
-                            <span className={`text-xs font-semibold ${isFirst ? 'text-neutral' : 'text-ink'}`}>{r.cardName}</span>
-                            <span className="text-2xs text-gray-600">{r.issuer}</span>
-                            {r.network && <span className="text-2xs text-gray-700">{r.network}</span>}
-                            {isFirst && (
-                              <span className="text-2xs bg-neutral/20 text-neutral px-1.5 py-0.5 rounded font-medium flex items-center gap-1">
-                                <Sparkles size={16} /> TOP PICK
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-2xs text-gray-400 whitespace-pre-line">{r.reason}</p>
-                        </div>
-                        <div className="text-right shrink-0 ml-2">
-                          <div className={`font-bold font-mono ${isFirst ? 'text-lg text-neutral' : isTop3 ? 'text-base text-ink' : 'text-sm text-gray-300'}`}>
-                            {maskText(fmtINR(r.expectedReward))}
-                          </div>
-                          <div className="text-2xs text-gray-600">{r.rewardRate}% back</div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-
-                {/* Ineligible cards section */}
-                {ineligibleResults.length > 0 && (
-                  <>
-                    {eligibleResults.length > 0 && (
-                      <div className="flex items-center gap-2 pt-2">
-                        <div className="flex-1 border-t border-surface-border/50" />
-                        <span className="text-2xs text-gray-600 flex items-center gap-1"><Ban size={16} /> Not eligible</span>
-                        <div className="flex-1 border-t border-surface-border/50" />
-                      </div>
-                    )}
-                    {ineligibleResults.map(r => (
-                      <div key={r.cardId ?? r.cardName}
-                        className="rounded-lg bg-surface-hover/50 border border-surface-border/30 opacity-60">
-                        <div className="flex items-start gap-3 p-3">
-                          <div className="shrink-0 w-9 h-9 rounded-full flex items-center justify-center bg-bear/10">
-                            <Ban size={16} className="text-bear/60" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <div className="flex items-center gap-2 mb-0.5">
-                              <span className="text-xs font-medium text-gray-500">{r.cardName}</span>
-                              <span className="text-2xs text-gray-700">{r.issuer}</span>
-                              {r.network && <span className="text-2xs text-gray-700">{r.network}</span>}
-                            </div>
-                            <p className="text-2xs text-bear/80">{r.ineligibilityNote || r.reason}</p>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            );
-          })()}
-        </>
-      )}
-    </div>
-  );
-}
-
 /* ── Individual card tile ── */
 const FLAG_STYLE: Record<string, string> = {
   ALERT: 'bg-bear/10 border-bear/30 text-bear',
@@ -641,7 +497,7 @@ function CardTile({ card, categories, onDelete, onPoints }: { card: CardResponse
             <Gift size={16} className="text-neutral" />
             <span>
               <span className="block text-sm font-mono text-ink">{maskText(card.pointsBalance.toLocaleString('en-IN'))} points</span>
-              <span className="block text-2xs text-gray-500">worth about {maskText(fmtINR(card.pointsCashValue))}</span>
+              <span className="block text-2xs text-gray-500">{card.pointsCashValue != null ? <>worth about {maskText(fmtINR(card.pointsCashValue))}</> : 'point value not set'}</span>
             </span>
           </span>
           <span className="text-2xs text-brand-light flex items-center gap-1"><Pencil size={16} /> Update points</span>

@@ -32,6 +32,7 @@ public class PortfolioController {
     private final PortfolioService portfolioService;
     private final TransactionRepository transactionRepo;
     private final HoldingRepository holdingRepo;
+    private final com.marketai.portfolio.service.PortfolioValuationService valuation;
 
     /** Optional: annotates holdings with institution-verification status when the data platform is present. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -67,6 +68,20 @@ public class PortfolioController {
     @Operation(summary = "One summary across every portfolio the user owns")
     public ResponseEntity<PortfolioSummaryDto> getCombinedSummary(@AuthenticationPrincipal User user) {
         return ResponseEntity.ok(overlay(user.getId(), portfolioService.getCombinedSummary(user.getId())));
+    }
+
+    /**
+     * Time-weighted return across all the user's holdings over the last {@code months} months
+     * (1–120): Modified Dietz per calendar month, chained. Annualised only from a year on.
+     */
+    @GetMapping("/time-weighted-return")
+    @Operation(summary = "Time-weighted return of the investments, apart from the timing of deposits")
+    public ResponseEntity<com.marketai.portfolio.util.PositionValuation.TimeWeighted> timeWeightedReturn(
+            @AuthenticationPrincipal User user,
+            @RequestParam(defaultValue = "12") int months) {
+        int m = Math.max(1, Math.min(120, months));
+        java.time.LocalDate to = java.time.LocalDate.now();
+        return ResponseEntity.ok(valuation.timeWeighted(user.getId(), to.minusMonths(m), to));
     }
 
     @PostMapping("/{id}/holdings")

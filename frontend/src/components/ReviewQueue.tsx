@@ -1,4 +1,5 @@
-import { Inbox } from 'lucide-react';
+import { AlertCircle, Inbox } from 'lucide-react';
+import { PageHeader } from './shared/PageHeader';
 import { RememberedDecisions } from './sync/RememberedDecisions';
 import { ReviewListPanel } from './sync/ReviewListPanel';
 import { useReviewQueue } from './sync/useReviewQueue';
@@ -34,9 +35,11 @@ export function ReviewQueue() {
 
   return (
     <div className="space-y-4">
+      <PageHeader art="review" Icon={AlertCircle} title="Needs Review"
+        subtitle="Emails that were not clear enough to import on their own. Nothing here is saved until you approve it." />
       <div className="card card-accent">
         <div className="flex items-start justify-between mb-3 flex-wrap gap-2">
-          <h3 className="section-title mb-0 tone-amber"><span className="icon-badge icon-badge-sm" aria-hidden><Inbox size={16} /></span> Needs Review</h3>
+          <h3 className="section-title mb-0 tone-amber"><span className="icon-badge icon-badge-sm" aria-hidden><Inbox size={16} /></span> Waiting for you</h3>
           {totals.items > 0 && (
             <span className="pill-neutral">
               <span className="font-mono tabular-nums">{totals.toReviewItems}</span> to review

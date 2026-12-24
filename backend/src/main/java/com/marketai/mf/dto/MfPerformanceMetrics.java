@@ -30,17 +30,29 @@ public class MfPerformanceMetrics {
     /** Annualised (CAGR) % over the trailing 5 years. Null if history doesn't span 5 years. */
     private BigDecimal return5YCagr;
 
-    /** Stddev of daily NAV returns × √252, as a %. Null when too few observations. */
+    /**
+     * Stddev of daily NAV returns × √252, as a %, over {@link #riskWindow} — the same window the
+     * Sharpe and Sortino returns use. Null when too few observations.
+     */
     private BigDecimal annualisedVolatility;
 
     /** Largest peak-to-trough decline over the stored history, as a positive %. */
     private BigDecimal maxDrawdownPercent;
 
-    /** (Annualised return - risk-free rate) / annualised volatility. Null if <1Y history or zero volatility. */
+    /**
+     * Largest decline over the trailing 3 years only. Unlike {@link #maxDrawdownPercent} it covers
+     * the same period for every fund, so it can be compared across peers of different ages.
+     */
+    private BigDecimal maxDrawdown3YPercent;
+
+    /** (Annualised return - risk-free rate) / annualised volatility, both over {@link #riskWindow}. */
     private BigDecimal sharpeRatio;
 
-    /** (Annualised return - risk-free rate) / annualised downside deviation. Null if <1Y history or zero downside deviation. */
+    /** (Annualised return - risk-free rate) / annualised downside deviation, both over {@link #riskWindow}. */
     private BigDecimal sortinoRatio;
+
+    /** "3Y" or "1Y": the trailing window behind volatility, Sharpe and Sortino. Null when none. */
+    private String riskWindow;
 
     /** Rolling 1-year return statistics (%) across the stored NAV history. */
     private BigDecimal rolling1YAvg;

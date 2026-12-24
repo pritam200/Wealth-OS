@@ -1,20 +1,21 @@
-import { useState, useCallback, useMemo } from 'react';
+import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   TrendingUp, TrendingDown, Coins, PauseCircle, Eye, HelpCircle,
   RefreshCw, AlertTriangle, ChevronDown, ChevronUp, ShieldAlert,
-  Check, Clock, X, StickyNote, Wallet, FileSearch, ListTodo, PiggyBank,
+  Check, Clock, X, StickyNote, Wallet, FileSearch, ListTodo, PiggyBank, ListChecks,
 } from 'lucide-react';
 import type {
-  TodaysActionsResponse, BuyAction, SellReduceAction, BookProfitAction, HoldAction, WatchAction, NotAnalysed,
+  TodaysActionsResponse, BuyAction, SellReduceAction, HoldAction, WatchAction, NotAnalysed,
 } from '../../api/todaysActions';
 import { actionsApi } from '../../api/actions';
 import type { ActionItem, ActionStatus, ActionType } from '../../api/actions';
 import { useMaskedText } from '../../hooks/useMasked';
 import { AssetAllocationRing } from '../../components/shared/AssetAllocationRing';
-import { AssessmentModal } from '../../components/shared/AssessmentModal';
+import { DecisionModal } from '../../components/decision/DecisionBadge';
 import { InvestSavingsCard } from '../../components/wealth/InvestSavingsCard';
-import type { AnalystAssessment } from '../../api/analyst';
+import { HORIZONS, type InvestmentDecision, type Confidence, type Horizon } from '../../api/decision';
+import { useHorizonStore } from '../../store/horizonStore';
 import { ScrollRegion, StickyToolbar, TabWorkspace } from '../../components/shared/Workspace';
 import { Skeleton } from '../../components/shared/Skeleton';
 import { useCachedQuery } from '../../data/useCachedQuery';
@@ -99,24 +100,24 @@ function ActionTriggers({ resolved, onResolve, busy }: {
   );
 }
 
-/** Opens everything behind an action: the reason, each factor read, positives, risks and tax. */
-function FullAnalysis({ detail, name, label, cls }: { detail?: AnalystAssessment | null; name: string; label: string; cls: string }) {
+/** Opens everything behind an action: each dimension, the evidence, quality checks, plan and sources. */
+function FullAnalysis({ decision, name }: { decision?: InvestmentDecision | null; name: string }) {
   const [open, setOpen] = useState(false);
-  if (!detail) return null;
+  if (!decision) return null;
   return (
     <>
       <button onClick={() => setOpen(true)} className="inline-flex items-center gap-1 text-2xs text-brand-light hover:text-ink">
         <FileSearch size={16} /> See full analysis
       </button>
-      {open && createPortal(<AssessmentModal name={name} label={label} cls={cls} data={detail} onClose={() => setOpen(false)} />, document.body)}
+      {open && createPortal(<DecisionModal d={decision} name={name} onClose={() => setOpen(false)} />, document.body)}
     </>
   );
 }
 
-/** The detail's positives and risks as short bullets — the "why" at a glance. */
-function WhyBullets({ detail }: { detail?: AnalystAssessment | null }) {
-  const pos = detail?.positives?.slice(0, 2) ?? [];
-  const risks = detail?.risks?.slice(0, 2) ?? [];
+/** The decision's key reasons and risks as short bullets — the "why" at a glance. */
+function WhyBullets({ decision }: { decision?: InvestmentDecision | null }) {
+  const pos = decision?.keyReasons?.slice(1, 3) ?? [];
+  const risks = decision?.risks?.slice(0, 2) ?? [];
   if (pos.length + risks.length === 0) return null;
   return (
     <ul className="space-y-0.5 mb-1.5">
@@ -147,16 +148,15 @@ function Section({ title, subtitle, icon, count, tone, children, defaultOpen = t
   );
 }
 
-// `confidence` is the measured hit rate of the validated call on this instrument's history —
-// not a probability of profit — and is absent when there is no validated call.
-function ConfidenceBadge({ confidence }: { confidence: number | null }) {
+// How complete and consistent the evidence is — not a probability of profit.
+function ConfidenceBadge({ confidence }: { confidence: Confidence | null }) {
   if (confidence == null) return null;
-  return <span className="pill-muted" title="Share of past identical calls on this instrument that were right after 20 sessions">
-    <span className="font-mono tabular-nums">{confidence}%</span> historical hit rate</span>;
+  return <span className="pill-muted" title="How complete and consistent the evidence is — not a probability of profit">
+    {confidence.toLowerCase()} confidence</span>;
 }
 
 function AssetTag({ assetType }: { assetType: string }) {
-  const label = assetType === 'PORTFOLIO' ? 'Portfolio' : assetType === 'MF' ? 'Fund' : 'Stock';
+  const label = assetType === 'PORTFOLIO' ? 'Portfolio' : assetType === 'SUBSCRIPTION' ? 'Subscription' : assetType === 'MF' ? 'Fund' : 'Stock';
   return <span className="pill-muted">{label}</span>;
 }
 
@@ -183,7 +183,7 @@ function BuyCard({ a, resolved, onResolve, busy }: {
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-ink text-sm font-semibold truncate">{a.name}</span>
             <AssetTag assetType={a.assetType} />
-            <span className="pill-bull">{a.assetType === 'MF' ? 'Add more' : 'Buy more'}</span>
+            <span className="pill-bull">{a.decision.recommendation === 'STRONG_BUY' ? 'Strong buy' : 'Buy'}</span>
           </div>
           <div className="text-2xs text-gray-500 mt-0.5">
             Currently <span className="font-mono tabular-nums">{maskText(fmt(a.currentValue))}</span>
@@ -193,19 +193,26 @@ function BuyCard({ a, resolved, onResolve, busy }: {
         <ConfidenceBadge confidence={a.confidence} />
       </div>
       <p className="text-xs text-gray-300 mb-1.5">{a.why}</p>
-      <WhyBullets detail={a.detail} />
-      <div className="flex items-start gap-1.5 text-2xs text-gray-500 mb-2">
-        <ShieldAlert size={16} className="shrink-0 mt-0.5 text-neutral" />
-        <span>What could go wrong: {a.risk}</span>
-      </div>
-      {a.maxAddWithoutBreachingGuideline != null && (
-        <div className="text-2xs text-gray-600 border-t border-surface-border pt-1.5 mb-2">
-          {a.maxAddWithoutBreachingGuideline > 0
-            ? <>You can add up to <span className="text-gray-300 font-mono tabular-nums">{maskText(fmt(a.maxAddWithoutBreachingGuideline))}</span> before this one holding is more than 25% of your portfolio.</>
-            : <>This holding is already over 25% of your portfolio — adding more raises the risk of depending on one name.</>}
+      <WhyBullets decision={a.decision} />
+      {a.risk && (
+        <div className="flex items-start gap-1.5 text-2xs text-gray-500 mb-2">
+          <ShieldAlert size={16} className="shrink-0 mt-0.5 text-neutral" />
+          <span>What could go wrong: {a.risk}</span>
         </div>
       )}
-      <div className="mb-2"><FullAnalysis detail={a.detail} name={a.name} label={a.assetType === 'MF' ? 'ADD MORE' : 'BUY MORE'} cls="text-bull border-bull/40 bg-bull/10" /></div>
+      <div className="text-2xs text-gray-600 border-t border-surface-border pt-1.5 mb-2 space-y-0.5">
+        {a.suggestedAmount != null && a.suggestedAmount > 0 && (
+          <p>Up to <span className="text-gray-300 font-mono tabular-nums">{maskText(fmt(a.suggestedAmount))}</span> — {a.sizingBasis}</p>
+        )}
+        {a.maxAddWithoutBreachingGuideline != null && (a.suggestedAmount == null || a.suggestedAmount <= 0) && (
+          a.maxAddWithoutBreachingGuideline > 0
+            ? <p>Room to add <span className="text-gray-300 font-mono tabular-nums">{maskText(fmt(a.maxAddWithoutBreachingGuideline))}</span> before this holding exceeds {a.guideline}. {a.sizingBasis}</p>
+            : <p>Already at {a.guideline} — adding more concentrates risk in one name.</p>
+        )}
+        {a.decision.actionPlan?.entry && <p>How: {a.decision.actionPlan.entry}</p>}
+        {a.dataAsOf && <p>Price data as of {a.dataAsOf}.</p>}
+      </div>
+      <div className="mb-2"><FullAnalysis decision={a.decision} name={a.name} /></div>
       <ActionTriggers resolved={resolved} onResolve={onResolve} busy={busy} />
     </QueueCard>
   );
@@ -216,7 +223,7 @@ function SellCard({ a, resolved, onResolve, busy }: {
   onResolve: (s: ActionStatus, until?: string, note?: string) => void;
 }) {
   const maskText = useMaskedText();
-  const actionLabel = a.action === 'FULL_EXIT' ? 'Exit' : a.action === 'SWITCH' ? 'Switch fund' : 'Reduce';
+  const actionLabel = a.action === 'FULL_EXIT' ? 'Sell' : 'Partial sell';
   return (
     <QueueCard rail="#EF4444" dimmed={!!resolved && resolved.status !== 'PENDING'}>
       <div className="flex items-start justify-between gap-2 mb-1.5">
@@ -230,67 +237,15 @@ function SellCard({ a, resolved, onResolve, busy }: {
             {maskText(fmt(a.currentValue))} · {fmtPct(a.pnlPercent)}
           </div>
         </div>
+        <ConfidenceBadge confidence={a.confidence} />
       </div>
       <p className="text-xs text-gray-300 mb-1.5">{a.why}</p>
-      <WhyBullets detail={a.detail} />
+      <WhyBullets decision={a.decision} />
+      {a.sizing && <p className="text-2xs text-gray-400 mb-1.5">How much: {a.sizing}</p>}
       {a.taxImpact && (
         <div className="text-2xs text-neutral bg-neutral/5 border border-neutral/20 rounded px-2 py-1 mb-2">{a.taxImpact}</div>
       )}
-      <div className="mb-2"><FullAnalysis detail={a.detail} name={a.name} label={actionLabel.toUpperCase()} cls="text-bear border-bear/40 bg-bear/10" /></div>
-      <ActionTriggers resolved={resolved} onResolve={onResolve} busy={busy} />
-    </QueueCard>
-  );
-}
-
-function BookProfitCard({ a, resolved, onResolve, busy }: {
-  a: BookProfitAction; resolved?: ActionItem; busy: boolean;
-  onResolve: (s: ActionStatus, until?: string, note?: string) => void;
-}) {
-  const maskText = useMaskedText();
-  const [showPlan, setShowPlan] = useState(false);
-  return (
-    <QueueCard rail="#F59E0B" dimmed={!!resolved && resolved.status !== 'PENDING'}>
-      <div className="flex items-start justify-between gap-2 mb-1.5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-ink text-sm font-semibold truncate">{a.name}</span>
-            <AssetTag assetType={a.assetType} />
-            <span className="pill-neutral">Take some profit</span>
-          </div>
-          <div className="text-2xs text-gray-500 mt-0.5">
-            <span className="font-mono tabular-nums">{maskText(fmt(a.currentValue))}</span> · <span className="text-bull font-mono tabular-nums">{fmtPct(a.pnlPercent)}</span>
-            {a.currentProfitAmount != null && <> · profit <span className="font-mono tabular-nums">{maskText(fmt(a.currentProfitAmount))}</span></>}
-          </div>
-        </div>
-      </div>
-      <p className="text-xs text-gray-300 mb-1.5">{a.why}</p>
-      <WhyBullets detail={a.detail} />
-      <div className="row-split bg-surface-card border border-surface-border rounded-lg px-2.5 py-1.5 mb-1.5">
-        <span className="text-2xs text-gray-500">Sell this much</span>
-        <span className="text-xs font-mono tabular-nums text-ink">
-          {a.suggestedBookPercent.toFixed(0)}% = {maskText(fmt(a.suggestedBookAmount))}
-        </span>
-      </div>
-      {a.taxImpact && <div className="text-2xs text-neutral bg-neutral/5 border border-neutral/20 rounded px-2 py-1 mb-1.5">{a.taxImpact}</div>}
-      <button onClick={() => setShowPlan(s => !s)} className="text-2xs text-brand-light flex items-center gap-1 mb-2">
-        Where to put the money {showPlan ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-      </button>
-      {showPlan && (
-        <div className="mb-2 space-y-1.5 border-t border-surface-border pt-2">
-          {a.reinvestmentPlan.tranches.map((t, i) => (
-            <div key={i} className="flex items-center justify-between text-2xs">
-              <div className="min-w-0">
-                <span className="text-gray-300">{t.label}</span>
-                <span className="text-gray-600 ml-1 font-mono tabular-nums">({t.percentOfTotal.toFixed(0)}%)</span>
-                <div className="text-gray-600 truncate">{t.condition}</div>
-              </div>
-              <span className="font-mono tabular-nums text-gray-300 shrink-0 ml-2">{maskText(fmt(t.amount))}</span>
-            </div>
-          ))}
-          <p className="text-2xs text-gray-700 pt-1">{a.reinvestmentPlan.basis}</p>
-        </div>
-      )}
-      <div className="mb-2"><FullAnalysis detail={a.detail} name={a.name} label="TAKE PROFIT" cls="text-neutral border-neutral/40 bg-neutral/10" /></div>
+      <div className="mb-2"><FullAnalysis decision={a.decision} name={a.name} /></div>
       <ActionTriggers resolved={resolved} onResolve={onResolve} busy={busy} />
     </QueueCard>
   );
@@ -306,7 +261,7 @@ function HoldCard({ a }: { a: HoldAction }) {
           <AssetTag assetType={a.assetType} />
         </div>
         <p className="text-2xs text-gray-500">{a.why}</p>
-        <FullAnalysis detail={a.detail} name={a.name} label="NO CHANGE" cls="text-gray-300 border-surface-border bg-surface-hover" />
+        <FullAnalysis decision={a.decision} name={a.name} />
       </div>
       <div className="text-right shrink-0 text-2xs text-gray-500 font-mono tabular-nums">
         {maskText(fmt(a.currentValue))}<br />{fmtPct(a.pnlPercent)}
@@ -325,7 +280,7 @@ function WatchCard({ a }: { a: WatchAction }) {
       </div>
       <p className="text-2xs text-gray-400 mb-1">{a.why}</p>
       <p className="text-2xs text-brand-light mb-1">What to look for: {a.condition}</p>
-      <FullAnalysis detail={a.detail} name={a.name ?? 'Portfolio'} label="KEEP AN EYE ON" cls="text-neutral border-neutral/40 bg-neutral/10" />
+      <FullAnalysis decision={a.decision} name={a.name ?? 'Portfolio'} />
     </div>
   );
 }
@@ -348,6 +303,14 @@ export function Tab16TodaysActions() {
   const error = saveError || (actionsQ.error !== null ? 'Could not load today’s actions — the recommendation service may be unavailable.' : '');
   const reloadActions = actionsQ.reload;
   const reloadRecorded = recordedQ.reload;
+  const horizon = useHorizonStore(st => st.horizon);
+  const setHorizon = useHorizonStore(st => st.setHorizon);
+  const shownHorizon = useRef(horizon);
+  useEffect(() => {
+    if (shownHorizon.current === horizon) return;
+    shownHorizon.current = horizon;
+    void reloadActions();
+  }, [horizon, reloadActions]);
   const load = useCallback(() => { setSaveError(''); void reloadActions(); void reloadRecorded(); }, [reloadActions, reloadRecorded]);
 
   const resolvedFor = useMemo(() => {
@@ -380,7 +343,6 @@ export function Tab16TodaysActions() {
     if (!data) return 0;
     const actionable = [
       ...data.buy.map(a => `BUY:${a.symbol}`),
-      ...data.bookProfit.map(a => `BOOK_PROFIT:${a.symbol}`),
       ...data.sellReduce.map(a => `REDUCE:${a.symbol}`),
     ];
     return actionable.filter(k => {
@@ -400,6 +362,7 @@ export function Tab16TodaysActions() {
   return (
     <TabWorkspace fill="lg">
       <StickyToolbar
+        Icon={ListChecks}
         title="Action Checklist"
         filters={data ? (
           <div role="group" aria-label="Jump to a list" className="flex items-center gap-2">
@@ -412,9 +375,19 @@ export function Tab16TodaysActions() {
           </div>
         ) : undefined}
         actions={
+          <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-gray-500">
+            Horizon
+            <select aria-label="Investment horizon" className="input-field py-1 text-xs w-auto"
+                    value={horizon ?? ''} onChange={e => setHorizon(e.target.value as Horizon)}>
+              {!horizon && <option value="">Not chosen (3–5 years assumed)</option>}
+              {HORIZONS.map(h => <option key={h.value} value={h.value}>{h.label}</option>)}
+            </select>
+          </label>
           <button onClick={load} className="btn-secondary flex items-center gap-1.5 text-xs" disabled={loading || refreshing}>
             <RefreshCw size={16} className={loading || refreshing ? 'animate-spin' : ''} /> Refresh
           </button>
+          </div>
         }
       />
 
@@ -431,7 +404,7 @@ export function Tab16TodaysActions() {
       )}
 
       {!loading && data && (() => {
-        const doToday = data.buy.length + data.bookProfit.length + data.sellReduce.length;
+        const doToday = data.buy.length + data.sellReduce.length;
         return (
         <>
           <div className="card shrink-0 !py-2.5">
@@ -440,6 +413,9 @@ export function Tab16TodaysActions() {
                 ? <>You have <b className="text-ink">{pendingCount}</b> thing{pendingCount === 1 ? '' : 's'} to decide today. Each one says what to do, why, and how much — open <span className="text-brand-light">See full analysis</span> for everything behind it.</>
                 : 'Nothing needs doing today. Your holdings are listed below with the reason each one needs no change.'}
             </p>
+            {data.horizonAssumed && (
+              <p className="text-2xs text-neutral mt-1">No horizon chosen, so every decision assumes 3–5 years. Pick yours above — a short horizon weighs price trend more, a long one weighs business quality more.</p>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 lg:flex-1 lg:min-h-0 lg:grid-rows-[minmax(0,1fr)]">
@@ -448,28 +424,17 @@ export function Tab16TodaysActions() {
                 <h3 className="section-title mb-0 flex items-center gap-2"><ListTodo size={16} className="text-brand-light" /> Do today</h3>
                 <p className="text-xs text-gray-500 mt-1">Mark each one when you have done it with your broker — nothing here changes your holdings by itself.</p>
                 {doToday === 0
-                  ? <p className="text-xs text-gray-500 mt-3">Nothing to buy, sell or take profit on today.</p>
+                  ? <p className="text-xs text-gray-500 mt-3">Nothing to buy or sell today.</p>
                   : (
                     <div className="mt-4 space-y-4">
                       {data.sellReduce.length > 0 && (
                         <div className="space-y-2.5">
-                          <div className="text-2xs uppercase tracking-wide text-bear flex items-center gap-1.5"><TrendingDown size={16} /> Sell or reduce</div>
+                          <div className="text-2xs uppercase tracking-wide text-bear flex items-center gap-1.5"><TrendingDown size={16} /> Sell or trim</div>
                           {data.sellReduce.map(a => (
                             <SellCard key={a.symbol} a={a}
                                       resolved={resolvedFor.get(`REDUCE:${a.symbol}`)}
                                       busy={busyKey === `REDUCE:${a.symbol}`}
                                       onResolve={(s, until, note) => resolve('REDUCE', a.symbol, a.name, a.assetType, a.currentValue, s, until, note)} />
-                          ))}
-                        </div>
-                      )}
-                      {data.bookProfit.length > 0 && (
-                        <div className="space-y-2.5">
-                          <div className="text-2xs uppercase tracking-wide text-neutral flex items-center gap-1.5"><Coins size={16} /> Take some profit</div>
-                          {data.bookProfit.map(a => (
-                            <BookProfitCard key={a.symbol} a={a}
-                                            resolved={resolvedFor.get(`BOOK_PROFIT:${a.symbol}`)}
-                                            busy={busyKey === `BOOK_PROFIT:${a.symbol}`}
-                                            onResolve={(s, until, note) => resolve('BOOK_PROFIT', a.symbol, a.name, a.assetType, a.suggestedBookAmount, s, until, note)} />
                           ))}
                         </div>
                       )}
@@ -504,7 +469,7 @@ export function Tab16TodaysActions() {
               </div>
 
               <div id="hold">
-                <Section title="No change needed" subtitle="Holdings doing their job — the reason is under each one."
+                <Section title="Hold" subtitle="Each one says why holding is the right call — HOLD is never a default."
                          icon={<PauseCircle size={16} className="text-gray-400" />}
                          count={data.hold.length} tone="bg-surface-hover text-gray-400" defaultOpen={false}>
                   {data.hold.map(a => <HoldCard key={a.symbol} a={a} />)}
@@ -530,7 +495,7 @@ export function Tab16TodaysActions() {
                   <div className="card-flat">
                     <div className="stat-label mb-0.5">Holdings checked</div>
                     <div className="text-sm font-mono tabular-nums font-semibold text-gray-200">
-                      {data.buy.length + data.sellReduce.length + data.bookProfit.length + data.hold.length + data.watch.length}
+                      {data.buy.length + data.sellReduce.length + data.hold.length + data.watch.length}
                     </div>
                   </div>
                 </div>
@@ -552,6 +517,7 @@ export function Tab16TodaysActions() {
                       <div key={a.symbol} className="text-2xs">
                         <span className="text-gray-300">{a.name}</span>
                         <p className="text-gray-600">{a.reason}</p>
+                        <FullAnalysis decision={a.decision} name={a.name} />
                       </div>
                     ))}
                   </div>
@@ -567,7 +533,7 @@ export function Tab16TodaysActions() {
             </ScrollRegion>
           </div>
 
-          {data.buy.length + data.sellReduce.length + data.bookProfit.length + data.hold.length + data.watch.length + data.notAnalysed.length === 0 && (
+          {data.buy.length + data.sellReduce.length + data.hold.length + data.watch.length + data.notAnalysed.length === 0 && (
             <div className="card text-center py-12 text-gray-600">
               <p className="text-sm">No holdings to look at yet.</p>
               <p className="text-xs mt-2">Add stocks or mutual funds under Stocks / Mutual Funds to see today's checklist.</p>

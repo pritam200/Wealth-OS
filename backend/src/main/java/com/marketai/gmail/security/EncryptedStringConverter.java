@@ -2,16 +2,19 @@ package com.marketai.gmail.security;
 
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * AES-GCM at-rest encryption for sensitive string columns (Gmail OAuth tokens).
  *
- * <p>Plaintext values written before this converter existed still decrypt-fail; those are
- * returned as-is and re-encrypted the next time the entity is saved, so a deploy does not lock
- * every connected mailbox out.
+ * <p>A stored value that does not decrypt with the current key reads as {@code null} (the mailbox
+ * shows as needing to be reconnected); it is never handed to the application as if it were the
+ * secret. Plaintext rows written before this converter existed are encrypted in place at startup
+ * by {@link LegacyTokenEncryption}, before anything reads them.
  */
+@Slf4j
 @Component
 @Converter
 public class EncryptedStringConverter implements AttributeConverter<String, String> {
@@ -26,30 +29,22 @@ public class EncryptedStringConverter implements AttributeConverter<String, Stri
     @Override
     public String convertToDatabaseColumn(String attribute) {
         if (attribute == null || attribute.isBlank()) return attribute;
-        if (cipher == null) return attribute;
+        if (cipher == null) throw new IllegalStateException("Encryption is not initialised; refusing to store a secret in plaintext");
         // Already encrypted blobs start with a base64 IV+ciphertext that decrypts cleanly;
         // re-encrypting them would nest ciphertexts. Detect by attempting decrypt.
-        if (looksEncrypted(attribute)) return attribute;
+        if (cipher.canDecrypt(attribute)) return attribute;
         return cipher.encrypt(attribute);
     }
 
     @Override
     public String convertToEntityAttribute(String dbData) {
-        if (dbData == null || dbData.isBlank() || cipher == null) return dbData;
+        if (dbData == null || dbData.isBlank()) return dbData;
+        if (cipher == null) return null;
         try {
             return cipher.decrypt(dbData);
         } catch (RuntimeException e) {
-            // Legacy plaintext row — use as-is until the next write re-encrypts it.
-            return dbData;
-        }
-    }
-
-    private boolean looksEncrypted(String value) {
-        try {
-            cipher.decrypt(value);
-            return true;
-        } catch (RuntimeException e) {
-            return false;
+            log.warn("A stored token could not be decrypted with the current key; treating it as absent (reconnect required)");
+            return null;
         }
     }
 }

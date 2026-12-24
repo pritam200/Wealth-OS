@@ -1,5 +1,6 @@
 package com.marketai.actions.dto;
 
+import com.marketai.decision.model.InvestmentDecision;
 import com.marketai.recommendation.dto.PortfolioContext;
 import lombok.Builder;
 import lombok.Data;
@@ -9,29 +10,30 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * "Given my actual portfolio and today's market conditions, what should I do with my money
- * today?" — one answer, bucketed by action type, every entry backed by the same centralized
- * {@code RecommendationEngine} verdict shown everywhere else in the app.
+ * "Given my actual portfolio, what should I do with my money today?" — every held security run
+ * through the decision engine ({@code com.marketai.decision}) that every other screen shows,
+ * bucketed by its recommendation. No bucket adds decision logic of its own: in particular there is
+ * no gain-based profit booking — a holding is trimmed only when the engine says PARTIAL SELL
+ * (weak evidence or over-concentration), never because it has simply gone up.
  *
- * Scope, stated explicitly rather than silently assumed: this page covers securities you
- * already hold. It does not surface brand-new buy ideas outside your portfolio, because doing
- * that responsibly would require sizing a rupee amount against your available cash — this app
- * does not track a cash/bank balance, so any such figure would be invented.
+ * Scope: securities you already hold. New buy ideas are not surfaced here.
  */
 @Data
 @Builder
 public class TodaysActionsResponse {
     private LocalDateTime generatedAt;
     private String scopeNote;
+    /** The horizon every decision on the page was made for, and whether it was assumed. */
+    private String horizon;
+    private boolean horizonAssumed;
 
     private PortfolioContext portfolioContext;
 
     private List<BuyAction> buy;
     private List<SellReduceAction> sellReduce;
-    private List<BookProfitAction> bookProfit;
     private List<HoldAction> hold;
     private List<WatchAction> watch;
-    /** Holdings the engine could not analyse (insufficient price/NAV history) — never silently dropped. */
+    /** Holdings with INSUFFICIENT DATA, or whose analysis failed — never silently dropped or shown as HOLD. */
     private List<NotAnalysed> notAnalysed;
 
     /** Cash the advisory is allowed to size positions against. */
@@ -55,16 +57,18 @@ public class TodaysActionsResponse {
     @Data
     @Builder
     public static class BuyAction {
-        /** The full assessment behind the action — every factor read, positives, risks, tax. Null for portfolio-level items. */
-        private com.marketai.analyst.dto.AnalystAssessment detail;
+        /** The full decision behind the action: dimensions, evidence, checks, plan and sources. */
+        private InvestmentDecision decision;
         private String symbol;
         private String name;
         private String assetType; // STOCK | MF
         private BigDecimal currentValue;
         private Double currentPercentOfEquity;
-        /** Upper bound from concentration alone — how much MORE could be added before
-         *  breaching the single-position guideline, ignoring whether the cash exists. */
+        /** Upper bound from concentration alone — how much MORE could be added before breaching
+         *  the position limit, ignoring whether the cash exists. */
         private BigDecimal maxAddWithoutBreachingGuideline;
+        /** The limit that bound maxAdd, e.g. "10% of total assets". */
+        private String guideline;
         /** What to actually deploy: the concentration headroom capped by tracked deployable
          *  cash. Null when no cash accounts are tracked, in which case no amount is invented. */
         private BigDecimal suggestedAmount;
@@ -72,86 +76,51 @@ public class TodaysActionsResponse {
         private String sizingBasis;
         private String why;
         private String risk;
-        /** Historical hit rate (%) of the validated call behind this action; null when there is none. */
-        private Integer confidence;
-        /** As-of time of the price/NAV data behind this recommendation. */
-        private LocalDateTime dataTimestamp;
-        private String expectedOutcome;
+        /** HIGH | MEDIUM | LOW — evidence coverage and agreement, not a probability of profit. */
+        private String confidence;
+        /** As-of date of the price/NAV behind this recommendation. */
+        private String dataAsOf;
     }
 
     @Data
     @Builder
     public static class SellReduceAction {
-        /** The full assessment behind the action — every factor read, positives, risks, tax. Null for portfolio-level items. */
-        private com.marketai.analyst.dto.AnalystAssessment detail;
+        private InvestmentDecision decision;
         private String symbol;
         private String name;
         private String assetType;
         private BigDecimal currentValue;
         private Double pnlPercent;
-        private String action; // FULL_EXIT | SWITCH | REDUCE
+        private String action; // FULL_EXIT | REDUCE
         private String why;
-        private String riskReward;
-        /** MF only — null for stocks. Reuses AnalystAssessment.taxImpact verbatim. */
+        private String risk;
+        /** How much to sell, from the engine's action plan. */
+        private String sizing;
         private String taxImpact;
-    }
-
-    @Data
-    @Builder
-    public static class BookProfitAction {
-        /** The full assessment behind the action — every factor read, positives, risks, tax. Null for portfolio-level items. */
-        private com.marketai.analyst.dto.AnalystAssessment detail;
-        private String symbol;
-        private String name;
-        private String assetType;
-        private BigDecimal currentValue;
-        private Double pnlPercent;
-        private BigDecimal currentProfitAmount;
-        private Double suggestedBookPercent;
-        private BigDecimal suggestedBookAmount;
-        private String why;
-        private String taxImpact;
-        private ReinvestmentPlan reinvestmentPlan;
-    }
-
-    @Data
-    @Builder
-    public static class ReinvestmentPlan {
-        private BigDecimal totalToRedeploy;
-        private List<Tranche> tranches;
-        private String basis;
-
-        @Data
-        @Builder
-        public static class Tranche {
-            private String label;
-            private BigDecimal amount;
-            private Double percentOfTotal;
-            private String condition;
-        }
+        private String confidence;
     }
 
     @Data
     @Builder
     public static class HoldAction {
-        /** The full assessment behind the action — every factor read, positives, risks, tax. Null for portfolio-level items. */
-        private com.marketai.analyst.dto.AnalystAssessment detail;
+        private InvestmentDecision decision;
         private String symbol;
         private String name;
         private String assetType;
         private BigDecimal currentValue;
         private Double pnlPercent;
+        /** The engine's stated reason to hold — HOLD is never a default. */
         private String why;
     }
 
     @Data
     @Builder
     public static class WatchAction {
-        /** The full assessment behind the action — every factor read, positives, risks, tax. Null for portfolio-level items. */
-        private com.marketai.analyst.dto.AnalystAssessment detail;
+        /** Null for portfolio-level items. */
+        private InvestmentDecision decision;
         private String symbol; // null for portfolio-level (non-security) watch items
         private String name;
-        private String assetType; // STOCK | MF | PORTFOLIO
+        private String assetType; // STOCK | MF | PORTFOLIO | SUBSCRIPTION
         private String condition;
         private String why;
     }
@@ -159,6 +128,8 @@ public class TodaysActionsResponse {
     @Data
     @Builder
     public static class NotAnalysed {
+        /** Present when the engine ran but declined to decide, so its data gaps can be shown. */
+        private InvestmentDecision decision;
         private String symbol;
         private String name;
         private String assetType;

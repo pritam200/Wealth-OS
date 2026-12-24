@@ -82,18 +82,56 @@ export const netWorthApi = {
 };
 
 /* ── Tax ── */
+export type TaxRegime = 'NEW' | 'OLD';
 export interface TaxResponse {
   fyLabel: string;
   capitalGains: number; dividendIncome: number; interestIncome: number; salaryIncome: number;
+  shortTermGains?: number; longTermGains?: number;
+  /** Short-term gains of debt-type and other non-equity funds, taxed at the slab. */
+  slabTaxedGains?: number;
+  /** Long-term gains of non-equity funds: 12.5% with no ₹1.25L exemption. */
+  longTermGainsWithoutExemption?: number;
+  /** Gains of funds whose tax type is not known; priced both ways. */
+  unknownTreatmentGains?: number;
   totalTaxableInvestmentIncome: number;
   estimatedTaxLow: number; estimatedTaxHigh: number;
   /** TDS recorded on dividends/interest this year — already paid. */
   tdsDeducted?: number;
+  /** Tax on realised capital gains, surcharge and cess included. */
+  capitalGainsTax?: number;
+  taxRegime?: TaxRegime;
+  totalIncomeUsed?: number;
+  /** ENTERED by the user, or RECORDED = only the income recorded in the app. */
+  totalIncomeBasis?: 'ENTERED' | 'RECORDED';
+  /** Fractions, e.g. 0.3 = 30%. */
+  slabRateLow?: number; slabRateHigh?: number;
+  surchargeRate?: number; specialIncomeSurchargeRate?: number;
   notes: string[];
 }
+
+/** Mirrors backend TaxDeferralService.Candidate — lots that turn long-term soon. */
+export interface DeferralCandidate {
+  symbol: string; name: string; fundTaxType: string;
+  units: number; gain: number;
+  longTermOn: string; daysToWait: number;
+  taxNowLow: number; taxNowHigh: number; taxIfWait: number;
+  savingLow: number; savingHigh: number;
+  /** Exit load waiting also avoids; null when none or not entered. */
+  exitLoadAvoided: number | null;
+  note: string | null;
+}
+export interface DeferralResponse {
+  asOf: string; windowDays: number;
+  candidates: DeferralCandidate[];
+  notes: string[];
+}
+
+export interface TaxSummaryParams { fyStartYear?: number; totalIncome?: number; regime?: TaxRegime }
 export const taxApi = {
-  summary: (fyStartYear?: number) =>
-    apiClient.get<TaxResponse>(`/api/tax/summary${fyStartYear ? `?fyStartYear=${fyStartYear}` : ''}`),
+  summary: (p: TaxSummaryParams = {}) =>
+    apiClient.get<TaxResponse>('/api/tax/summary', { params: p }),
+  deferral: (withinDays?: number) =>
+    apiClient.get<DeferralResponse>('/api/tax/deferral', { params: { withinDays } }),
   // Blob response type so axios doesn't try to JSON-parse the CSV body.
   exportCsv: (financialYear?: string) =>
     apiClient.get<Blob>(`/api/tax/export`, {

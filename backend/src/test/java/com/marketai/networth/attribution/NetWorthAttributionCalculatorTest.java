@@ -53,10 +53,10 @@ class NetWorthAttributionCalculatorTest {
 
         assertThat(r.closes()).isFalse();
         assertThat(r.unexplained()).isEqualByComparingTo("10000.00");
-        // Refuses to produce a confident sentence built on numbers that do not add up.
+        // The gap is its own amount in the sentence, not folded into market movement.
         assertThat(r.summary())
-            .contains("cannot yet be explained")
-            .doesNotContain("from market movement");
+            .contains("₹10000.00 cannot yet be explained")
+            .contains("₹0.00 from market movement");
     }
 
     @Test

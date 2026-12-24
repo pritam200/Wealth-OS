@@ -121,6 +121,19 @@ public class MfPeerComparisonService {
                 loading.contains(key) || snap.peers().size() < universe.size(), fund, ranks, leaders));
     }
 
+    /**
+     * Metrics of the category peers already loaded for this scheme (same category, plan and
+     * growth option; the scheme itself excluded). Empty until {@link #compare} has loaded them.
+     */
+    public List<PeerMetrics> peersOf(String schemeCode) {
+        if (schemeCode == null) return List.of();
+        AmfiNavResult self = amfiNavService.findByCode(schemeCode.trim());
+        if (self == null || self.getCategory() == null) return List.of();
+        Snapshot snap = snapshots.get(self.getCategory() + "|" + isDirect(self.getSchemeName()));
+        if (snap == null) return List.of();
+        return snap.peers().stream().filter(p -> !p.schemeCode().equals(self.getSchemeCode())).toList();
+    }
+
     /** The strongest funds in a category, or none yet while its histories load. */
     public record CategoryLeaders(String category, List<PeerMetrics> leaders, boolean loading) {}
 
@@ -153,6 +166,35 @@ public class MfPeerComparisonService {
                 .sorted(Comparator.comparing((PeerMetrics p) -> by.apply(p.m())).reversed())
                 .limit(n).toList();
         return new CategoryLeaders(category, top, loading.contains(key));
+    }
+
+    /** Every Direct Growth scheme of one AMFI category with its metrics, as stored. */
+    public record CategorySnapshot(String category, List<PeerMetrics> peers, int universe, boolean loading, Instant builtAt) {}
+
+    /**
+     * All Direct Growth, open-ended schemes of an AMFI category with metrics from stored NAV
+     * history. Starts a background load when the snapshot is missing or old; until then it
+     * returns what is on hand (possibly nothing) with {@code loading} set.
+     */
+    public CategorySnapshot category(String category) {
+        List<AmfiNavResult> universe = amfiNavService.all().stream()
+                .filter(r -> category.equals(r.getCategory()))
+                .filter(r -> r.getSchemeType() == null || "Open Ended".equals(r.getSchemeType()))
+                .filter(r -> isGrowth(r.getSchemeName()) && isDirect(r.getSchemeName()))
+                .limit(MAX_PEERS)
+                .toList();
+        String key = category + "|true";
+        Snapshot snap = snapshots.get(key);
+        if (!universe.isEmpty() && (snap == null || snap.at().isBefore(Instant.now().minus(SNAPSHOT_TTL_HOURS, ChronoUnit.HOURS)))) {
+            loadInBackground(key, universe);
+        }
+        return new CategorySnapshot(category, snap == null ? List.of() : snap.peers(), universe.size(),
+                loading.contains(key), snap == null ? null : snap.at());
+    }
+
+    /** Distinct AMFI category names in the current scheme list. */
+    public List<String> categories() {
+        return amfiNavService.all().stream().map(AmfiNavResult::getCategory).filter(Objects::nonNull).distinct().sorted().toList();
     }
 
     private Optional<WindowRank> rankWindow(String window, MfPerformanceMetrics fund, List<PeerMetrics> peers,
@@ -210,11 +252,11 @@ public class MfPeerComparisonService {
         });
     }
 
-    static boolean isDirect(String name) {
+    public static boolean isDirect(String name) {
         return name != null && name.toLowerCase(Locale.ENGLISH).contains("direct");
     }
 
-    static boolean isGrowth(String name) {
+    public static boolean isGrowth(String name) {
         if (name == null) return false;
         String n = name.toLowerCase(Locale.ENGLISH);
         return n.contains("growth") && !n.contains("idcw") && !n.contains("dividend") && !n.contains("bonus");

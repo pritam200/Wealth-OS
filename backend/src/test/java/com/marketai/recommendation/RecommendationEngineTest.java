@@ -79,11 +79,38 @@ class RecommendationEngineTest {
     }
 
     @Test
+    @DisplayName("The next action follows the decision engine's verdict and quotes it; HOLD makes no trade call")
+    void followsTheDecision() {
+        AnalystAssessment strong = assessment("STRONG_BUY", "UPTREND", null);
+        strong.setConviction("HIGH");
+        strong.setDecisionSummary("Quality business at a fair price.");
+        when(analyst.assess(anyString(), any())).thenReturn(strong);
+        AnalystAssessment a = engine.recommend("X", "X", 5.0, 1000.0, 100000.0);
+        assertThat(a.getNextAction()).isEqualTo("ACCUMULATE");
+        assertThat(a.getNextActionReason()).contains("rates it STRONG BUY (high confidence)").contains("fair price");
+
+        when(analyst.assess(anyString(), any())).thenReturn(assessment("PARTIAL_SELL", "UPTREND", null));
+        AnalystAssessment trim = engine.recommend("X", "X", 12.0, 1000.0, 100000.0);
+        assertThat(trim.getNextAction()).isEqualTo("BOOK_PROFIT");
+        assertThat(trim.getNextActionReason()).contains("part of the gain");
+
+        when(analyst.assess(anyString(), any())).thenReturn(assessment("AVOID", "UPTREND", null));
+        assertThat(engine.recommend("X", "X", null, null, null).getNextAction()).isEqualTo("AVOID");
+        when(analyst.assess(anyString(), any())).thenReturn(assessment("AVOID", "UPTREND", null));
+        assertThat(engine.recommend("X", "X", 3.0, 1000.0, 100000.0).getNextAction()).isEqualTo("REVIEW");
+
+        when(analyst.assess(anyString(), any())).thenReturn(assessment("HOLD", "UPTREND", null));
+        assertThat(engine.recommend("X", "X", 5.0, 1000.0, 100000.0).getNextAction()).isEqualTo("CONTINUE");
+        when(analyst.assess(anyString(), any())).thenReturn(assessment("HOLD", "UPTREND", null));
+        assertThat(engine.recommend("X", "X", null, null, null).getNextAction()).isEqualTo(AnalystService.NO_ACTIONABLE_SIGNAL);
+    }
+
+    @Test
     @DisplayName("Research can stop a call, never start one: conflicting evidence turns a validated BUY into REVIEW")
     void conflictingResearchHoldsBackTheCall() {
         AnalystAssessment a = assessment("BUY", "UPTREND", 61);
         a.setResearchActionability("CONFLICTING_EVIDENCE");
-        a.setResearchReason("The validated quantitative call is BUY but research leans SELL.");
+        a.setResearchReason("The quantitative call is BUY but research leans SELL.");
         when(analyst.assess(anyString(), any())).thenReturn(a);
         AnalystAssessment out = engine.recommend("X", "X", 5.0, 1000.0, 100000.0);
         assertThat(out.getNextAction()).isEqualTo("REVIEW");

@@ -14,7 +14,7 @@ import static com.marketai.card.rewards.domain.RewardDataStatus.*;
  * does not say what counts toward a threshold (EMI, cash, fees), the row takes the cautious reading
  * (not counted) so progress is never overstated, and the note says so.
  *
- * <p>Not sourced, so absent on purpose: milestones for HDFC Regalia Gold, IndusInd Tiger, Federal
+ * <p>Not sourced, so absent on purpose: milestones for IndusInd Tiger, Federal
  * and ICICI Amazon Pay; ICICI's annual-fee reversal and milestone points (variant-specific, and the
  * ICICI card's variant is unconfirmed); HDFC's international-spend voucher (needs the currency of
  * each transaction, which expenses do not carry).
@@ -56,6 +56,56 @@ final class RewardMilestoneSeedData {
             .notes("₹50,000 of spends in the card year before the renewal date (MITC v4.21). Cash on Call, Balance Transfer "
                 + "and Cash Withdrawal are excluded. The card year is taken to start on the card's issue anniversary; HDFC counts "
                 + "to the renewal date, which can differ. EMI treatment is not stated, so EMI is left out.").build());
+
+        // ── HDFC Regalia Gold (read 24 Dec 2026) ──
+        String rg = "HDFC_REGALIA_GOLD";
+        String rgCounting = "Net retail spends by posting/settlement date, so a purchase near the window's end can count in the "
+            + "next one. EMI transactions do not count; refunds and reversals are taken back. Card closure, network change, "
+            + "upgrade or reissue resets progress.";
+        out.add(base(rg, "quarterly_voucher", "Quarterly spends voucher", MilestoneKind.SPEND_REWARD,
+            WindowKind.CALENDAR_QUARTER, "150000")
+            .rewardBasis("FIXED_INR").rewardInr(new BigDecimal("1500")).rewardIsCash(false)
+            .rewardLabel("₹1,500 voucher: Myntra, Nykaa, Reliance Digital or Marriott")
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(VERIFIED).sourceUrl(CardTermsSeedData.HDFC_RG_MILESTONE_TNC)
+            .notes("₹1,50,000 in a calendar quarter (Jan–Mar, Apr–Jun, Jul–Sep, Oct–Dec). Unlocks within 48 hours; download "
+                + "it on SmartBuy within 60 days of the quarter's end or it is lost. " + rgCounting).build());
+        out.add(base(rg, "annual_flight_voucher_750k", "Annual flight voucher (₹7.5 lakh)", MilestoneKind.SPEND_REWARD,
+            WindowKind.CARD_YEAR, "750000")
+            .rewardBasis("FIXED_INR").rewardInr(new BigDecimal("5000")).rewardIsCash(false)
+            .rewardLabel("₹5,000 flight voucher via SmartBuy")
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(VERIFIED).sourceUrl(CardTermsSeedData.HDFC_RG_MILESTONE_TNC)
+            .notes("₹7,50,000 in a card anniversary year (365 days from card set-up or the last upgrade/downgrade). Download "
+                + "within 60 days of the anniversary year's end. " + rgCounting).build());
+        out.add(base(rg, "annual_flight_voucher_500k", "Annual flight voucher (₹5 lakh)", MilestoneKind.SPEND_REWARD,
+            WindowKind.CARD_YEAR, "500000")
+            .rewardBasis("FIXED_INR").rewardInr(new BigDecimal("5000")).rewardIsCash(false)
+            .rewardLabel("₹5,000 flight voucher via SmartBuy")
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(PARTIAL).sourceUrl(CardTermsSeedData.HDFC_RG_PAGE)
+            .notes("The product page and HDFC's SmartBuy partner page give a ₹5,000 flight voucher at ₹5,00,000 and another at "
+                + "₹7,50,000; HDFC's milestone terms PDF names only the ₹7,50,000 one. The terms outrank the page, so this "
+                + "one is shown but not counted until the terms confirm it.").build());
+        out.add(base(rg, "renewal_fee_waiver", "Renewal fee waiver", MilestoneKind.FEE_WAIVER,
+            WindowKind.CARD_YEAR, "400000")
+            .rewardBasis("FIXED_INR").rewardInr(new BigDecimal("2950")).rewardIsCash(true)
+            .rewardLabel("Renewal fee waived (₹2,500 + 18% GST)")
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(VERIFIED).sourceUrl(CardTermsSeedData.HDFC_MITC)
+            .notes("₹4,00,000 a year (MITC v4.25, December 2026). The card year is taken to start on the card's issue "
+                + "anniversary; HDFC counts to the renewal date, which can differ. EMI treatment is not stated, so EMI is left out.").build());
+        out.add(base(rg, "welcome_memberships", "Welcome memberships", MilestoneKind.WELCOME,
+            WindowKind.DAYS_FROM_ISSUE, "100000")
+            .windowDays(90).rewardBasis("NONE")
+            .rewardLabel("Swiggy One and MMT Black Gold annual memberships")
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(VERIFIED).sourceUrl(CardTermsSeedData.HDFC_RG_MILESTONE_TNC)
+            .notes("₹1,00,000 of net retail spends within 90 days of card set-up or the last upgrade/downgrade; download "
+                + "within 60 days of the period's end. No rupee value is stated, so none is counted. " + rgCounting).build());
+        out.add(base(rg, "lounge_domestic_gate", "Domestic airport lounge access", MilestoneKind.ACCESS_GATE,
+            WindowKind.CALENDAR_QUARTER, "60000")
+            .rewardBasis("NONE").rewardLabel("3 domestic lounge visits in the next calendar quarter")
+            .effectiveFrom(java.time.LocalDate.of(2026, 4, 1))
+            .verifiedOn(CardTermsSeedData.READ_ON).verificationStatus(VERIFIED).sourceUrl(CardTermsSeedData.HDFC_RG_BOARDING_EDGE)
+            .notes("₹60,000 in a calendar quarter unlocks 3 visits in the next one, from the July 2026 quarter (April–June "
+                + "spend). Entry is by swiping the credit card; there is no voucher. Priority Pass visits inside India are "
+                + "charged $27 + taxes. What counts toward the ₹60,000 is not stated, so EMI, fees and cash are left out.").build());
 
         // ── IDFC FIRST ──
         out.add(base("IDFC_FIRST_REWARDS", "welcome_voucher", "Welcome voucher", MilestoneKind.WELCOME,
@@ -173,6 +223,7 @@ final class RewardMilestoneSeedData {
         Builder appliesNote(String s) { b.appliesNote(s); return this; }
         Builder effectiveFrom(java.time.LocalDate d) { b.effectiveFrom(d); return this; }
         Builder verificationStatus(RewardDataStatus s) { b.verificationStatus(s); return this; }
+        Builder verifiedOn(java.time.LocalDate d) { b.lastVerifiedAt(d); return this; }
         Builder sourceUrl(String s) { b.sourceUrl(s); return this; }
         Builder notes(String s) { b.notes(s); return this; }
         RewardMilestone build() { return b.build(); }

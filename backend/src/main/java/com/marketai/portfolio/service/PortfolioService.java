@@ -10,6 +10,7 @@ import com.marketai.portfolio.dto.PortfolioSummaryDto;
 import com.marketai.portfolio.entity.Holding;
 import com.marketai.portfolio.entity.Portfolio;
 import com.marketai.portfolio.entity.Transaction;
+import com.marketai.portfolio.util.XirrCalculator;
 import com.marketai.portfolio.repository.HoldingRepository;
 import com.marketai.portfolio.repository.PortfolioRepository;
 import com.marketai.portfolio.repository.TransactionRepository;
@@ -1193,17 +1194,6 @@ public class PortfolioService {
         return fixed;
     }
 
-    /**
-     * Real XIRR from this holding's actual BUY/SELL cash flows plus its current value as a
-     * final "as-if-sold-today" flow — replaces trusting {@link Holding#getXirr()}, a plain
-     * stored field populated only by manual entry or import, never verified against what the
-     * ledger implies. Falls back to that stored value only when the ledger itself can't
-     * produce a real answer (e.g. a holding with no transaction history at all, from an old
-     * bulk import) — a manual/unverified number is still better than blank.
-     */
-    private BigDecimal computeRealXirr(Holding h, List<Transaction> txns) {
-        return com.marketai.portfolio.util.XirrCalculator.holdingXirr(h, txns);
-    }
 
     /**
      * The single place quantity/averageCost is ever derived — always by replaying the full
@@ -1414,6 +1404,8 @@ public class PortfolioService {
                     if (div.signum() == 0 && h.getSymbol() != null) {
                         div = divBySymbol.getOrDefault(h.getSymbol().toUpperCase(), BigDecimal.ZERO);
                     }
+                    XirrCalculator.ReturnFigure ret = XirrCalculator.holdingReturn(
+                            h, txnsByHolding.getOrDefault(h.getId(), List.of()), LocalDate.now());
                     return PortfolioSummaryDto.HoldingDto.builder()
                             .id(h.getId())
                             .portfolioId(h.getPortfolio() != null ? h.getPortfolio().getId() : portfolioId)
@@ -1434,7 +1426,10 @@ public class PortfolioService {
                             .dpId(h.getDpId())
                             .clientId(h.getClientId())
                             .buyDate(h.getBuyDate())
-                            .xirr(computeRealXirr(h, txnsByHolding.getOrDefault(h.getId(), List.of())))
+                            .xirr(XirrCalculator.BASIS_XIRR.equals(ret.basis()) ? ret.valuePercent() : null)
+                            .returnBasis(ret.basis())
+                            .returnPercent(ret.valuePercent())
+                            .returnNote(ret.note())
                             .dividendsReceived(div.signum() > 0 ? div : null)
                             .priceAsOf(h.getPriceAsOf())
                             .valuationBasis(h.getValuationBasis().name())
@@ -1496,6 +1491,22 @@ public class PortfolioService {
             }
         }
 
+        if (mfNavHistoryService != null) {
+            LocalDate today = LocalDate.now();
+            for (Holding h : holdings) {
+                if (h.getAmfiSchemeCode() == null || h.getSymbol() == null) continue;
+                String key = h.getSymbol().toUpperCase();
+                if (dailyBarsBySymbol.containsKey(key)) continue;
+                List<com.marketai.market.entity.PriceHistory> navBars = new ArrayList<>();
+                for (var n : mfNavHistoryService.storedSeries(h.getAmfiSchemeCode(), today.minusYears(1), today)) {
+                    if (n.getNav() == null || n.getDate() == null) continue;
+                    navBars.add(com.marketai.market.entity.PriceHistory.builder()
+                        .symbol(key).date(n.getDate()).close(n.getNav()).build());
+                }
+                if (!navBars.isEmpty()) dailyBarsBySymbol.put(key, navBars);
+            }
+        }
+
         com.marketai.portfolio.util.PortfolioRiskCalculator.Metrics risk =
             com.marketai.portfolio.util.PortfolioRiskCalculator.compute(
                 holdings, txnsByHolding, quotesBySymbol, dailyBarsBySymbol, niftyBars, totalInvested, currentValue);
@@ -1524,6 +1535,10 @@ public class PortfolioService {
                 .volatility(risk.volatility())
                 .maxDrawdown(risk.maxDrawdown())
                 .xirr(risk.xirr())
+                .returnBasis(risk.portfolioReturn() == null ? null : risk.portfolioReturn().basis())
+                .returnPercent(risk.portfolioReturn() == null ? null : risk.portfolioReturn().valuePercent())
+                .returnNote(risk.portfolioReturn() == null ? null : risk.portfolioReturn().note())
+                .riskCoverage(risk.riskCoverage())
                 .cagr(risk.cagr())
                 .stocksInvested(sumWhere(holdings, false, Holding::getInvestedValue))
                 .stocksCurrentValue(sumWhere(holdings, false, Holding::getCurrentValue))

@@ -250,6 +250,37 @@ public final class PromptLibrary {
         + "Reply as a plain list, one finding per line, in the form: - [YYYY-MM-DD] Publisher: one-sentence factual finding. "
         + "If you find nothing material, reply: - none found.");
 
+    /**
+     * The analyst report: explains the decision engine's fixed verdict section by section. The
+     * rating, scores, caps and checks arrive as inputs; the model may only interpret them.
+     */
+    public static final PromptTemplate ANALYST_REPORT = new PromptTemplate("analyst-report", 1,
+        "You are a senior equity and mutual-fund research analyst writing an institutional research note on an Indian (NSE/BSE) "
+        + "security. The rating was produced by a deterministic scoring engine; you explain it, you never set or change it. "
+        + "RULES: "
+        + "(1) Never set, override, upgrade, downgrade or second-guess the rating, and do not recommend buying, selling or holding. "
+        + "Do not name any rating other than the one given. "
+        + "(2) Zero hallucination: use only the inputs below. Any field marked MISSING / NOT SCORED stays missing — say so, never estimate, "
+        + "infer or fill it. Never state a number, price, ratio, percentage, date or target that is not written in the inputs, and do not "
+        + "calculate new figures. "
+        + "(3) Point-in-time: use only inputs dated on or before the rating date. "
+        + "(4) Every statement cites, in its evidence list, the one to five input ids ([S..], [T..], [P..], [C..], [N..]) that support it. "
+        + "Engine-output lines have no id; cite nothing for statements that only restate them. "
+        + "(5) Lenders and insurers are exempt from debt-to-equity and interest-coverage analysis — say so instead of analysing them. "
+        + "(6) For a mutual fund, set the company sections (operatingReality, debtAndSolvency, governanceAndLiquidity, "
+        + "compoundingVsCyclicality, balanceSheetTrajectory) to {\"text\": \"Not applicable to a mutual fund.\", \"evidence\": []}. "
+        + "(7) Classify every news item by its id as HOLD_BACK_RISK (could stop the rating being acted on, e.g. governance, regulatory, "
+        + "earnings or debt risk) or NEUTRAL_SUPPORTIVE, without changing the rating. Scenario ranges are past outcomes, never targets. "
+        + "Reply with ONE JSON object and nothing else. A claim is {\"text\": string, \"evidence\": [ids]}. Shape: "
+        + "{\"executiveVerdict\": claim (why the engine reached this rating, naming any low-confidence fallback, failed check or cap), "
+        + "\"operatingReality\": claim (profitability, cash conversion of profit, free cash flow), "
+        + "\"debtAndSolvency\": claim, \"governanceAndLiquidity\": claim (promoter holding, pledge, traded value), "
+        + "\"compoundingVsCyclicality\": claim, \"balanceSheetTrajectory\": claim, "
+        + "\"priceVsFundamentals\": claim (price versus fundamentals and the benchmark, valuation versus its history), "
+        + "\"news\": [{\"id\": news id, \"classification\": \"HOLD_BACK_RISK\"|\"NEUTRAL_SUPPORTIVE\", \"text\": string}], "
+        + "\"pillars\": [{\"name\": pillar name exactly as given, \"text\": string, \"evidence\": [ids]}]} "
+        + "Keep each text to at most four sentences, plain and precise, for an informed retail investor.");
+
     /** Used only by Test Connection to confirm a model returns parseable JSON. */
     public static final PromptTemplate CONNECTION_CHECK = new PromptTemplate("connection-check", 1,
         "Return ONLY this JSON object and nothing else: {\"ok\": true}");
@@ -257,6 +288,6 @@ public final class PromptLibrary {
     public static java.util.List<PromptTemplate> all() {
         return java.util.List.of(EMAIL_CLASSIFICATION, TRANSACTION_EXTRACTION, SCAN_TRANSCRIPTION,
             ADVISOR_ROUTING, GENERAL_ANALYST, RESEARCH_ANALYST, RESEARCH_DEVILS_ADVOCATE,
-            RESEARCH_WEB, CONNECTION_CHECK);
+            RESEARCH_WEB, ANALYST_REPORT, CONNECTION_CHECK);
     }
 }

@@ -158,7 +158,7 @@ class ResearchOrchestratorTest {
                 .contains("[F6] Fundamentals: UNAVAILABLE — The quote and fundamentals could not be fetched")
                 .contains("[E1] FILING, PRIMARY, NSE, 2026-09-25")
                 .contains("NSE corporate actions: UNAVAILABLE")
-                .contains("Rating: NO_ACTIONABLE_SIGNAL (not validated)");
+                .contains("Rating: NO_ACTIONABLE_SIGNAL (no directional call)");
     }
 
     @Test

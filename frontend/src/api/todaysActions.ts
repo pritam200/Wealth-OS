@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { AnalystAssessment } from './analyst';
+import type { InvestmentDecision, Confidence, Horizon } from './decision';
 
 /* ── Portfolio context (mirrors backend PortfolioContext) ──────────────── */
 
@@ -39,78 +39,66 @@ export interface PortfolioContext {
 }
 
 /* ── Action buckets ──────────────────────────────────────────────────────
-   Mirrors backend TodaysActionsResponse exactly — see that file for the "why" behind each
-   field (e.g. maxAddWithoutBreachingGuideline is a ceiling, never a suggested buy amount). */
+   Mirrors backend TodaysActionsResponse — every entry carries the decision engine's full
+   InvestmentDecision, the same one the stock, fund and advisor screens show. There is no
+   gain-based "book profit" bucket: a holding is trimmed only when the engine says PARTIAL SELL. */
 
-export type AssetType = 'STOCK' | 'MF' | 'PORTFOLIO';
+export type AssetType = 'STOCK' | 'MF' | 'PORTFOLIO' | 'SUBSCRIPTION';
 
 export interface BuyAction {
-  /** The full assessment behind the action; absent for portfolio-level items. */
-  detail?: AnalystAssessment | null;
+  decision: InvestmentDecision;
   symbol: string; name: string; assetType: AssetType;
   currentValue: number; currentPercentOfEquity: number | null;
+  /** A ceiling from the position limit, never a suggested buy amount. */
   maxAddWithoutBreachingGuideline: number | null;
-  why: string; risk: string;
-  /** Historical hit rate (%) of the validated call behind this action; null when there is none. */
-  confidence: number | null;
+  guideline: string;
+  suggestedAmount: number | null; sizingBasis: string;
+  why: string; risk: string | null;
+  confidence: Confidence | null;
+  dataAsOf: string | null;
 }
 
 export interface SellReduceAction {
-  /** The full assessment behind the action; absent for portfolio-level items. */
-  detail?: AnalystAssessment | null;
+  decision: InvestmentDecision;
   symbol: string; name: string; assetType: AssetType;
   currentValue: number; pnlPercent: number | null;
-  action: 'FULL_EXIT' | 'SWITCH' | 'REDUCE';
-  why: string; riskReward: string; taxImpact: string | null;
-}
-
-export interface ReinvestmentTranche {
-  label: string; amount: number; percentOfTotal: number; condition: string;
-}
-export interface ReinvestmentPlan {
-  totalToRedeploy: number; tranches: ReinvestmentTranche[]; basis: string;
-}
-
-export interface BookProfitAction {
-  /** The full assessment behind the action; absent for portfolio-level items. */
-  detail?: AnalystAssessment | null;
-  symbol: string; name: string; assetType: AssetType;
-  currentValue: number; pnlPercent: number | null; currentProfitAmount: number | null;
-  suggestedBookPercent: number; suggestedBookAmount: number;
-  why: string; taxImpact: string | null;
-  reinvestmentPlan: ReinvestmentPlan;
+  action: 'FULL_EXIT' | 'REDUCE';
+  why: string; risk: string | null; sizing: string | null; taxImpact: string | null;
+  confidence: Confidence | null;
 }
 
 export interface HoldAction {
-  /** The full assessment behind the action; absent for portfolio-level items. */
-  detail?: AnalystAssessment | null;
+  decision: InvestmentDecision;
   symbol: string; name: string; assetType: AssetType;
   currentValue: number; pnlPercent: number | null; why: string;
 }
 
 export interface WatchAction {
-  /** The full assessment behind the action; absent for portfolio-level items. */
-  detail?: AnalystAssessment | null;
+  /** Absent for portfolio-level items. */
+  decision?: InvestmentDecision | null;
   symbol: string | null; name: string; assetType: AssetType;
   condition: string; why: string;
 }
 
 export interface NotAnalysed {
+  decision?: InvestmentDecision | null;
   symbol: string; name: string; assetType: AssetType; reason: string;
 }
 
 export interface TodaysActionsResponse {
   generatedAt: string;
   scopeNote: string;
+  horizon: Horizon;
+  horizonAssumed: boolean;
   portfolioContext: PortfolioContext;
   buy: BuyAction[];
   sellReduce: SellReduceAction[];
-  bookProfit: BookProfitAction[];
   hold: HoldAction[];
   watch: WatchAction[];
   notAnalysed: NotAnalysed[];
 }
 
 export const todaysActionsApi = {
-  get: () => apiClient.get<TodaysActionsResponse>('/api/todays-actions'),
+  get: (horizon?: Horizon | null) =>
+    apiClient.get<TodaysActionsResponse>('/api/todays-actions', { params: horizon ? { horizon } : undefined }),
 };

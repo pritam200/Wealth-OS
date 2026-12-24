@@ -117,9 +117,16 @@ public class MfPerformanceService {
         BigDecimal r1 = trailingReturn(asc, endNav, last, 1, false);
         BigDecimal r3 = trailingReturn(asc, endNav, last, 3, true);
         BigDecimal r5 = trailingReturn(asc, endNav, last, 5, true);
-        BigDecimal vol = annualisedVolatility(asc);
-        BigDecimal downsideVol = annualisedDownsideDeviation(asc);
+        // Volatility and downside deviation are measured over the same trailing window as the
+        // return they are divided into. Using the whole history here (as before) paired a 3Y return
+        // with, say, 12 years of volatility, and made Sharpe incomparable between young and old funds.
+        String riskWindow = r3 != null ? "3Y" : r1 != null ? "1Y" : null;
+        List<MfNavHistory> riskSample = riskWindow == null ? asc
+                : asc.subList(Math.max(0, indexOfLastOnOrBefore(asc, last.minusYears("3Y".equals(riskWindow) ? 3 : 1))), n);
+        BigDecimal vol = annualisedVolatility(riskSample);
+        BigDecimal downsideVol = annualisedDownsideDeviation(riskSample);
         BigDecimal basisReturn = r3 != null ? r3 : r1;
+        BigDecimal maxDd3 = r3 != null ? maxDrawdown(asc.subList(Math.max(0, indexOfLastOnOrBefore(asc, last.minusYears(3))), n)) : null;
 
         BigDecimal sharpe = null;
         if (basisReturn != null && vol != null && vol.signum() > 0) {
@@ -147,8 +154,10 @@ public class MfPerformanceService {
                 .return5YCagr(r5)
                 .annualisedVolatility(vol)
                 .maxDrawdownPercent(maxDrawdown(asc))
+                .maxDrawdown3YPercent(maxDd3)
                 .sharpeRatio(sharpe)
                 .sortinoRatio(sortino)
+                .riskWindow(riskWindow)
                 .rolling1YAvg(roll1 != null ? roll1.avg : null)
                 .rolling1YMin(roll1 != null ? roll1.min : null)
                 .rolling1YMax(roll1 != null ? roll1.max : null)

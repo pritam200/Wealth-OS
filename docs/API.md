@@ -54,7 +54,8 @@ displayed as "0%".
 |---|---|---|
 | GET | `/` | list portfolios |
 | POST | `/` | create |
-| GET | `/{id}/summary` | holdings + P&L + **real XIRR** computed from the ledger |
+| GET | `/{id}/summary` | holdings + P&L + **real XIRR** computed from the ledger (Brent-bracketed; flagged when cash flows allow more than one rate; absolute return, not annualised, under one year) |
+| GET | `/time-weighted-return?months=12` | time-weighted return, apart from the timing of deposits |
 | POST | `/{id}/holdings` | add holding (creates a BUY transaction) |
 | PUT | `/{portfolioId}/holdings/{holdingId}` | edit — writes **synthetic correction transactions**, never direct field overwrites |
 | DELETE | `/{portfolioId}/holdings/{holdingId}` | |
@@ -224,6 +225,9 @@ Status flips `ACTIVE → COMPLETED` once fully redeployed.
 | GET | `/catalog`, `/categories` | static Indian-card reference data |
 | POST | `/recommend` | `{category, amount, merchant?}` → ranked `RecommendResult[]` |
 | GET | `/points-tips` | best redemption path per card |
+| GET | `/optimizer` | yearly review: keep/downgrade/cancel per card with the fee plus GST, share of uncategorised spend, and a spend plan with milestone and fee-waiver gaps |
+| POST | `/rewards/best-card` | per-purchase ranking; `foreignSpend` (`NONE`, `FOREIGN_CURRENCY`, `DCC`) deducts the stored markup, or says it is not stored; rows carry `friction`, `reminders` and, on the winner, `why` |
+| GET | `/rewards/cards/{cardId}/catalog` | the card's terms in six buckets with source, date checked and status, plus a changelog |
 
 ---
 
@@ -253,14 +257,16 @@ double an already-imported bank alert. Merchant strings are normalised on both p
 | `/api/technical` | `GET /{symbol}` |
 | `/api/analyst` | `GET /{symbol}` — deterministic factor model + AI narrative |
 | `/api/recommendation` | `GET /{symbol}`, `GET /benchmarks`, `POST /mf` |
-| `/api/forecast` | `GET /indices`, `GET /` |
+| `/api/decision/scenarios` | `GET /?symbol=`, `GET /indices` (replaces the retired `/api/forecast`) |
 | `/api/news` | `GET /`, `GET /symbol/{symbol}` |
 | `/api/mf-nav` | `GET /?name=` — AMFI NAV lookup |
 | `/api/networth` | `GET /series`, `POST /snapshot` (**server-computed**, takes no body) |
 | `/api/goals` | `GET POST /`, `PUT DELETE /{id}` |
 | `/api/reminders` | `GET /` |
 | `/api/recurring-investments` | `GET POST /`, `DELETE /{id}` |
-| `/api/tax` | `GET /summary` |
+| `/api/tax` | `GET /summary?totalIncome=&regime=NEW\|OLD` (surcharge + cess, fund tax types), `GET /deferral?withinDays=`, `GET /export` |
+| `/api/rebalancing` | `GET /suggestions`, `GET PUT /targets`, `GET /plan?newMoney=` |
+| `/api/mf/terms` | `GET /`, `GET PUT /{schemeCode}` — exit-load schedule and tax type entered per scheme |
 | `/api/ai` | `POST /analyse-stock`, `/market-summary`, `/portfolio-review/{portfolioId}`, `/chat` |
 
 ---

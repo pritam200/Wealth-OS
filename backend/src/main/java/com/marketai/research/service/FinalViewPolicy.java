@@ -9,19 +9,20 @@ import java.util.Set;
 
 /**
  * How the quantitative assessment and the research are brought together — a fixed gate, not a
- * weighted score. A directional call needs both a validated quantitative edge and research that
+ * weighted score. A directional call needs both a quantitative call (the decision engine for a stock, the
+ * validated signal rule for an index) and research that
  * agrees; research alone never creates a call, and disagreement is shown as disagreement.
  *
  * <p>Funds (rated NOT_RATED) take their own path: a research flag, else INSUFFICIENT_DATA
  * without NAV history, else FUND_NOT_RATED. For everything else, rules in order:
  * <ol>
  *   <li>DATA_GATE — stale or insufficient price data: INSUFFICIENT_DATA.</li>
- *   <li>QUANT_ONLY — no research: a validated BUY/SELL stands, anything else is NO_ACTIONABLE_SIGNAL.</li>
+ *   <li>QUANT_ONLY — no research: a directional BUY/SELL stands, anything else is NO_ACTIONABLE_SIGNAL.</li>
  *   <li>RESEARCH_FLAG — research says CONFLICTING_EVIDENCE, RESEARCH_REQUIRED or INSUFFICIENT_DATA: that.</li>
- *   <li>CONFIRMED — validated call and research agree: the call, unless the review rates thesis risk HIGH (CONFLICTING_EVIDENCE).</li>
- *   <li>OPPOSED — validated call and research point opposite ways: CONFLICTING_EVIDENCE.</li>
- *   <li>NOT_CONFIRMED — validated call, research neutral: NO_ACTIONABLE_SIGNAL.</li>
- *   <li>NO_EDGE — no validated call: NO_ACTIONABLE_SIGNAL whatever the research leans.</li>
+ *   <li>CONFIRMED — directional call and research agree: the call, unless the review rates thesis risk HIGH (CONFLICTING_EVIDENCE).</li>
+ *   <li>OPPOSED — directional call and research point opposite ways: CONFLICTING_EVIDENCE.</li>
+ *   <li>NOT_CONFIRMED — directional call, research neutral: NO_ACTIONABLE_SIGNAL.</li>
+ *   <li>NO_EDGE — no directional call: NO_ACTIONABLE_SIGNAL whatever the research leans.</li>
  * </ol>
  */
 public final class FinalViewPolicy {
@@ -43,8 +44,8 @@ public final class FinalViewPolicy {
         }
         if (report == null) {
             return validated
-                    ? new FinalView(quant, "AI research unavailable — quantitative view only (validated " + quant + ").", "QUANT_ONLY", quant, null)
-                    : new FinalView("NO_ACTIONABLE_SIGNAL", "AI research unavailable — quantitative view only: no validated edge.", "QUANT_ONLY", quant, null);
+                    ? new FinalView(quant, "AI research unavailable — quantitative view only (" + quant + ").", "QUANT_ONLY", quant, null)
+                    : new FinalView("NO_ACTIONABLE_SIGNAL", "AI research unavailable — quantitative view only: no directional call.", "QUANT_ONLY", quant, null);
         }
         if (FLAGS.contains(lean)) {
             return new FinalView(lean, switch (lean) {
@@ -57,19 +58,19 @@ public final class FinalViewPolicy {
             String opposite = "BUY".equals(quant) ? "SELL" : "BUY";
             if (quant.equals(lean)) {
                 if (review != null && "HIGH".equals(review.getThesisRisk())) {
-                    return new FinalView("CONFLICTING_EVIDENCE", "The validated " + quant + " and the research agree, but the devil's-advocate review rates the risk to that thesis HIGH.",
+                    return new FinalView("CONFLICTING_EVIDENCE", "The quantitative " + quant + " and the research agree, but the devil's-advocate review rates the risk to that thesis HIGH.",
                             "CONFIRMED", quant, lean);
                 }
-                return new FinalView(quant, "Validated quantitative " + quant + " confirmed by research.", "CONFIRMED", quant, lean);
+                return new FinalView(quant, "The quantitative " + quant + " call is confirmed by research.", "CONFIRMED", quant, lean);
             }
             if (opposite.equals(lean)) {
-                return new FinalView("CONFLICTING_EVIDENCE", "The validated quantitative call is " + quant + " but research leans " + lean + ".", "OPPOSED", quant, lean);
+                return new FinalView("CONFLICTING_EVIDENCE", "The quantitative call is " + quant + " but research leans " + lean + ".", "OPPOSED", quant, lean);
             }
-            return new FinalView("NO_ACTIONABLE_SIGNAL", "Validated quantitative " + quant + " not confirmed by research (research: " + label(lean) + ").", "NOT_CONFIRMED", quant, lean);
+            return new FinalView("NO_ACTIONABLE_SIGNAL", "The quantitative " + quant + " call is not confirmed by research (research: " + label(lean) + ").", "NOT_CONFIRMED", quant, lean);
         }
         String why = "NO_ACTIONABLE_SIGNAL".equals(lean) || lean == null
                 ? "Neither the quantitative model nor the research finds an actionable signal."
-                : "Research leans " + lean + ", but there is no validated quantitative edge — research alone does not make a call.";
+                : "Research leans " + lean + ", but there is no quantitative call — research alone does not make a call.";
         return new FinalView("NO_ACTIONABLE_SIGNAL", why, "NO_EDGE", quant, lean);
     }
 

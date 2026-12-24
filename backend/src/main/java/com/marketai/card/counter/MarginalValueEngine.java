@@ -55,11 +55,7 @@ public class MarginalValueEngine {
 
         RouteEligibility.Verdict verdict =
             RouteEligibility.check(network, route, mcc, txnType, spend);
-        if (!verdict.eligible()) {
-            // A hard gate, evaluated before any reward maths. Ranking an unusable card by its
-            // reward rate produces impossible advice, not merely imperfect advice.
-            return Valuation.ineligible(verdict.reason());
-        }
+        if (!verdict.eligible()) return Valuation.ineligible(verdict.reason());
 
         BigDecimal accelerated = rewardCap == null ? spend : rewardCap.acceleratedPortion(spend);
         BigDecimal atBaseRate = spend.subtract(accelerated);
@@ -81,13 +77,32 @@ public class MarginalValueEngine {
         }
 
         BigDecimal surcharge = spend.multiply(nz(surchargeRate)).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal total = rewardValue.add(feeWaiverValue).subtract(surcharge);
+        String pastCap = atBaseRate.signum() > 0
+            ? " (₹" + atBaseRate.toPlainString() + " of this spend is past the cap and earns the base rate)"
+            : "";
+        return compose(rewardValue, BigDecimal.ZERO, feeWaiverValue, surcharge, pastCap);
+    }
 
+    /**
+     * The same gate and sum for callers that already priced each term, such as best-card ranking
+     * from issuer earn tables. Milestone value here already includes any fee waiver this purchase
+     * completes, so {@code feeWaiverValue} is only for waivers valued separately.
+     */
+    public Valuation combine(CardNetwork network, PaymentRoute route, String mcc, String txnType,
+                             BigDecimal spend, BigDecimal rewardValue, BigDecimal milestoneValue,
+                             BigDecimal feeWaiverValue, BigDecimal surcharge) {
+        RouteEligibility.Verdict verdict = RouteEligibility.check(network, route, mcc, txnType, spend);
+        if (!verdict.eligible()) return Valuation.ineligible(verdict.reason());
+        return compose(scale(rewardValue), scale(milestoneValue), scale(feeWaiverValue), scale(surcharge), "");
+    }
+
+    private static Valuation compose(BigDecimal rewardValue, BigDecimal milestoneValue, BigDecimal feeWaiverValue,
+                                     BigDecimal surcharge, String rewardNote) {
+        BigDecimal total = rewardValue.add(milestoneValue).add(feeWaiverValue).subtract(surcharge);
         StringBuilder why = new StringBuilder();
-        why.append("₹").append(rewardValue.toPlainString()).append(" in rewards");
-        if (atBaseRate.signum() > 0) {
-            why.append(" (₹").append(atBaseRate.toPlainString())
-               .append(" of this spend is past the cap and earns the base rate)");
+        why.append("₹").append(rewardValue.toPlainString()).append(" in rewards").append(rewardNote);
+        if (milestoneValue.signum() > 0) {
+            why.append("; ₹").append(milestoneValue.toPlainString()).append(" from a milestone this purchase completes");
         }
         if (feeWaiverValue.signum() > 0) {
             why.append("; ₹").append(feeWaiverValue.toPlainString())
@@ -96,10 +111,11 @@ public class MarginalValueEngine {
         if (surcharge.signum() > 0) {
             why.append("; less ₹").append(surcharge.toPlainString()).append(" surcharge");
         }
-
-        return new Valuation(true, null, rewardValue, BigDecimal.ZERO, feeWaiverValue,
+        return new Valuation(true, null, rewardValue, milestoneValue, feeWaiverValue,
             surcharge, total.setScale(2, RoundingMode.HALF_UP), why.toString());
     }
+
+    private static BigDecimal scale(BigDecimal v) { return nz(v).setScale(2, RoundingMode.HALF_UP); }
 
     private static BigDecimal nz(BigDecimal v) { return v == null ? BigDecimal.ZERO : v; }
 }

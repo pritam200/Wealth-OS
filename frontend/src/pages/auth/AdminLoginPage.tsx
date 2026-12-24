@@ -40,7 +40,7 @@ export function AdminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen app-canvas flex items-center justify-center p-4">
+    <div className="min-h-screen app-canvas auth-texture flex items-center justify-center p-4">
       <form onSubmit={submit} className="card p-6 w-full max-w-sm space-y-4" autoComplete="off">
         <div className="flex items-center gap-2 text-ink">
           <ShieldCheck className="text-brand-light" size={24} />

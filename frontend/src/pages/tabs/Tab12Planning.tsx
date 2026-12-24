@@ -4,11 +4,11 @@ import {
   TrendingUp, Coins, Landmark, Wallet, HelpCircle, Pencil, Pause, Play,
 } from 'lucide-react';
 import { reminderApi, goalApi, taxApi, GOAL_CATEGORIES } from '../../api/planning';
-import type { Reminder, GoalResponse, TaxResponse, GoalWhatIfResponse, GoalLinkOption, GoalLinkOptions } from '../../api/planning';
+import type { Reminder, GoalResponse, TaxResponse, TaxRegime, DeferralResponse, GoalWhatIfResponse, GoalLinkOption, GoalLinkOptions } from '../../api/planning';
 import { recurringInvestmentApi } from '../../api/recurringInvestment';
 import type { RecurringInvestmentResponse, RecurringInvestmentType, SipFrequency } from '../../api/recurringInvestment';
 import { StatTile } from '../../components/shared/StatTile';
-import { useMaskedText } from '../../hooks/useMasked';
+import { useMaskedText, useMaskedSentence } from '../../hooks/useMasked';
 import { LoadFailure } from '../../components/shared/LoadFailure';
 import { formatINR } from '../../utils/currency';
 import { localToday, errorText } from '../../utils/dates';
@@ -24,7 +24,7 @@ export function Tab12Planning() {
   return (
     <TabWorkspace className="!space-y-5">
       <PageHeader art="goals" Icon={Target} title="Financial Planning" subtitle="Goals, reminders and tax-saving progress in one place" />
-      <StickyToolbar title="Financial Planning" below={<SectionNav embedded items={PAGE_ANCHORS[12]} />} />
+      <StickyToolbar below={<SectionNav embedded items={PAGE_ANCHORS[12]} />} />
       <div id="planning-reminders" className="scroll-mt-anchor"><RemindersPanel /></div>
       <div id="planning-sips" className="scroll-mt-anchor"><ScheduledInvestmentsSection /></div>
       <div id="planning-goals" className="scroll-mt-anchor"><GoalsSection /></div>
@@ -605,14 +605,21 @@ function TaxSummary() {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [incomeInput, setIncomeInput] = useState('');
+  const [regime, setRegime] = useState<TaxRegime>('NEW');
+  const [applied, setApplied] = useState<{ totalIncome?: number; regime: TaxRegime }>({ regime: 'NEW' });
   const loadTax = useCallback(() => {
     setLoading(true); setFailed(false);
-    taxApi.summary()
+    taxApi.summary(applied)
       .then(r => setTax(r.data))
       .catch(() => setFailed(true))
       .finally(() => setLoading(false));
-  }, []);
+  }, [applied]);
   useEffect(() => { loadTax(); }, [loadTax]);
+  const applyIncome = () => {
+    const n = Number(incomeInput);
+    setApplied({ regime, totalIncome: incomeInput.trim() !== '' && Number.isFinite(n) && n >= 0 ? n : undefined });
+  };
 
   const handleExport = useCallback(() => {
     if (!tax) return;
@@ -667,12 +674,105 @@ function TaxSummary() {
               <span className="font-mono text-2xs text-gray-400">{maskText(fmtINR(tax.tdsDeducted ?? 0))}</span>
             </div>
           )}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-1 mb-3 text-2xs">
+            {tax.capitalGainsTax != null && (
+              <TaxRow label="Tax on capital gains (surcharge + cess)" value={maskText(fmtINR(tax.capitalGainsTax))} />
+            )}
+            {(tax.slabTaxedGains ?? 0) !== 0 && (
+              <TaxRow label="Debt/other-fund gains taxed at slab" value={maskText(fmtINR(tax.slabTaxedGains ?? 0))} />
+            )}
+            {(tax.longTermGainsWithoutExemption ?? 0) !== 0 && (
+              <TaxRow label="Long-term gains at 12.5%, no exemption" value={maskText(fmtINR(tax.longTermGainsWithoutExemption ?? 0))} />
+            )}
+            {(tax.unknownTreatmentGains ?? 0) !== 0 && (
+              <TaxRow label="Gains of funds with unknown tax type" value={maskText(fmtINR(tax.unknownTreatmentGains ?? 0))} warn />
+            )}
+            {tax.slabRateLow != null && tax.slabRateHigh != null && (
+              <TaxRow label="Slab rate assumed" value={tax.slabRateLow === tax.slabRateHigh ? pct(tax.slabRateLow) : `${pct(tax.slabRateLow)} – ${pct(tax.slabRateHigh)}`} />
+            )}
+            {tax.surchargeRate != null && (
+              <TaxRow label="Surcharge (slab income / gains & dividends)"
+                      value={`${pct(tax.surchargeRate)} / ${pct(tax.specialIncomeSurchargeRate ?? 0)}`} />
+            )}
+            {tax.totalIncomeUsed != null && (
+              <TaxRow label={tax.totalIncomeBasis === 'ENTERED' ? 'Total income (entered)' : 'Total income (recorded in app only)'}
+                      value={maskText(fmtINR(tax.totalIncomeUsed))} />
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2 mb-3">
+            <input type="number" min="0" value={incomeInput} onChange={e => setIncomeInput(e.target.value)}
+                   placeholder="Your total income for the year ₹ (optional)" aria-label="Total income for the year"
+                   className="input-field text-2xs flex-1 min-w-[12rem]" />
+            <select value={regime} onChange={e => setRegime(e.target.value as TaxRegime)} aria-label="Tax regime"
+                    className="input-field text-2xs w-auto">
+              <option value="NEW">New regime</option>
+              <option value="OLD">Old regime</option>
+            </select>
+            <button onClick={applyIncome} className="btn-secondary text-2xs py-1">Recalculate</button>
+          </div>
           <ul className="space-y-1">
             {tax.notes.map((n, i) => (
               <li key={i} className="text-2xs text-gray-500 flex gap-1.5"><span className="text-gray-700">•</span>{n}</li>
             ))}
           </ul>
+          <TaxDeferral />
         </>
+      )}
+    </div>
+  );
+}
+
+const pct = (f: number) => `${+(f * 100).toFixed(2)}%`;
+
+function TaxRow({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
+  return (
+    <div className="flex items-center justify-between gap-2">
+      <span className={warn ? 'text-neutral' : 'text-gray-500'}>{label}</span>
+      <span className="font-mono text-gray-300">{value}</span>
+    </div>
+  );
+}
+
+/** Lots that turn long-term soon, where waiting would lower the tax on a sale. */
+function TaxDeferral() {
+  const maskSentence = useMaskedSentence();
+  const [data, setData] = useState<DeferralResponse | null>(null);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => {
+    setFailed(false);
+    taxApi.deferral().then(r => setData(r.data)).catch(() => setFailed(true));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  if (failed) return <div className="mt-3"><LoadFailure what="holdings close to long-term" onRetry={load} /></div>;
+  if (!data) return null;
+  return (
+    <div className="mt-4 pt-3 border-t border-surface-border">
+      <h4 className="text-xs font-semibold text-ink mb-1">Worth waiting before selling</h4>
+      <p className="text-2xs text-gray-600 mb-2">Holdings in profit that turn long-term within {data.windowDays} days. Only matters if you were going to sell anyway.</p>
+      {data.candidates.length === 0 ? (
+        <p className="text-2xs text-gray-500">Nothing in profit turns long-term in that window.</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {data.candidates.map((c, i) => (
+            <li key={`${c.symbol}-${c.longTermOn}-${i}`} className="bg-surface-hover rounded p-2 text-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-gray-300 font-medium truncate">{c.name || c.symbol}</span>
+                <span className="text-gray-500 shrink-0">wait {c.daysToWait} day{c.daysToWait === 1 ? '' : 's'} (long-term on {c.longTermOn})</span>
+              </div>
+              <div className="text-gray-500 mt-0.5">
+                {maskSentence(`${+c.units} units, gain ${fmtINR(c.gain)}: tax now ${c.taxNowLow === c.taxNowHigh ? fmtINR(c.taxNowLow) : `${fmtINR(c.taxNowLow)} – ${fmtINR(c.taxNowHigh)}`}, after ${fmtINR(c.taxIfWait)} — saves ${c.savingLow === c.savingHigh ? fmtINR(c.savingLow) : `${fmtINR(c.savingLow)} – ${fmtINR(c.savingHigh)}`}`)}
+                {c.exitLoadAvoided != null && c.exitLoadAvoided > 0 && maskSentence(`, and avoids ${fmtINR(c.exitLoadAvoided)} exit load`)}
+              </div>
+              {c.note && <div className="text-gray-600 mt-0.5">{c.note}</div>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {data.notes.length > 0 && (
+        <ul className="space-y-1 mt-2">
+          {data.notes.map((n, i) => <li key={i} className="text-2xs text-gray-600">{n}</li>)}
+        </ul>
       )}
     </div>
   );

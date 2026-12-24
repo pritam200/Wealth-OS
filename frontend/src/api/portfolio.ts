@@ -30,6 +30,14 @@ export interface MergeSummary {
   skipped?: string[];
 }
 
+export interface TimeWeightedReturn {
+  from: string; to: string;
+  cumulativePercent: number | null; annualisedPercent: number | null;
+  periodsUsed: number; periodsSkipped: number;
+  /** Holdings left out of one or more months, with the reason. */
+  excluded: string[];
+}
+
 export const portfolioApi = {
   list: () =>
     apiClient.get<Portfolio[]>('/api/portfolios'),
@@ -43,6 +51,10 @@ export const portfolioApi = {
   /** Every portfolio the user owns, totalled on the server — use this, not a sum of getSummary calls. */
   getCombinedSummary: () =>
     apiClient.get<PortfolioSummary>('/api/portfolios/combined-summary'),
+
+  /** Time-weighted return over the last `months` months, all holdings; annualised only from a year. */
+  timeWeightedReturn: (months = 12) =>
+    apiClient.get<TimeWeightedReturn>('/api/portfolios/time-weighted-return', { params: { months } }).then(r => r.data),
 
   addHolding: (portfolioId: number, data: {
     symbol: string; name: string; quantity: number;

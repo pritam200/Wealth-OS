@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { CHART, tooltipStyle } from '../theme/chartTheme';
 import { marketApi } from '../api/market';
-import { recommendationApi, isInsufficient, NON_CALL_LABEL, PENDING_RETRY_MS } from '../api/analyst';
+import { recommendationApi, PENDING_RETRY_MS } from '../api/analyst';
+import { HoldingTrendBadge } from '../components/wealth/HoldingTrendBadge';
 import type { AnalystAssessment } from '../api/analyst';
 import { AiCopilot } from '../components/ai/AiCopilot';
 import { AnalysisDetails } from '../components/market/AnalysisDetails';
@@ -10,7 +11,7 @@ import { ValuationCard } from '../components/market/ValuationCard';
 import { ResearchPanel } from '../components/research/ResearchPanel';
 import { useResearch } from '../components/research/useResearch';
 import type { QuoteDto, TechnicalAnalysis, PriceHistory, NewsItem } from '../types';
-import { TrendingUp, TrendingDown, ExternalLink, HelpCircle, RotateCw, Loader2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, ExternalLink } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceLine } from 'recharts';
 import { format, subDays } from 'date-fns';
 
@@ -32,24 +33,6 @@ const fmtCrore = (n: number | null | undefined) => {
   return fmt(n);
 };
 
-// The verdict shown here comes from the centralized RecommendationEngine (the same call
-// AnalystPanel and HoldingTrendBadge make), never from the raw 4-vote technical signal —
-// that's what used to let this page say BUY while every other tab said BOOK PROFIT for the
-// very same stock.
-const VERDICT_TONE: Record<string, string> = {
-  ACCUMULATE:  'bg-bull/15 text-bull border-bull/30',
-  CONTINUE:    'bg-bull/15 text-bull border-bull/30',
-  BOOK_PROFIT: 'bg-neutral/15 text-neutral border-neutral/30',
-  EXIT:        'bg-bear/15 text-bear border-bear/30',
-  REVIEW:      'bg-neutral/15 text-neutral border-neutral/30',
-  HOLD:        'bg-gray-900 text-gray-400 border-surface-border',
-  AVOID:       'bg-bear/15 text-bear border-bear/30',
-  REBALANCE:   'bg-neutral/15 text-neutral border-neutral/30',
-  NO_ACTIONABLE_SIGNAL: 'bg-gray-900 text-gray-400 border-surface-border',
-  STALE_DATA:  'bg-transparent text-amber-300 border-dashed border-amber-500/50',
-};
-const verdictLabel = (a: string) => NON_CALL_LABEL[a] ?? a.replace(/_/g, ' ');
-
 const PRICE_TYPE_LABEL: Record<string, string> = {
   DELAYED_INTRADAY: 'Delayed intraday price',
   LAST_TRADED: 'Last traded (market closed)',
@@ -70,7 +53,6 @@ export function StockPage() {
   const [quote, setQuote] = useState<QuoteDto | null>(null);
   const [tech, setTech] = useState<TechnicalAnalysis | null>(null);
   const [assessment, setAssessment] = useState<AnalystAssessment | null>(null);
-  const [verdictFailed, setVerdictFailed] = useState(false);
   const [verdictAttempt, setVerdictAttempt] = useState(0);
   const [history, setHistory] = useState<PriceHistory[]>([]);
   const [news, setNews] = useState<NewsItem[]>([]);
@@ -95,15 +77,14 @@ export function StockPage() {
     }).finally(() => setLoading(false));
   }, [symbol]);
 
-  // Kept separate from the Promise.all above so a recommendation outage can't blank the
-  // whole page, and so a slow engine call doesn't hold up the quote/chart render.
+  // The technical-signal assessment feeds the detail section below; kept separate from the
+  // Promise.all above so an outage can't blank the whole page.
   useEffect(() => { setAssessment(null); setVerdictAttempt(0); }, [symbol]);
 
   useEffect(() => {
     if (!symbol) return;
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    setVerdictFailed(false);
     recommendationApi.get(symbol)
       .then(r => {
         if (!alive) return;
@@ -113,7 +94,7 @@ export function StockPage() {
           retry = setTimeout(() => { if (alive) setVerdictAttempt(n => n + 1); }, PENDING_RETRY_MS[verdictAttempt]);
         }
       })
-      .catch(() => { if (alive) setVerdictFailed(true); });
+      .catch(() => { /* technical detail only; the decision badge loads on its own */ });
     return () => { alive = false; if (retry) clearTimeout(retry); };
   }, [symbol, verdictAttempt, researched]);
 
@@ -356,16 +337,10 @@ export function StockPage() {
             <div className="flex items-start justify-between gap-3 mb-6">
               <div>
                 <h2 className="font-semibold text-ink">Technical Analysis</h2>
-                <p className="text-2xs text-gray-600 mt-0.5">Indicator values below · verdict from the recommendation engine</p>
+                <p className="text-2xs text-gray-600 mt-0.5">Indicator values below · the decision weighs them with fundamentals, valuation and risk</p>
               </div>
-              <EngineVerdict a={assessment} failed={verdictFailed}
-                pending={!!assessment?.historyPending && verdictAttempt < PENDING_RETRY_MS.length}
-                onRetry={() => setVerdictAttempt(n => n + 1)} />
+              <HoldingTrendBadge symbol={symbol!} name={assessment?.displayName ?? quote?.name ?? symbol} />
             </div>
-
-            {assessment?.nextActionReason && (
-              <p className="text-xs text-gray-400 leading-snug mb-4 -mt-2">{assessment.nextActionReason}</p>
-            )}
 
             <div className="grid grid-cols-2 gap-3 mb-4">
               {[
@@ -449,53 +424,5 @@ export function StockPage() {
       {/* AI Analysis */}
       <AiCopilot />
     </div>
-  );
-}
-
-// The headline verdict for this page. Sourced from /api/recommendation/{symbol} so it is
-// literally the same value AI Advisor, the Analyst panel and the holdings badge display.
-// When the engine says it doesn't have enough data, this shows a neutral "Insufficient data"
-// chip — never a fabricated BUY/HOLD/SELL.
-// A failed request and a still-downloading history are shown as such, not as "unavailable".
-function EngineVerdict({ a, failed, pending, onRetry }: { a: AnalystAssessment | null; failed: boolean; pending: boolean; onRetry: () => void }) {
-  if (failed) {
-    return (
-      <button type="button" onClick={onRetry} title="The recommendation engine didn't respond — click to try again."
-        className="inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-300 shrink-0">
-        <RotateCw size={16} /> Verdict failed to load · retry
-      </button>
-    );
-  }
-  if (pending) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-gray-500 shrink-0"
-        title="Price history for this symbol is still downloading; the verdict appears once it's in.">
-        <Loader2 size={16} className="animate-spin" /> Loading history…
-      </span>
-    );
-  }
-  if (!a) return <span className="inline-flex items-center gap-1 text-xs text-gray-600 shrink-0"><Loader2 size={16} className="animate-spin" /> Loading verdict…</span>;
-
-  if (isInsufficient(a)) {
-    return (
-      <span
-        title={a.nextActionReason ?? a.risks?.join(' · ') ?? 'Not enough stored price history to analyse this symbol.'}
-        className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full border border-dashed border-gray-700 text-gray-500 shrink-0"
-      >
-        <HelpCircle size={16} /> Insufficient data
-      </span>
-    );
-  }
-
-  return (
-    <span
-      title={a.nextActionReason ?? undefined}
-      className={`inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1 rounded-full border shrink-0 ${
-        VERDICT_TONE[a.nextAction] ?? VERDICT_TONE.NO_ACTIONABLE_SIGNAL
-      }`}
-    >
-      {verdictLabel(a.nextAction)}
-      {a.confidenceScore != null && <span className="font-normal opacity-75">· {a.confidenceScore}% historical hit rate</span>}
-    </span>
   );
 }

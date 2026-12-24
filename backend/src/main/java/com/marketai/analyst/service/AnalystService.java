@@ -25,9 +25,9 @@ import com.marketai.common.quality.DataQuality;
 
 /**
  * Assembles one stock's analysis from the canonical engines, keeping each kind of evidence
- * separate:
- *   TECHNICAL_SIGNAL — SignalEngine's call, which is the only input to the rating, and only
- *                      when it has a demonstrated edge on this instrument's history
+ * separate. The rating is the decision engine's ({@code StockDecisionService}), so this panel,
+ * the holdings badge and the decision report cannot disagree. Everything below is evidence:
+ *   TECHNICAL_SIGNAL — SignalEngine's call, validated against this instrument's history
  *   MARKET_TREND     — TrendModel label and evidence (descriptive)
  *   MOMENTUM         — position in the 52-week range, from stored history (descriptive)
  *   VALUATION        — P/E, P/B, ROE, D/E … with period, source and fetch time (descriptive;
@@ -53,6 +53,15 @@ public class AnalystService {
     private final SignalEngine signalEngine;
 
     public static final String NO_ACTIONABLE_SIGNAL = "NO_ACTIONABLE_SIGNAL";
+
+    /** Resolved lazily: the decision engine's own collaborators depend on this service. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.beans.factory.ObjectProvider<com.marketai.verdict.StockVerdicts> verdicts;
+
+    private com.marketai.verdict.StockVerdicts.Verdict decision(String symbol) {
+        com.marketai.verdict.StockVerdicts v = verdicts == null ? null : verdicts.getIfAvailable();
+        return v == null ? null : v.forSymbol(symbol).orElse(null);
+    }
 
     public AnalystAssessment assess(String symbol, String displayName) {
         String base = symbol.replace(".NS", "").replace(".BO", "");
@@ -85,28 +94,36 @@ public class AnalystService {
         List<String> positives = new ArrayList<>(), risks = new ArrayList<>();
         List<Factor> factors = new ArrayList<>();
 
-        /* TECHNICAL_SIGNAL — the only rating input */
-        String rating;
-        String conviction = null;
+        /* TECHNICAL_SIGNAL — evidence; the rating is the decision engine's */
         Integer hitRate = null;
         SignalPayload.Validation v = sig.getValidation();
+        if (sig.getSignal() == SignalPayload.Type.BUY || sig.getSignal() == SignalPayload.Type.SELL) {
+            boolean buy = sig.getSignal() == SignalPayload.Type.BUY;
+            hitRate = (int) Math.round((buy ? v.getBuyHitRate() : v.getSellHitRate()) * 100);
+        }
+        String rating;
+        String conviction = null;
+        String decisionSummary = null;
         switch (sig.getSignal()) {
-            case BUY, SELL -> {
-                rating = sig.getSignal().name();
-                boolean buy = sig.getSignal() == SignalPayload.Type.BUY;
-                double rate = buy ? v.getBuyHitRate() : v.getSellHitRate();
-                double edge = (buy ? v.getBuyHitRateCiLow() : v.getSellHitRateCiLow()) - (buy ? v.getBaseUpRate() : 1 - v.getBaseUpRate());
-                conviction = edge >= 0.10 ? "HIGH" : edge >= 0.05 ? "MEDIUM" : "LOW";
-                hitRate = (int) Math.round(rate * 100);
-            }
             case STALE_DATA -> rating = "STALE_DATA";
             case INSUFFICIENT_DATA -> rating = "INSUFFICIENT_DATA";
-            default -> rating = NO_ACTIONABLE_SIGNAL;
+            default -> {
+                com.marketai.verdict.StockVerdicts.Verdict d = decision(symbol);
+                if (d == null) {
+                    rating = NO_ACTIONABLE_SIGNAL;
+                    risks.add("The decision engine could not produce a decision for this stock right now.");
+                } else {
+                    rating = d.recommendation();
+                    conviction = d.confidence();
+                    decisionSummary = d.summary();
+                }
+            }
         }
         factors.add(Factor.builder().name("Technical signal").category("TECHNICAL_SIGNAL")
                 .reading(sig.getSignal().name() + (sig.getRuleOutput() != sig.getSignal() ? " (rule reads " + sig.getRuleOutput() + ")" : ""))
-                .note(v != null ? v.getSummary() : String.join(" ", sig.getRationale()))
-                .contributesToRating(true).weightPct(100).build());
+                .note((v != null ? v.getSummary() : String.join(" ", sig.getRationale()))
+                        + " Shown as evidence; the decision weighs it with fundamentals, valuation and risk.")
+                .contributesToRating(false).build());
 
         /* MARKET_TREND */
         String trend = ta.getTrend();
@@ -166,8 +183,9 @@ public class AnalystService {
                 .volume(ta.getVolume() != null ? ta.getVolume().getLatestVolume() : null)
                 .build();
 
-        String basis = String.format("Rating from the signal rule only, and only when its call has beaten the base rate on this stock's "
-                        + "history (%s). Trend, 52-week position, valuation and news are shown as evidence and do not move the rating. "
+        String basis = String.format("Rating from the decision engine, which scores fundamentals, growth, valuation, technicals and "
+                        + "risk for the default horizon and declines to decide when the data is too thin. The 20-session signal rule "
+                        + "(%s), trend, 52-week position and news on this panel are evidence. "
                         + "Computed from %d daily bars to %s (%s). Not investment advice.",
                 v != null ? v.getSummary() : "no validation possible", ta.getBarsAvailable(), ta.getLastBarDate(), ta.getSource());
 
@@ -176,7 +194,8 @@ public class AnalystService {
 
         return AnalystAssessment.builder()
                 .symbol(symbol).displayName(name).price(ta.getPrice().doubleValue())
-                .rating(rating).conviction(conviction)
+                .rating(rating).conviction(conviction).decisionSummary(decisionSummary)
+                .technicalSignal(sig.getSignal().name())
                 .compositeScore(hitRate != null ? Math.max(-100, Math.min(100, sig.getConfidence() == null ? 0 : (sig.getSignal() == SignalPayload.Type.SELL ? -sig.getConfidence() : sig.getConfidence()))) : null)
                 .confidenceScore(hitRate)
                 .factorBreakdown(factors)

@@ -16,6 +16,7 @@ import { ledgerApi } from '../../api/ledger';
 import type { CashAccount } from '../../api/ledger';
 import { useMaskedText } from '../../hooks/useMasked';
 import { SectionNav } from '../../components/shared/SectionNav';
+import { LoadFailure } from '../../components/shared/LoadFailure';
 import { PAGE_ANCHORS } from '../../navigation/anchors';
 
 const fmtINR = (n: number) =>
@@ -103,10 +104,7 @@ export function Tab17FinancialPlanner() {
 
   if (!ready) {
     return initError ? (
-      <div className="card text-xs text-bear flex items-center gap-2">
-        <AlertCircle size={16} /> Could not set up your household plan.
-        <button onClick={init} className="btn-secondary text-2xs px-2 py-1">Retry</button>
-      </div>
+      <LoadFailure what="your household plan" onRetry={init} />
     ) : <div className="h-40 rounded-3xl bg-surface-hover animate-pulse" />;
   }
 

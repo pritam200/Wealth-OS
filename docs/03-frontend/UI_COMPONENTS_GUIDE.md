@@ -66,8 +66,20 @@ miscategorized-investment expense rows (`expenseApi.purgeMiscategorizedInvestmen
 
 ## Tab 11 — Cards & Rewards (`Tab11Cards.tsx`)
 
-Card list, reward wallet/points value, `wealth/CardOptimizer` (best-card recommender),
-`wealth/CardBreakEven` (fee break-even calculator).
+A wallet hero (each card drawn with `wealth/CardFace`, its due and limit used, then totals), then one view at a
+time, picked from `shared/Tabs` in its `tiles` variant:
+
+| View | Component(s) |
+|---|---|
+| Best card | `wealth/BestCardSearch`: per-purchase ranking after fees, with reminders and why the top card won |
+| Points | `wealth/PointsWalletPanel`, `CreditCardSection parts={['rewards']}` |
+| Yearly review | `wealth/CardYearReview`: keep/downgrade/cancel with fee + GST, spend plan, milestone gaps |
+| Card terms | `wealth/CardTermsCatalog`: six buckets with sources, status and changelog |
+| My cards | `CreditCardSection parts={['cards', 'statements']}` |
+| Explore | `CreditCardSection parts={['explore']}`: which card to get next, benefits guide |
+
+Each tile carries the section's anchor id (`PAGE_ANCHORS[11]`), and focusing a tile selects it, so a palette link
+to a section opens the right view. The chosen view is kept for the browser session.
 
 ## Tab 12 — Financial Planning (`Tab12Planning.tsx`, 326 lines)
 

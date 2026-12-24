@@ -844,6 +844,22 @@ public class EmailLLMParserService {
                     continue;
                 }
 
+                // Grounding is a veto the model's own score cannot outvote. The model score stays
+                // as a floor below until the golden-set harness measures how well it is calibrated.
+                com.marketai.document.confidence.ConfidenceVector cv =
+                    com.marketai.document.confidence.ConfidenceVector.forExtractedLine(
+                        json.str(tNode, "evidence"), json.decimal(tNode, "amount_inr"), sourceText, overallConfidence);
+                if (cv.hasBlockingFailure()) {
+                    String reason = "Not every value could be found in the " + (src.isDocument() ? "document" : "email")
+                        + " (" + String.join("; ", cv.notes()) + "), so it is not imported automatically.";
+                    enqueueItemForReview(userId, gmailMessageId, itemIndex, from, subject, overallConfidence, tNode, pe, reason);
+                    ledger.record(event.toBuilder().state(EventState.REQUIRES_REVIEW).reason(reason)
+                        .validationStatus(FAILED).dedupStatus(NOT_CHECKED).build());
+                    chunkQueued++;
+                    itemIndex++;
+                    continue;
+                }
+
                 if (overallConfidence == null || overallConfidence < minConfidence) {
                     String reason = overallConfidence == null
                         ? "The extractor did not report a usable confidence score."

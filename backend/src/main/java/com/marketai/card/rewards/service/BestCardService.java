@@ -1,6 +1,9 @@
 package com.marketai.card.rewards.service;
 
+import com.marketai.card.counter.MarginalValueEngine;
 import com.marketai.card.entity.CreditCard;
+import com.marketai.card.route.CardNetwork;
+import com.marketai.card.route.PaymentRoute;
 import com.marketai.card.repository.CreditCardRepository;
 import com.marketai.card.rewards.api.RewardDtos.*;
 import com.marketai.card.rewards.domain.ValuationMode;
@@ -31,7 +34,7 @@ import java.util.*;
 public class BestCardService {
 
     /** Points batch used to price redemption fees and minimums when valuing future earn. */
-    static final long REFERENCE_BATCH = 10_000;
+    public static final long REFERENCE_BATCH = 10_000;
     private static final int STALE_AFTER_DAYS = 90;
 
     private final CreditCardRepository cards;
@@ -40,6 +43,8 @@ public class BestCardService {
     private final RewardProgramResolver resolver;
     private final MilestoneAssembler milestones;
     private final List<CapUsageProvider> capProviders;
+    private final MarginalValueEngine valueEngine;
+    private final CardTermsService terms;
 
     public BestCardResponse rank(Long userId, BestCardRequest req) {
         return rank(userId, cards.findByUserIdOrderByCreatedAtDesc(userId), req);
@@ -52,10 +57,11 @@ public class BestCardService {
         SpendContext ctx = new SpendContext(req.getAmount(), category, req.getMerchant(), req.getMcc(),
             req.getOnline(), date, null);
         RewardCatalog catalog = catalogService.load();
+        CardTermsService.ForeignSpend foreign = CardTermsService.ForeignSpend.parse(req.getForeignSpend());
 
         List<CardRanking> rows = new ArrayList<>();
         for (CreditCard card : userCards) {
-            rows.add(evaluate(userId, card, ctx, catalog, mode, req.getGoal(), req.getPartnerValues()));
+            rows.add(evaluate(userId, card, ctx, req.getTxnType(), catalog, mode, req.getGoal(), req.getPartnerValues(), foreign));
         }
         rows.sort(Comparator
             .comparing(CardRanking::eligible).reversed()
@@ -64,21 +70,50 @@ public class BestCardService {
         List<CardRanking> ranked = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             CardRanking r = rows.get(i);
-            ranked.add(withRank(r, i + 1, i == 0 && r.eligible()));
+            boolean best = i == 0 && r.eligible();
+            ranked.add(withRank(r, i + 1, best, best ? why(r, rows.size() > 1 ? rows.get(1) : null) : null));
+        }
+        List<String> assumptions = assumptions(mode);
+        if (foreign != CardTermsService.ForeignSpend.NONE) {
+            assumptions.add(foreign == CardTermsService.ForeignSpend.DCC
+                ? "Paid in rupees to a foreign merchant (DCC): the card's DCC markup and GST are deducted where stored."
+                : "Charged in a foreign currency: the card's forex markup and GST are deducted where stored.");
         }
         return new BestCardResponse(mode.name(), req.getGoal(), req.getAmount(), category, date, ranked,
-            assumptions(mode), catalog.partners());
+            assumptions, catalog.partners());
     }
 
-    private CardRanking evaluate(Long userId, CreditCard card, SpendContext ctx, RewardCatalog catalog,
-                                 ValuationMode mode, String goal, Map<String, BigDecimal> partnerValues) {
+    /** One line on what separates the top card from the next; components are compared, never invented. */
+    static String why(CardRanking best, CardRanking next) {
+        if (next == null || !next.eligible()) {
+            return next == null ? "Your only card." : "The only card that is eligible for this purchase.";
+        }
+        BigDecimal gap = best.netValue().subtract(next.netValue());
+        if (gap.signum() == 0) return "Ties with " + next.cardName() + " at ₹" + money(best.netValue()) + "; either works.";
+        List<String> parts = new ArrayList<>();
+        BigDecimal rewardGap = best.rewardValue().subtract(next.rewardValue());
+        if (rewardGap.signum() > 0) parts.add("₹" + money(rewardGap) + " more in rewards");
+        BigDecimal msGap = best.milestoneValue().subtract(next.milestoneValue());
+        if (msGap.signum() > 0) parts.add("₹" + money(msGap) + " from completing a milestone");
+        BigDecimal feeGap = next.surcharge().add(next.friction()).subtract(best.surcharge().add(best.friction()));
+        if (feeGap.signum() > 0) parts.add("₹" + money(feeGap) + " less in fees");
+        String because = parts.isEmpty() ? "" : " (" + String.join(", ", parts) + ")";
+        return "Beats " + next.cardName() + " by ₹" + money(gap) + because + ".";
+    }
+
+    private static String money(BigDecimal v) { return v.setScale(2, RoundingMode.HALF_UP).toPlainString(); }
+
+    private CardRanking evaluate(Long userId, CreditCard card, SpendContext ctx, String txnType, RewardCatalog catalog,
+                                 ValuationMode mode, String goal, Map<String, BigDecimal> partnerValues,
+                                 CardTermsService.ForeignSpend foreign) {
         String network = card.getNetwork() != null ? card.getNetwork() : "";
         String ineligible = CardService.checkEligibility(network, ctx.category(), ctx.merchant());
+        Gate gate = new Gate(CardNetwork.parse(network), route(ctx.category()), ctx.mcc(), txnType, ctx.amount());
         int balance = ledger.getBalance(card.getId(), card.getPointsBalance());
         Optional<RewardProgramResolver.Match> match = resolver.resolve(catalog, userId, card);
 
         if (match.isEmpty() || (!match.get().program().hasEarnRules() && match.get().program().options().isEmpty())) {
-            return catalogFallback(card, ctx, ineligible, balance);
+            return catalogFallback(card, ctx, gate, ineligible, balance, List.of(), foreign);
         }
         RewardProgramView program = match.get().program();
         List<String> caveats = new ArrayList<>();
@@ -94,15 +129,24 @@ public class BestCardService {
         if (program.hasEarnRules()) {
             earn = EarnCalculator.compute(program.earnRules(), ctx, capUsed);
         } else {
-            BigDecimal pv = card.getPointValue() != null && card.getPointValue().signum() > 0
-                ? card.getPointValue() : new BigDecimal("0.25");
+            // Estimating points from a rupee rate needs both the rate and the card's point value;
+            // with either missing the points are left out and the card says so, never guessed.
+            BigDecimal pv = card.getPointValue();
             BigDecimal rate = catalogRate(card, ctx);
-            long pts = ctx.amount().multiply(rate).divide(BigDecimal.valueOf(100), 8, RoundingMode.HALF_UP)
-                .divide(pv, 0, RoundingMode.FLOOR).longValue();
-            earn = new EarnResult(pts, pts, null, "Catalog rate " + rate.stripTrailingZeros().toPlainString() + "%",
-                false, null, false, null, BigDecimal.ZERO, List.of(),
-                List.of("No earn table is stored for this programme; points are estimated from the card's catalog rate."));
-            pointsEstimated = true;
+            if (rate == null) {
+                earn = EarnResult.none("No earn table is stored for this programme and no reward rate is saved for "
+                    + ctx.category() + " on this card, so its points here are not counted.");
+            } else if (pv == null || pv.signum() <= 0) {
+                earn = EarnResult.none("No earn table is stored for this programme and no point value is saved for "
+                    + "this card, so its catalog rate cannot be turned into points. Save what a point is worth to include them.");
+            } else {
+                long pts = ctx.amount().multiply(rate).divide(BigDecimal.valueOf(100), 8, RoundingMode.HALF_UP)
+                    .divide(pv, 0, RoundingMode.FLOOR).longValue();
+                earn = new EarnResult(pts, pts, null, "Catalog rate " + rate.stripTrailingZeros().toPlainString() + "%",
+                    false, null, false, null, BigDecimal.ZERO, List.of(),
+                    List.of("No earn table is stored for this programme; points are estimated from the card's catalog rate."));
+                pointsEstimated = true;
+            }
         }
 
         PointValuation valuation = PointValuator.value(program, catalog.partners(), partnerValues,
@@ -113,20 +157,31 @@ public class BestCardService {
         BigDecimal cashFloor = valueOf(points, valuation.cashFloor());
         BigDecimal bestAvail = valueOf(points, valuation.best());
         if (valuation.chosen() == null && earn.points() > 0) {
-            BigDecimal pv = card.getPointValue() != null ? card.getPointValue() : BigDecimal.ZERO;
-            rewardValue = points.multiply(pv);
-            cashFloor = rewardValue;
-            bestAvail = rewardValue;
-            caveats.add("No redemption route with a stated value is stored; using the card's saved point value of ₹"
-                + pv.stripTrailingZeros().toPlainString() + ".");
+            BigDecimal pv = card.getPointValue();
+            if (pv != null && pv.signum() > 0) {
+                rewardValue = points.multiply(pv);
+                cashFloor = rewardValue;
+                bestAvail = rewardValue;
+                caveats.add("No redemption route with a stated value is stored; using the card's saved point value of ₹"
+                    + pv.stripTrailingZeros().toPlainString() + ".");
+            } else {
+                caveats.add("The " + earn.points() + " points this earns are not counted: no redemption route with a stated value "
+                    + "is stored and no point value is saved for this card. Save what a point is worth to include them.");
+            }
         }
         MilestoneAssembler.Result ms = milestones.assemble(userId, card.getId(), program.programKey(),
             match.get().variantAssumed(), ctx.date(),
             valuation, mode, ctx);
         BigDecimal milestone = ms.countedValue();
         BigDecimal surcharge = earn.surchargeInr() == null ? BigDecimal.ZERO : earn.surchargeInr();
-        BigDecimal net = rewardValue.add(milestone).subtract(surcharge).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal floorNet = cashFloor.add(milestone).subtract(surcharge).setScale(2, RoundingMode.HALF_UP);
+        CardTermsService.Friction friction = terms.friction(program.programKey(), ctx, foreign, surcharge);
+        BigDecimal cost = surcharge.add(friction.amount());
+        MarginalValueEngine.Valuation chosenValue = gate.value(valueEngine, rewardValue, milestone, cost);
+        MarginalValueEngine.Valuation floorValue = gate.value(valueEngine, cashFloor, milestone, cost);
+        if (ineligible == null && !chosenValue.eligible()) ineligible = "Not eligible — " + chosenValue.ineligibleReason() + ".";
+        BigDecimal net = gate.total(chosenValue, rewardValue, milestone, cost);
+        BigDecimal floorNet = gate.total(floorValue, cashFloor, milestone, cost);
+        List<String> reminders = terms.reminders(program.programKey(), ctx, ms.milestones());
 
         if (earn.excluded()) caveats.add("Earns no points here: " + earn.exclusionReason());
         if (earn.capReached()) caveats.add("The monthly cap on this rule clips the points earned.");
@@ -156,15 +211,24 @@ public class BestCardService {
             scale(rewardValue), scale(cashFloor), scale(bestAvail), scale(milestone), scale(surcharge), net,
             pct(net, amount), pct(floorNet, amount), RouteDescriber.route(valuation.chosen()),
             RouteDescriber.route(valuation.cashFloor()), RouteDescriber.route(valuation.best()),
-            match.get().variantAssumed(), match.get().alternatives(), balance, dedupe(caveats), ms.milestones());
+            match.get().variantAssumed(), match.get().alternatives(), balance, dedupe(caveats), ms.milestones(),
+            friction.amount(), friction.notes(), reminders, null);
     }
 
-    private CardRanking catalogFallback(CreditCard card, SpendContext ctx, String ineligible, int balance) {
+    private CardRanking catalogFallback(CreditCard card, SpendContext ctx, Gate gate, String ineligible, int balance,
+                                        List<String> leadCaveats, CardTermsService.ForeignSpend foreign) {
         BigDecimal rate = catalogRate(card, ctx);
-        BigDecimal reward = ctx.amount().multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
-        List<String> caveats = new ArrayList<>();
-        caveats.add("This card's reward programme is not in the valuation data, so its saved reward rate of "
-            + rate.stripTrailingZeros().toPlainString() + "% is used as is.");
+        List<String> caveats = new ArrayList<>(leadCaveats);
+        BigDecimal reward;
+        if (rate == null) {
+            reward = BigDecimal.ZERO;
+            caveats.add("No reward rate is saved for " + ctx.category() + " on this card, so its reward is not counted. "
+                + "Add the rate to rank it properly.");
+        } else {
+            reward = ctx.amount().multiply(rate).divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
+            caveats.add("This card's reward programme is not in the valuation data, so its saved reward rate of "
+                + rate.stripTrailingZeros().toPlainString() + "% is used as is.");
+        }
         Optional<CardCatalog.CatalogCard> cat = CardCatalog.byName(card.getName());
         if (cat.isPresent() && cat.get().monthlyCashbackCap != null) {
             BigDecimal headroom = cat.get().monthlyCashbackCap
@@ -174,23 +238,48 @@ public class BestCardService {
                 caveats.add("Limited by the monthly cap on this card.");
             }
         }
+        MarginalValueEngine.Valuation v = gate.value(valueEngine, reward, BigDecimal.ZERO, BigDecimal.ZERO);
+        if (ineligible == null && !v.eligible()) ineligible = "Not eligible — " + v.ineligibleReason() + ".";
+        BigDecimal net = gate.total(v, reward, BigDecimal.ZERO, BigDecimal.ZERO);
+        CardTermsService.Friction friction = CardTermsService.friction(List.of(), ctx, foreign, BigDecimal.ZERO, false);
         return new CardRanking(null, false, card.getId(), card.getName(), card.getIssuer(), card.getNetwork(),
             card.getLastFour(), ineligible == null, ineligible, null, null, null, "CATALOG_RATE", null, false,
             "Saved reward rate", scale(reward), scale(reward), scale(reward), BigDecimal.ZERO, BigDecimal.ZERO,
-            scale(reward), pct(reward, ctx.amount()), pct(reward, ctx.amount()), null, null, null,
-            false, List.of(), balance, caveats, List.of());
+            net, pct(net, ctx.amount()), pct(net, ctx.amount()), null, null, null,
+            false, List.of(), balance, caveats, List.of(), friction.amount(), friction.notes(), List.of(), null);
     }
 
+    static PaymentRoute route(String category) {
+        return "UPI".equalsIgnoreCase(category) ? PaymentRoute.UPI_P2M : PaymentRoute.CARD_NUMBER;
+    }
+
+    /**
+     * The payment as the route gate sees it. An ineligible card keeps its computed value so the
+     * user can see what it would have earned; eligibility, not value, puts it at the bottom.
+     */
+    private record Gate(CardNetwork network, PaymentRoute route, String mcc, String txnType, BigDecimal amount) {
+        MarginalValueEngine.Valuation value(MarginalValueEngine engine, BigDecimal reward, BigDecimal milestone,
+                                            BigDecimal surcharge) {
+            return engine.combine(network, route, mcc, txnType, amount, reward, milestone, BigDecimal.ZERO, surcharge);
+        }
+
+        BigDecimal total(MarginalValueEngine.Valuation v, BigDecimal reward, BigDecimal milestone, BigDecimal surcharge) {
+            if (v.eligible()) return v.total();
+            return reward.add(milestone).subtract(surcharge).setScale(2, RoundingMode.HALF_UP);
+        }
+    }
+
+    /** Null when the card has no saved rate for this category or for "Other". */
     private BigDecimal catalogRate(CreditCard card, SpendContext ctx) {
-        BigDecimal rate = card.getRewardRates() == null ? BigDecimal.ONE
-            : card.getRewardRates().getOrDefault(ctx.category(), card.getRewardRates().getOrDefault("Other", BigDecimal.ONE));
+        Map<String, BigDecimal> rates = card.getRewardRates() == null ? Map.of() : card.getRewardRates();
+        BigDecimal rate = rates.getOrDefault(ctx.category(), rates.get("Other"));
         if (ctx.merchant() != null && !ctx.merchant().isBlank()) {
             Optional<CardCatalog.CatalogCard> cat = CardCatalog.byName(card.getName());
             if (cat.isPresent() && cat.get().merchantBonusRates != null) {
                 String ml = ctx.merchant().toLowerCase(Locale.ROOT);
                 for (Map.Entry<String, BigDecimal> e : cat.get().merchantBonusRates.entrySet()) {
                     if (ml.contains(e.getKey())) {
-                        if (e.getValue().compareTo(rate) > 0) rate = e.getValue();
+                        if (rate == null || e.getValue().compareTo(rate) > 0) rate = e.getValue();
                         break;
                     }
                 }
@@ -257,12 +346,13 @@ public class BestCardService {
         return new ArrayList<>(new LinkedHashSet<>(in));
     }
 
-    private static CardRanking withRank(CardRanking r, int rank, boolean best) {
+    private static CardRanking withRank(CardRanking r, int rank, boolean best, String why) {
         return new CardRanking(rank, best, r.cardId(), r.cardName(), r.issuer(), r.network(), r.lastFour(),
             r.eligible(), r.ineligibilityNote(), r.programKey(), r.programName(), r.currencyName(),
             r.valuationBasis(), r.pointsEarned(), r.pointsEstimated(), r.earnRule(), r.rewardValue(),
             r.cashFloorValue(), r.bestAvailableValue(), r.milestoneValue(), r.surcharge(), r.netValue(),
             r.effectivePct(), r.cashFloorPct(), r.route(), r.cashFloorRoute(), r.bestRoute(), r.variantAssumed(),
-            r.alternativeVariants(), r.currentBalance(), r.caveats(), r.milestones());
+            r.alternativeVariants(), r.currentBalance(), r.caveats(), r.milestones(),
+            r.friction(), r.frictionNotes(), r.reminders(), why);
     }
 }

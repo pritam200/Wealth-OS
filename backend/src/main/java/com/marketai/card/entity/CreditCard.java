@@ -46,8 +46,8 @@ public class CreditCard {
     private Integer pointsBalance = 0;
 
     @Column(name = "point_value", precision = 8, scale = 4)
-    @Builder.Default
-    private BigDecimal pointValue = new BigDecimal("0.25"); // ₹ per point
+    /** ₹ per point; null until the user or the catalog states it. */
+    private BigDecimal pointValue;
 
     @Column(name = "billing_day")
     private Integer billingDay;

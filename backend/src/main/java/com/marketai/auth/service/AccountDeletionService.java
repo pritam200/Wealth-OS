@@ -30,7 +30,7 @@ public class AccountDeletionService {
 
     private static final int MAX_DEPTH = 8;
     private record Fk(String childTable, String childCol, String parentCol) {}
-    private record Schema(Set<String> userTables, Map<String, List<Fk>> children) {}
+    private record Schema(Set<String> userTables, Map<String, List<Fk>> children, boolean postgres) {}
 
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
@@ -54,6 +54,9 @@ public class AccountDeletionService {
                 "This account is a console administrator set on the server (ADMIN_EMAILS). Remove it there first.");
         Schema s = schema();
         Long id = user.getId();
+        // Transaction-local: lets the append-only recommendation_history trigger (V18) accept this
+        // account's deletes, and nothing else.
+        if (s.postgres()) jdbc.queryForObject("SELECT set_config('marketai.account_erasure', 'on', true)", String.class);
         for (String t : s.userTables()) purge(s, t, "user_id = ?", id, 0);
         jdbc.update("DELETE FROM email_otps WHERE email = ?", user.getEmail());
         purge(s, "users", "id = ?", id, 0);
@@ -96,7 +99,7 @@ public class AccountDeletionService {
                         .add(new Fk(t, r.getString("FKCOLUMN_NAME").toLowerCase(Locale.ROOT), r.getString("PKCOLUMN_NAME").toLowerCase(Locale.ROOT)));
                 }
             }
-            return new Schema(userTables, children);
+            return new Schema(userTables, children, "PostgreSQL".equalsIgnoreCase(md.getDatabaseProductName()));
         } catch (Exception e) {
             throw new IllegalStateException("Could not read the database layout", e);
         }

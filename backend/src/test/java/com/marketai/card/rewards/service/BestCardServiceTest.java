@@ -1,8 +1,11 @@
 package com.marketai.card.rewards.service;
 
+import com.marketai.card.counter.MarginalValueEngine;
 import com.marketai.card.entity.CreditCard;
 import com.marketai.card.repository.CreditCardRepository;
 import com.marketai.card.rewards.api.RewardDtos.*;
+import com.marketai.card.rewards.repo.ActionPerkRepository;
+import com.marketai.card.rewards.repo.FrictionChargeRepository;
 import com.marketai.card.rewards.spi.CapUsageProvider;
 import com.marketai.card.rewards.spi.CardProductHintProvider;
 import com.marketai.card.rewards.milestone.*;
@@ -51,7 +54,17 @@ class BestCardServiceTest {
     private BestCardService service(List<MilestoneProgressProvider> milestones, List<CapUsageProvider> caps,
                                     List<CardProductHintProvider> hints) {
         return new BestCardService(repo, ledger, catalog, new RewardProgramResolver(hints),
-            new MilestoneAssembler(milestones), caps);
+            new MilestoneAssembler(milestones), caps, new MarginalValueEngine(), seededTerms());
+    }
+
+    static CardTermsService seededTerms() {
+        ActionPerkRepository perks = mock(ActionPerkRepository.class);
+        FrictionChargeRepository charges = mock(FrictionChargeRepository.class);
+        when(perks.findByProgramKeyAndActiveTrue(any())).thenAnswer(inv -> CardTermsSeedData.perks().stream()
+            .filter(p -> p.getProgramKey().equals(inv.getArgument(0))).toList());
+        when(charges.findByProgramKeyAndActiveTrue(any())).thenAnswer(inv -> CardTermsSeedData.charges().stream()
+            .filter(c -> c.getProgramKey().equals(inv.getArgument(0))).toList());
+        return new CardTermsService(perks, charges);
     }
 
     private BestCardService service() { return service(List.of(), List.of(), List.of()); }
@@ -120,6 +133,47 @@ class BestCardServiceTest {
         assertThat(r.pointsEarned()).isZero();
         assertThat(r.netValue()).isEqualByComparingTo("0.00");
         assertThat(r.caveats()).anyMatch(c -> c.contains("Earns no points"));
+    }
+
+    @Test
+    @DisplayName("Rent's fee comes from the earn rule and is not charged a second time as a friction cost")
+    void rentFeeNotDoubleCounted() {
+        CardRanking r = byCard(service().rank(1L, List.of(regalia), request("50000", "Rent", null, null)), 1L);
+        assertThat(r.friction()).isZero();
+        assertThat(r.frictionNotes()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("A ₹10,000 dollar purchase: Regalia Gold's 2% + GST forex markup is deducted; MoneyBack+ says its markup is unknown")
+    void foreignCurrencySpend() {
+        BestCardRequest req = request("10000", "Shopping", null, "CASH_FLOOR");
+        req.setForeignSpend("FOREIGN_CURRENCY");
+        BestCardResponse resp = service().rank(1L, List.of(regalia, moneyBack), req);
+        CardRanking rg = byCard(resp, 1L);
+        assertThat(rg.friction()).isEqualByComparingTo("236.00");
+        assertThat(rg.netValue()).isEqualByComparingTo(rg.rewardValue().add(rg.milestoneValue()).subtract(rg.surcharge()).subtract(rg.friction()));
+        CardRanking mb = byCard(resp, 2L);
+        assertThat(mb.friction()).isZero();
+        assertThat(mb.frictionNotes()).anyMatch(n -> n.contains("not stored"));
+        assertThat(resp.assumptions()).anyMatch(a -> a.contains("forex markup"));
+    }
+
+    @Test
+    @DisplayName("The top card carries one line on why it beat the runner-up; the others carry none")
+    void whyItWon() {
+        BestCardResponse resp = service().rank(1L, List.of(regalia, moneyBack),
+            request("10000", "Shopping", "Myntra", "BEST_AVAILABLE"));
+        assertThat(resp.rankings().get(0).why()).startsWith("Beats HDFC MoneyBack+ by ₹").contains("more in rewards");
+        assertThat(resp.rankings().get(1).why()).isNull();
+        assertThat(service().rank(1L, List.of(regalia), request("1000", "Dining", null, null)).rankings().get(0).why())
+            .isEqualTo("Your only card.");
+    }
+
+    @Test
+    @DisplayName("A travel purchase on Regalia Gold carries the Boarding Edge reminder")
+    void travelReminder() {
+        CardRanking r = byCard(service().rank(1L, List.of(regalia), request("20000", "Travel", null, null)), 1L);
+        assertThat(r.reminders()).anyMatch(s -> s.startsWith("Boarding Edge"));
     }
 
     @Test
@@ -383,5 +437,48 @@ class BestCardServiceTest {
         BestCardResponse resp = service().rank(1L, List.of(regalia), request("1000", "Other", null, null));
         assertThat(resp.partnerAssumptions()).containsKeys("KRISFLYER", "FLYING_BLUE", "AIR_INDIA_MAHARAJA");
         assertThat(resp.assumptions()).anyMatch(a -> a.contains("estimates"));
+    }
+
+    private static BestCardRequest upi(String amount, String mcc, String txnType) {
+        BestCardRequest r = request(amount, "UPI", null, "CASH_FLOOR");
+        r.setMcc(mcc);
+        r.setTxnType(txnType);
+        return r;
+    }
+
+    private final CreditCard rupay = card(8L, "Local RuPay Select", "Local Bank", "RuPay");
+
+    @Test
+    @DisplayName("UPI merchant payment: only the RuPay card is eligible; the Visa card is listed last with the network reason")
+    void upiNeedsRuPay() {
+        BestCardResponse resp = service().rank(1L, List.of(regalia, rupay), upi("2000", null, null));
+        assertThat(resp.rankings().get(0).cardId()).isEqualTo(8L);
+        assertThat(resp.rankings().get(0).best()).isTrue();
+        CardRanking visa = byCard(resp, 1L);
+        assertThat(visa.eligible()).isFalse();
+        assertThat(visa.ineligibilityNote()).contains("only RuPay");
+    }
+
+    @Test
+    @DisplayName("UPI rules beyond the network: an IPO payment or a securities MCC makes even a RuPay card ineligible")
+    void upiTxnTypeAndMccBlocks() {
+        CardRanking ipo = byCard(service().rank(1L, List.of(rupay), upi("2000", null, "IPO")), 8L);
+        assertThat(ipo.eligible()).isFalse();
+        assertThat(ipo.best()).isFalse();
+        assertThat(ipo.ineligibilityNote()).contains("IPO");
+
+        CardRanking broker = byCard(service().rank(1L, List.of(rupay), upi("2000", "6211", null)), 8L);
+        assertThat(broker.eligible()).isFalse();
+        assertThat(broker.ineligibilityNote()).contains("6211");
+    }
+
+    @Test
+    @DisplayName("A card with no saved point value is still ranked from its saved rate, with no invented point value")
+    void missingPointValueIsNotGuessed() {
+        CreditCard unknown = CreditCard.builder().id(9L).userId(1L).name("Unlisted Card").issuer("Unlisted")
+            .network("Visa").pointsBalance(0).rewardRates(new HashMap<>(Map.of("Other", new BigDecimal("1.5")))).build();
+        CardRanking r = byCard(service().rank(1L, List.of(unknown), request("10000", "Other", null, null)), 9L);
+        assertThat(r.valuationBasis()).isEqualTo("CATALOG_RATE");
+        assertThat(r.netValue()).isEqualByComparingTo("150.00");
     }
 }

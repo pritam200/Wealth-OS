@@ -2,6 +2,7 @@ package com.marketai.recommendation.service;
 
 import com.marketai.analyst.dto.AnalystAssessment;
 import com.marketai.analyst.service.AnalystService;
+import com.marketai.fundtax.FundTaxRules;
 import com.marketai.market.entity.PriceHistory;
 import com.marketai.market.service.MarketDataService;
 import com.marketai.recommendation.dto.MfRecommendationRequest;
@@ -52,6 +53,32 @@ public class RecommendationEngine {
     private com.marketai.mf.service.MfSchemeLinkService mfSchemeLink;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.marketai.tax.lot.InvestmentLotRepository investmentLotRepo;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.marketai.ports.FundTerms fundTerms;
+
+    /** The fund's exit load (null when not entered) and how its gains are taxed. */
+    private record FundRules(com.marketai.ports.FundTerms.ExitLoad exitLoad, FundTaxRules.Treatment treatment,
+                             boolean listed, String taxBasis) {
+        boolean equityRules() { return treatment == FundTaxRules.Treatment.EQUITY_ORIENTED || treatment == FundTaxRules.Treatment.UNKNOWN; }
+    }
+
+    private FundRules fundRules(MfRecommendationRequest req, LocalDate today) {
+        com.marketai.ports.FundTerms.Terms t = null;
+        if (fundTerms != null) {
+            try {
+                String code = req.getSchemeCode();
+                if ((code == null || code.isBlank()) && mfSchemeLink != null && req.getFundName() != null) {
+                    code = mfSchemeLink.resolveSchemeCodeByFundName(req.getFundName()).orElse(null);
+                }
+                t = fundTerms.terms(req.getUserId(), code, null);
+            } catch (Exception e) {
+                log.debug("Fund terms unavailable for {}: {}", req.getSymbol(), e.getMessage());
+            }
+        }
+        String category = t != null ? t.amfiCategory() : null;
+        FundTaxRules.Classification c = FundTaxRules.classify(category, t != null ? t.taxTreatment() : null, today);
+        return new FundRules(t != null ? t.exitLoad() : null, c.treatment(), FundTaxRules.listed(category), c.basis());
+    }
 
     /** Watchlist/Research use: no position held, so no profit/loss context. */
     public AnalystAssessment recommend(String symbol, String displayName) {
@@ -93,6 +120,11 @@ public class RecommendationEngine {
                 .build();
         }
 
+        if (DataQuality.of(a.getDataQuality()).isUsable() && "INSUFFICIENT_DATA".equals(a.getRating()) && a.getDecisionSummary() != null) {
+            a.setNextAction("INSUFFICIENT_DATA");
+            a.setNextActionReason("The decision engine does not decide yet: " + a.getDecisionSummary());
+            return a;
+        }
         if (!DataQuality.of(a.getDataQuality()).isUsable() || "INSUFFICIENT_DATA".equals(a.getRating())) {
             a.setConfidenceScore(null);
             a.setNextAction("INSUFFICIENT_DATA");
@@ -198,54 +230,65 @@ public class RecommendationEngine {
             + " The quantitative call alone is not acted on — review the research before trading. (Quant: " + d.reason + ")");
     }
 
+    static final java.util.Set<String> BUY_RATINGS = java.util.Set.of("BUY", "STRONG_BUY");
+    static final java.util.Set<String> SELL_RATINGS = java.util.Set.of("SELL", "PARTIAL_SELL");
+
+    /** "The decision engine rates it BUY (medium confidence): …" — the verdict the action rests on. */
+    private static String verdict(AnalystAssessment a) {
+        String label = a.getRating().replace('_', ' ');
+        String conf = a.getConviction() == null ? "" : " (" + a.getConviction().toLowerCase(java.util.Locale.ROOT) + " confidence)";
+        return "The decision engine rates it " + label + conf + (a.getDecisionSummary() == null ? "." : ": " + a.getDecisionSummary());
+    }
+
     /**
-     * Next action from verified inputs only: a BUY/SELL that has a measured edge on this stock
-     * (the rating), the size of the position against the diversification guideline, and the
-     * holder's P&L. The trend label no longer triggers EXIT by itself — the backtest showed it
-     * has no edge on forward returns, so an EXIT driven by it would be a fabricated call.
-     * Without a validated signal the answer is NO_ACTIONABLE_SIGNAL, with the evidence shown.
+     * Next action from the decision engine's rating, the size of the position against the
+     * diversification guideline, and the holder's P&L. The trend label never triggers EXIT by
+     * itself — the backtest showed it has no edge on forward returns. A HOLD, or no decision,
+     * falls through to a trend description that makes no trade call.
      */
     private NextActionDecision decideNextAction(AnalystAssessment a, Double pnlPercent, Double concentration) {
         String rating = a.getRating();
         boolean hasPosition = pnlPercent != null;
         boolean overweight = concentration != null && concentration > CONCENTRATION_GUIDELINE_PCT;
         String record = a.getSignalValidation() != null ? a.getSignalValidation().getSummary() : "";
-        String hit = a.getConfidenceScore() != null ? a.getConfidenceScore() + "%" : "—";
 
-        if ("BUY".equals(rating)) {
+        if (BUY_RATINGS.contains(rating)) {
             if (overweight) {
-                return new NextActionDecision("HOLD", String.format("The signal reads BUY (right %s of the time on this stock historically), "
-                    + "but the position is already %.0f%% of your stock portfolio — above the %d%% guideline, so adding is not suggested.",
-                    hit, concentration, CONCENTRATION_GUIDELINE_PCT));
+                return new NextActionDecision("HOLD", String.format("%s But the position is already %.0f%% of your stock portfolio — "
+                    + "above the %d%% guideline, so adding is not suggested.", verdict(a), concentration, CONCENTRATION_GUIDELINE_PCT));
             }
-            return new NextActionDecision("ACCUMULATE", String.format("Validated BUY: past BUY calls on this stock were followed by a higher close "
-                + "after 20 sessions %s of the time, above the base rate. %s", hit, record));
+            return new NextActionDecision("ACCUMULATE", verdict(a));
         }
-        if ("SELL".equals(rating)) {
+        if (SELL_RATINGS.contains(rating) || "AVOID".equals(rating)) {
             if (!hasPosition) {
-                return new NextActionDecision("AVOID", String.format("Validated SELL (right %s of the time historically) — not a stock to enter now. %s", hit, record));
+                return new NextActionDecision("AVOID", verdict(a) + " Not a stock to enter now.");
+            }
+            if ("AVOID".equals(rating)) {
+                return new NextActionDecision("REVIEW", verdict(a) + " Re-check your reason for holding it.");
             }
             return pnlPercent >= 0
-                ? new NextActionDecision("BOOK_PROFIT", String.format("Validated SELL (right %s of the time historically) while you're up %.1f%% — consider booking part of the gain. %s", hit, pnlPercent, record))
-                : new NextActionDecision("REVIEW", String.format("Validated SELL (right %s of the time historically) and you're down %.1f%% — re-check the original thesis and your stop. %s", hit, Math.abs(pnlPercent), record));
+                ? new NextActionDecision("BOOK_PROFIT", String.format("%s You're up %.1f%% — consider booking %s.", verdict(a), pnlPercent,
+                    "PARTIAL_SELL".equals(rating) ? "part of the gain" : "the gain"))
+                : new NextActionDecision("REVIEW", String.format("%s You're down %.1f%% — re-check the original thesis and your stop.",
+                    verdict(a), Math.abs(pnlPercent)));
         }
         if (overweight) {
-            return new NextActionDecision("REBALANCE", String.format("No validated signal, but this position is %.0f%% of your stock portfolio — above the %d%% guideline. Trimming reduces single-stock risk.",
+            return new NextActionDecision("REBALANCE", String.format("No buy or sell decision, but this position is %.0f%% of your stock portfolio — above the %d%% guideline. Trimming reduces single-stock risk.",
                 concentration, CONCENTRATION_GUIDELINE_PCT));
         }
         String ruleNote = a.getRuleOutput() != null && !AnalystService.NO_ACTIONABLE_SIGNAL.equals(a.getRuleOutput())
             && !"HOLD".equals(a.getRuleOutput())
             ? " The rule reads " + a.getRuleOutput() + ", but that call has not beaten the base rate on this stock." : "";
-        // No validated call: describe the position from the measured trend, so a holding isn't left
-        // at a bare "no signal". The trend label showed no edge on forward returns, so it never
-        // produces a trade call — no EXIT or AVOID without a validated SELL behind it. A downtrend
+        // No buy or sell decision: describe the position from the measured trend, so a holding isn't
+        // left at a bare "no signal". The trend label showed no edge on forward returns, so it never
+        // produces a trade call — no EXIT or AVOID without a decision behind it. A downtrend
         // asks the holder to review; with no position the trend is context only.
         String trend = a.getFundamentals() != null ? a.getFundamentals().getTrend() : null;
         String trendLabel = trend != null ? trend.toLowerCase().replace('_', ' ') : "unknown";
         String basis = " Trend-based, not a backtested signal." + ruleNote;
         boolean readable = trend != null && (trend.contains("UPTREND") || trend.contains("DOWNTREND") || trend.equals("SIDEWAYS"));
         if (readable && !hasPosition) {
-            return new NextActionDecision(AnalystService.NO_ACTIONABLE_SIGNAL, "No validated signal. Trend is " + trendLabel
+            return new NextActionDecision(AnalystService.NO_ACTIONABLE_SIGNAL, "No buy or sell decision. Trend is " + trendLabel
                 + " — context only, not a reason to buy or sell." + basis);
         }
         if (trend != null && trend.contains("DOWNTREND")) {
@@ -260,7 +303,7 @@ public class RecommendationEngine {
             return new NextActionDecision("HOLD", "Trend is sideways — nothing about this stock warrants action today." + basis);
         }
         return new NextActionDecision(AnalystService.NO_ACTIONABLE_SIGNAL, String.format(
-            "No validated signal and no readable trend — nothing in the verified data justifies a trade on its own.%s %s", ruleNote, record));
+            "No buy or sell decision and no readable trend — nothing in the verified data justifies a trade on its own.%s %s", ruleNote, record));
     }
 
     /**
@@ -284,7 +327,8 @@ public class RecommendationEngine {
         if (xirrContradictsPnl) xirr = Double.NaN;
         LocalDate today = LocalDate.now();
         List<MfRecommendationRequest.LotSummary> lots = resolveLots(req);
-        LotProfile lotProfile = buildLotProfile(lots, req, current, today);
+        FundRules rules = fundRules(req, today);
+        LotProfile lotProfile = buildLotProfile(lots, req, current, today, rules);
 
         long daysHeld = lotProfile != null && lotProfile.earliestKnownDate != null
             ? ChronoUnit.DAYS.between(lotProfile.earliestKnownDate, today)
@@ -292,14 +336,20 @@ public class RecommendationEngine {
         // An unknown purchase date is unknown — not "long-term", and not "bought today". Imports
         // from a holdings summary (a CAS summary, a broker holdings file) carry no purchase dates.
         boolean dateKnown = lotProfile != null ? lotProfile.anyKnownDate : req.getBuyDate() != null;
+        FundTaxRules.LotRule buyRule = rules.equityRules() ? null
+            : FundTaxRules.lotRule(rules.treatment(), rules.listed(), req.getBuyDate(), today);
         boolean isLongTerm = lotProfile != null
             ? (lotProfile.unknownUnits.signum() == 0 && lotProfile.stcgUnits.signum() == 0 && lotProfile.ltcgUnits.signum() > 0)
-            : (dateKnown && com.marketai.tax.lot.CapitalGainsRates.isLongTerm(req.getBuyDate(), today));
+            : (dateKnown && (buyRule != null ? buyRule.longTerm() : com.marketai.tax.lot.CapitalGainsRates.isLongTerm(req.getBuyDate(), today)));
+        // Units of a specified fund bought from April 2023 are short-term however long they are held.
+        boolean neverLongTerm = lotProfile != null ? lotProfile.neverLongTerm()
+            : dateKnown && rules.treatment() == FundTaxRules.Treatment.SPECIFIED && buyRule != null && buyRule.slab() && !isLongTerm
+              && !req.getBuyDate().isBefore(LocalDate.of(2023, 4, 1));
         String sipStatus = req.getSipStatus() != null ? req.getSipStatus() : "NONE";
         boolean sip = "ACTIVE".equals(sipStatus) || "INFERRED".equals(sipStatus);
         long daysToLtcgFromBuy = lotProfile != null && lotProfile.nextLtcgDays >= 0
             ? lotProfile.nextLtcgDays
-            : com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(req.getBuyDate(), today);
+            : daysToLongTerm(rules, req.getBuyDate(), today);
 
         List<String> positives = new ArrayList<>();
         List<String> risks = new ArrayList<>();
@@ -317,8 +367,8 @@ public class RecommendationEngine {
                 .reading(lotProfile.summaryLabel())
                 .note(lotProfile.detailNote()).build());
             if (lotProfile.exitLoadUnits.signum() > 0) {
-                risks.add(String.format("%s units are under 365 days old and may incur exit load if redeemed now",
-                    lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString()));
+                risks.add(String.format("%s units are inside the exit-load period (%s) and would be charged if redeemed now",
+                    lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString(), rules.exitLoad().describe()));
             }
             if (lotProfile.unknownUnits.signum() > 0 && lotProfile.ltcgUnits.signum() == 0 && lotProfile.stcgUnits.signum() == 0) {
                 risks.add("Purchase dates unknown — not treated as LTCG without lot dates");
@@ -352,7 +402,7 @@ public class RecommendationEngine {
                 nextActionReason = String.format("Bought only %d days ago — too early to judge the fund; nothing to do yet.", daysHeld);
             }
             positives.add("Recently started — too early to judge performance");
-        } else if (dateKnown && pnlPercent >= 20 && !isLongTerm) {
+        } else if (dateKnown && pnlPercent >= 20 && !isLongTerm && !neverLongTerm) {
             // Strong short-term gain: a tax-aware partial booking instead of a flat "Sell".
             nextAction = "PARTIAL_PROFIT_BOOKING";
             long daysToLtcg = daysToLtcgFromBuy;
@@ -481,10 +531,13 @@ public class RecommendationEngine {
             else if (diff <= -2) risks.add(String.format("Behind Nifty 50 by %.1f pts (%s, same period)", Math.abs(diff), what));
         }
 
-        if (lotProfile != null && lotProfile.exitLoadUnits.signum() > 0
-                && java.util.Set.of("PARTIAL_PROFIT_BOOKING", "SWITCH_FUND", "REBALANCE", "FULL_REDEMPTION").contains(nextAction)) {
-            nextActionReason += String.format(" Note: %s units are within 365 days and may attract exit load if redeemed.",
-                lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString());
+        if (java.util.Set.of("PARTIAL_PROFIT_BOOKING", "SWITCH_FUND", "REBALANCE", "FULL_REDEMPTION").contains(nextAction)) {
+            if (lotProfile != null && lotProfile.exitLoadUnits.signum() > 0) {
+                nextActionReason += String.format(" Note: %s units are inside the exit-load period (%s).",
+                    lotProfile.exitLoadUnits.stripTrailingZeros().toPlainString(), rules.exitLoad().describe());
+            } else if (rules.exitLoad() == null) {
+                nextActionReason += " This fund's exit load is not entered — check its scheme documents before redeeming.";
+            }
         }
 
         String taxImpact;
@@ -492,7 +545,7 @@ public class RecommendationEngine {
             taxImpact = lotProfile.taxImpactSummary(current.subtract(invested));
         } else {
             taxImpact = dateKnown
-                ? taxImpactText(current.subtract(invested), daysToLtcgFromBuy, isLongTerm)
+                ? taxImpactText(current.subtract(invested), daysToLtcgFromBuy, isLongTerm, rules, neverLongTerm)
                 : current.subtract(invested).signum() <= 0 ? "No tax impact — position is at a loss."
                 : "Tax depends on when each unit was bought, and the purchase dates are not on record, so STCG vs LTCG "
                   + "cannot be worked out. Importing a detailed CAS (with transactions) fills this in.";
@@ -536,7 +589,8 @@ public class RecommendationEngine {
 
     private record LotProfile(
         BigDecimal ltcgUnits, BigDecimal stcgUnits, BigDecimal unknownUnits, BigDecimal exitLoadUnits,
-        BigDecimal ltcgGain, BigDecimal stcgGain, LocalDate earliestKnownDate, long nextLtcgDays, boolean anyKnownDate
+        BigDecimal ltcgGain, BigDecimal stcgGain, LocalDate earliestKnownDate, long nextLtcgDays, boolean anyKnownDate,
+        FundRules rules, boolean neverLongTerm
     ) {
         boolean isMixed() {
             return ltcgUnits.signum() > 0 && (stcgUnits.signum() > 0 || unknownUnits.signum() > 0);
@@ -553,10 +607,12 @@ public class RecommendationEngine {
         }
         String detailNote() {
             List<String> parts = new ArrayList<>();
-            if (ltcgUnits.signum() > 0) parts.add(ltcgUnits.stripTrailingZeros().toPlainString() + " LTCG units (exit-load free)");
+            if (ltcgUnits.signum() > 0) parts.add(ltcgUnits.stripTrailingZeros().toPlainString() + " LTCG units");
             if (stcgUnits.signum() > 0) parts.add(stcgUnits.stripTrailingZeros().toPlainString() + " STCG units"
                 + (nextLtcgDays > 0 ? " (next lot turns LTCG in " + nextLtcgDays + "d)" : ""));
-            if (exitLoadUnits.signum() > 0) parts.add(exitLoadUnits.stripTrailingZeros().toPlainString() + " units held <365d (exit load window)");
+            if (exitLoadUnits.signum() > 0) parts.add(exitLoadUnits.stripTrailingZeros().toPlainString()
+                + " units inside the exit-load period (" + rules.exitLoad().describe() + ")");
+            if (rules.exitLoad() == null) parts.add("exit load not entered for this fund");
             if (unknownUnits.signum() > 0) parts.add(unknownUnits.stripTrailingZeros().toPlainString() + " units with unknown acquisition date (not assumed LTCG)");
             return String.join("; ", parts);
         }
@@ -566,30 +622,57 @@ public class RecommendationEngine {
                 return "Tax depends on when each unit was bought, and the purchase dates are not on record (not treated as LTCG). Importing a detailed CAS fills this in.";
             }
             List<String> parts = new ArrayList<>();
+            boolean equity = rules.equityRules();
             if (ltcgUnits.signum() > 0) {
                 BigDecimal g = ltcgGain.max(BigDecimal.ZERO);
-                BigDecimal tax = g.subtract(LTCG_EXEMPTION).max(BigDecimal.ZERO).multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
-                parts.add(String.format("LTCG-eligible (%s units): ₹%,.0f gain (~₹%,.0f tax above ₹1.25L exemption)",
-                    ltcgUnits.stripTrailingZeros().toPlainString(), g, tax));
+                if (equity) {
+                    BigDecimal tax = g.subtract(LTCG_EXEMPTION).max(BigDecimal.ZERO).multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                    parts.add(String.format("LTCG-eligible (%s units): ₹%,.0f gain (~₹%,.0f tax above ₹1.25L exemption)",
+                        ltcgUnits.stripTrailingZeros().toPlainString(), g, tax));
+                } else {
+                    BigDecimal tax = g.multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                    parts.add(String.format("LTCG (%s units): ₹%,.0f gain (~₹%,.0f tax at 12.5%%, no exemption for this kind of fund)",
+                        ltcgUnits.stripTrailingZeros().toPlainString(), g, tax));
+                }
             }
             if (stcgUnits.signum() > 0) {
                 BigDecimal g = stcgGain.max(BigDecimal.ZERO);
-                BigDecimal tax = g.multiply(STCG_RATE).setScale(0, RoundingMode.HALF_UP);
-                parts.add(String.format("STCG (%s units): ₹%,.0f gain (~₹%,.0f tax at 20%%; next LTCG in %dd)",
-                    stcgUnits.stripTrailingZeros().toPlainString(), g, tax, Math.max(0, nextLtcgDays)));
+                if (equity) {
+                    BigDecimal tax = g.multiply(STCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                    parts.add(String.format("STCG (%s units): ₹%,.0f gain (~₹%,.0f tax at 20%%; next LTCG in %dd)",
+                        stcgUnits.stripTrailingZeros().toPlainString(), g, tax, Math.max(0, nextLtcgDays)));
+                } else {
+                    parts.add(String.format("STCG (%s units): ₹%,.0f gain, taxed at your income-tax slab%s",
+                        stcgUnits.stripTrailingZeros().toPlainString(), g,
+                        neverLongTerm ? " (specified-fund units bought from April 2023 stay short-term however long they are held)"
+                            : nextLtcgDays > 0 ? "; next LTCG in " + nextLtcgDays + "d" : ""));
+                }
             }
             if (unknownUnits.signum() > 0) {
                 parts.add(unknownUnits.stripTrailingZeros().toPlainString() + " units have unknown dates (never assumed LTCG)");
             }
             if (exitLoadUnits.signum() > 0) {
-                parts.add(exitLoadUnits.stripTrailingZeros().toPlainString() + " units held <365d may attract exit load");
+                parts.add(exitLoadUnits.stripTrailingZeros().toPlainString() + " units would pay exit load (" + rules.exitLoad().describe() + ")");
+            }
+            if (rules.treatment() == FundTaxRules.Treatment.UNKNOWN) {
+                parts.add("this fund's tax type is not known, so these figures assume an equity-oriented fund — " + rules.taxBasis());
             }
             return String.join(" | ", parts);
         }
     }
 
+    /** Days until units bought on {@code buyDate} turn long-term; -1 when they never will. */
+    private static long daysToLongTerm(FundRules rules, LocalDate buyDate, LocalDate today) {
+        if (buyDate == null) return 0;
+        if (rules.equityRules()) return com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(buyDate, today);
+        if (rules.treatment() == FundTaxRules.Treatment.SPECIFIED && !buyDate.isBefore(LocalDate.of(2023, 4, 1))) return -1;
+        LocalDate longTermOn = buyDate.plusMonths(rules.listed() ? 12 : 24).plusDays(1);
+        return Math.max(0, ChronoUnit.DAYS.between(today, longTermOn));
+    }
+
     private static LotProfile buildLotProfile(List<MfRecommendationRequest.LotSummary> lots,
-                                              MfRecommendationRequest req, BigDecimal current, LocalDate today) {
+                                              MfRecommendationRequest req, BigDecimal current, LocalDate today,
+                                              FundRules rules) {
         if (lots == null || lots.isEmpty()) return null;
         BigDecimal totalUnits = lots.stream()
             .map(l -> l.getRemainingUnits() != null ? l.getRemainingUnits() : BigDecimal.ZERO)
@@ -604,6 +687,7 @@ public class RecommendationEngine {
         LocalDate earliest = null;
         long minDaysToLtcg = -1;
         boolean anyKnown = false;
+        boolean allNever = true;
 
         for (var l : lots) {
             BigDecimal u = l.getRemainingUnits();
@@ -612,26 +696,34 @@ public class RecommendationEngine {
             BigDecimal lotGain = currentNav.subtract(cpu).multiply(u);
             if (l.isAcquisitionDateUnknown() || l.getPurchaseDate() == null) {
                 unknownUnits = unknownUnits.add(u);
+                allNever = false;
                 continue;
             }
             anyKnown = true;
             LocalDate pd = l.getPurchaseDate();
             if (earliest == null || pd.isBefore(earliest)) earliest = pd;
-            if (ChronoUnit.DAYS.between(pd, today) < 365) {
+            if (rules.exitLoad() != null && rules.exitLoad().applies(ChronoUnit.DAYS.between(pd, today))) {
                 exitLoadUnits = exitLoadUnits.add(u);
             }
-            if (com.marketai.tax.lot.CapitalGainsRates.isLongTerm(pd, today)) {
+            FundTaxRules.LotRule rule = rules.equityRules() ? null
+                : FundTaxRules.lotRule(rules.treatment(), rules.listed(), pd, today);
+            boolean longTerm = rule != null ? rule.longTerm() : com.marketai.tax.lot.CapitalGainsRates.isLongTerm(pd, today);
+            if (longTerm) {
                 ltcgUnits = ltcgUnits.add(u);
                 ltcgGain = ltcgGain.add(lotGain);
+                allNever = false;
             } else {
                 stcgUnits = stcgUnits.add(u);
                 stcgGain = stcgGain.add(lotGain);
-                long d = com.marketai.tax.lot.CapitalGainsRates.daysToLongTerm(pd, today);
-                if (minDaysToLtcg < 0 || d < minDaysToLtcg) minDaysToLtcg = d;
+                long d = daysToLongTerm(rules, pd, today);
+                if (d >= 0) {
+                    allNever = false;
+                    if (minDaysToLtcg < 0 || d < minDaysToLtcg) minDaysToLtcg = d;
+                }
             }
         }
         return new LotProfile(ltcgUnits, stcgUnits, unknownUnits, exitLoadUnits,
-            ltcgGain, stcgGain, earliest, minDaysToLtcg, anyKnown);
+            ltcgGain, stcgGain, earliest, minDaysToLtcg, anyKnown, rules, anyKnown && allNever);
     }
 
     /** The category verdict used by {@link #recommendMf}. */
@@ -775,16 +867,28 @@ public class RecommendationEngine {
         return new PeerView(laggard, leader, summary, alternatives, track);
     }
 
-    private String taxImpactText(BigDecimal gain, long daysToLtcg, boolean isLongTerm) {
+    private String taxImpactText(BigDecimal gain, long daysToLtcg, boolean isLongTerm, FundRules rules, boolean neverLongTerm) {
         if (gain.compareTo(BigDecimal.ZERO) <= 0) return "No tax impact — position is at a loss.";
+        String assumed = rules.treatment() == FundTaxRules.Treatment.UNKNOWN
+            ? " This fund's tax type is not known, so this assumes an equity-oriented fund." : "";
+        if (!rules.equityRules()) {
+            if (isLongTerm) {
+                BigDecimal tax = gain.multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
+                return String.format("LTCG: ₹%,.0f tax if redeemed today (12.5%%, no exemption for this kind of fund).", tax);
+            }
+            return neverLongTerm
+                ? "STCG at your income-tax slab: units of a specified fund bought from April 2023 stay short-term however long they are held."
+                : String.format("STCG at your income-tax slab if redeemed today. LTCG treatment in %d more day%s.",
+                    daysToLtcg, daysToLtcg == 1 ? "" : "s");
+        }
         if (isLongTerm) {
             BigDecimal taxable = gain.subtract(LTCG_EXEMPTION).max(BigDecimal.ZERO);
             BigDecimal tax = taxable.multiply(LTCG_RATE).setScale(0, RoundingMode.HALF_UP);
-            return String.format("LTCG: ₹%,.0f tax if redeemed today (%s%% over ₹1.25L/FY exemption).", tax, pct(LTCG_RATE));
+            return String.format("LTCG: ₹%,.0f tax if redeemed today (%s%% over ₹1.25L/FY exemption).", tax, pct(LTCG_RATE)) + assumed;
         }
         BigDecimal tax = gain.multiply(STCG_RATE).setScale(0, RoundingMode.HALF_UP);
         return String.format("STCG: ₹%,.0f tax (%s%%) if redeemed today. LTCG treatment in %d more day%s.",
-            tax, pct(STCG_RATE), daysToLtcg, daysToLtcg == 1 ? "" : "s");
+            tax, pct(STCG_RATE), daysToLtcg, daysToLtcg == 1 ? "" : "s") + assumed;
     }
 
     private static String pct(BigDecimal rate) {

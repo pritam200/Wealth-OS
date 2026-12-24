@@ -9,7 +9,6 @@ import com.marketai.recommendation.dto.PortfolioContext;
 import com.marketai.recommendation.service.PortfolioContextService;
 import com.marketai.rebalancing.dto.RebalancingSuggestionsResponse;
 import com.marketai.rebalancing.dto.TrimSuggestionDto;
-import com.marketai.scoring.factor.QualityFactor;
 import com.marketai.tax.lot.DisposalCalculator;
 import com.marketai.tracking.entity.OtherAsset;
 import com.marketai.tracking.repository.OtherAssetRepository;
@@ -46,7 +45,7 @@ class RebalancingServiceTest {
         transactionRepository = mock(TransactionRepository.class);
         otherAssetRepository = mock(OtherAssetRepository.class);
         service = new RebalancingService(portfolioContextService, stockRepository, transactionRepository,
-            otherAssetRepository, new DisposalCalculator(), new QualityFactor());
+            otherAssetRepository, new DisposalCalculator());
 
         when(otherAssetRepository.findByUserIdOrderByCreatedAtDesc(anyLong())).thenReturn(Collections.emptyList());
         when(stockRepository.findBySymbol(anyString())).thenReturn(Optional.empty());
@@ -241,14 +240,14 @@ class RebalancingServiceTest {
     }
 
     @Test
-    @DisplayName("never proposes a target allocation — the response is scoped as current-state only")
-    void scopeNoteDisclaimsTargetAllocation() {
+    @DisplayName("the concentration report is scoped to guidelines and points to the target-mix plan for drift")
+    void scopeNotePointsToTargetMix() {
         when(portfolioContextService.getAllHoldings(USER)).thenReturn(Collections.emptyList());
         when(portfolioContextService.build(USER)).thenReturn(baseContext(BigDecimal.ZERO, BigDecimal.ZERO, List.of(), List.of()));
 
         RebalancingSuggestionsResponse resp = service.build(USER);
 
-        assertThat(resp.getScopeNote()).contains("not a target-allocation rebalancer");
+        assertThat(resp.getScopeNote()).contains("conventional").contains("target-mix plan").contains("Nothing here is executed");
     }
 
     @org.junit.jupiter.api.Test
