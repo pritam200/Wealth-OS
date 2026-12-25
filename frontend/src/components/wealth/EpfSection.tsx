@@ -81,10 +81,10 @@ export function EpfSection({ onRefresh }: { onRefresh?: () => void }) {
       {!items.length
         ? <p className="text-gray-600 text-xs text-center py-4">No EPF added. Add your PF balance to include it in net worth and see projected growth.</p>
         : items.map(e => (
-          <div key={e.id} className="flex items-center justify-between py-1.5 border-b border-surface-border/40 last:border-0">
+          <div key={e.id} className="flex items-center justify-between gap-3 py-1.5 border-b border-surface-border/40 last:border-0">
             <div className="min-w-0">
-              <span className="text-ink text-xs font-medium">{e.employer || 'EPF'}</span>
-              <span className="text-gray-600 text-xs ml-1.5">{maskText(`${e.rate}%`)} · {maskText(fmtINR(e.monthlyContribution))}/mo</span>
+              <div className="text-ink text-xs font-medium truncate">{e.employer || 'EPF'}</div>
+              <div className="text-gray-600 text-2xs">{maskText(`${e.rate}%`)} · {maskText(fmtINR(e.monthlyContribution))}/mo</div>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               <div className="text-right">

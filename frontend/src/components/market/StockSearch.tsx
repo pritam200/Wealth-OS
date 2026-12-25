@@ -50,7 +50,7 @@ export function StockSearch({ autoFocus = false }: { autoFocus?: boolean }) {
   };
 
   return (
-    <div ref={ref} className="relative w-full sm:w-72" role="search">
+    <div ref={ref} className="relative w-full sm:w-52 xl:w-72" role="search">
       <div className="flex items-center bg-surface-muted border border-surface-border rounded-full px-3.5 gap-2 h-9 transition-all focus-within:border-brand/60 focus-within:ring-[3px] focus-within:ring-brand/15">
         <Search size={16} className="text-gray-500 shrink-0" aria-hidden />
         <input
@@ -67,7 +67,7 @@ export function StockSearch({ autoFocus = false }: { autoFocus?: boolean }) {
           aria-label="Search stocks and funds"
           className="bg-transparent text-sm text-ink placeholder-gray-600 w-full h-full outline-none"
         />
-        <kbd className="hidden md:inline text-2xs text-gray-600 bg-surface-panel border border-surface-border rounded px-1.5 py-0.5 font-mono shrink-0">/</kbd>
+        <kbd className="hidden xl:inline text-2xs text-gray-600 bg-surface-panel border border-surface-border rounded px-1.5 py-0.5 font-mono shrink-0">/</kbd>
       </div>
 
       {open && results.length > 0 && (

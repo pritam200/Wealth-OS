@@ -150,10 +150,10 @@ export function FDSection({ onRefresh }: { onRefresh: () => void }) {
           const urgency = isClosed ? 'text-gray-500' : fd.daysToMaturity != null && fd.daysToMaturity <= 30 ? 'text-bear' : 'text-gray-300';
           return (
             <div key={fd.id} className={`py-1.5 border-b border-surface-border/40 last:border-0 ${isClosed ? 'opacity-70' : ''}`}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <span className="text-ink text-xs font-medium">{fd.bank}</span>
-                  <span className="text-gray-600 text-xs ml-1.5">{maskText(`${fd.rate}%`)} {fd.compounding}{fd.autoRenew ? ' · auto-renew' : ''}</span>
+                  <div className="text-ink text-xs font-medium truncate">{fd.bank}</div>
+                  <span className="text-gray-600 text-2xs">{maskText(`${fd.rate}%`)} · {fd.compounding.toLowerCase()}{fd.autoRenew ? ' · auto-renew' : ''}</span>
                   {fd.status === 'CLOSED' && <span className="ml-2 pill-muted">CLOSED</span>}
                   {fd.status === 'MATURED' && <span className="ml-2 text-2xs bg-neutral/15 text-neutral px-1 rounded">Matured — action needed</span>}
                   {isRenewed && <span className="ml-2 text-2xs bg-bull/15 text-bull px-1 rounded">Matured ✓ Renewed</span>}

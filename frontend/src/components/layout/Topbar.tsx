@@ -197,7 +197,7 @@ export function Topbar({ sectionLabel, trail = [], userName, marketOpen, onLogou
       {mobileSearch && <div className="sm:hidden px-3 pb-2"><StockSearch autoFocus /></div>}
 
       <div className="hidden md:flex items-stretch h-9 border-t border-surface-border/70 bg-surface-muted/60">
-        <div className="flex items-stretch flex-1 min-w-0 overflow-x-auto scrollbar-none">{liveTicker}</div>
+        <div className="flex items-stretch flex-1 min-w-0 overflow-x-auto scrollbar-none [mask-image:linear-gradient(to_right,black_calc(100%-3rem),transparent)]">{liveTicker}</div>
         <div
           className="flex items-center gap-1.5 px-3 border-l border-surface-border/70 shrink-0"
           title={marketOpen ? 'Market open (09:15–15:30 IST)' : 'Market closed'}
