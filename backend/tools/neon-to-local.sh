@@ -5,19 +5,30 @@
 #   backend/tools/neon-to-local.sh start    # just start the local Postgres (after a reboot)
 #   backend/tools/neon-to-local.sh stop
 #
+# Postgres 16 only, the version Docker, CI and production use.
 # Neon is only read (pg_dump). The local server keeps its data in ~/marketai-pgdata and listens
-# on localhost:5433 only; its connection settings are written to backend/local.env (git-ignored).
+# on localhost:5434 only (LOCAL_PG_PORT changes it); its connection settings are written to backend/local.env (git-ignored).
 # While local.env exists, start.sh always uses this local database.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-PGBIN="${PGBIN:-/opt/homebrew/opt/postgresql@17/bin}"
+# local.env may name a different local server: PGBIN, PGDATA_LOCAL and LOCAL_PG_PORT.
+if [ -f "$DIR/local.env" ]; then set -a; source "$DIR/local.env"; set +a; fi
+PGBIN="${PGBIN:-/opt/homebrew/opt/postgresql@16/bin}"
 DATA="${PGDATA_LOCAL:-$HOME/marketai-pgdata}"
-PORT=5433
+PORT="${LOCAL_PG_PORT:-5434}"
 DB=marketai_db
 APP_USER=marketai
 
 if [ ! -x "$PGBIN/pg_dump" ]; then
-  echo "Postgres 17 tools not found. Install them with:  brew install postgresql@17" >&2
+  echo "Postgres 16 tools not found. Install them with:  brew install postgresql@16" >&2
+  exit 1
+fi
+case "$("$PGBIN/pg_dump" --version)" in
+  *" 16."*) ;;
+  *) echo "Postgres 16 is required, but PGBIN=$PGBIN is $("$PGBIN/pg_dump" --version)" >&2; exit 1 ;;
+esac
+if [ -f "$DATA/PG_VERSION" ] && [ "$(cat "$DATA/PG_VERSION")" != 16 ]; then
+  echo "$DATA was created by Postgres $(cat "$DATA/PG_VERSION"), not 16. Set PGDATA_LOCAL to another folder." >&2
   exit 1
 fi
 

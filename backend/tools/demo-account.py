@@ -163,7 +163,7 @@ def seed(base, token):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--base", default="http://localhost:8080")
+    ap.add_argument("--base", default="http://localhost:8089")
     ap.add_argument("--log", default="/tmp/backend-test.log", help="backend log holding the dev sign-up code")
     ap.add_argument("--reset", action="store_true", help="delete the demo account and create it again")
     args = ap.parse_args()

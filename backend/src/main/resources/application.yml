@@ -402,3 +402,10 @@ spring:
     activate:
       on-profile: "dev & !prod"
     import: optional:file:./neon.env[.properties],optional:file:./backend/neon.env[.properties]
+
+# 8080 is often taken by another project on a developer's machine. Docker (prod profile) stays on 8080.
+server:
+  port: ${SERVER_PORT:8089}
+
+gmail:
+  redirect-uri: ${GMAIL_REDIRECT_URI:http://localhost:${SERVER_PORT:8089}/api/gmail/callback}
