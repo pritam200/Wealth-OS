@@ -28,7 +28,7 @@ Yahoo Finance API  ·  Local LLM (Ollama) or Gemini  ·  News API
 ### Prerequisites
 - Java 21, Maven 3.9+
 - Node 20+, npm
-- PostgreSQL 15+
+- PostgreSQL 16
 - Redis 7+
 
 ### 1. Clone & configure
@@ -54,9 +54,12 @@ psql -U postgres -c "GRANT ALL ON DATABASE marketai_db TO marketai;"
 ```bash
 cd backend
 mvn spring-boot:run
-# Starts at http://localhost:8080
-# Swagger UI: http://localhost:8080/swagger-ui.html
+# Starts at http://localhost:8089
+# Swagger UI: http://localhost:8089/swagger-ui.html
 ```
+
+Ports and the ngrok address (Gmail callback, allowed origins) are set in one file, read by `backend/start.sh`
+and the Vite dev server: `cp config/app-urls.env.example config/app-urls.env`, edit, restart both.
 
 ### 4. Frontend
 
